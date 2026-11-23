@@ -11,6 +11,11 @@
 // - `allocationManagers` is guarded by a lock: the original appends to it in `NewServer` only.
 // - `nilAddressGenerator` has no `AllocateListener` and `AllocateConn` (see
 //   `server_config.rs`).
+// - musivum: a TLS handshake that fails is not always an error line, as there, but a line at
+//   the level of what it points at (`net::handshake_failure`): debug for a peer that went
+//   away, spoke no TLS or another one, misbehaved or did not finish within the ten seconds
+//   (internet scanners, all day long); warn for a peer that refused the server's
+//   certificate; error for a failure of the server's own TLS.
 
 use std::sync::Arc;
 
@@ -22,7 +27,7 @@ use super::internal::allocation::{
 use super::internal::auth::AuthHandler;
 use super::internal::proto::{DEFAULT_LIFETIME_GO, StunConn};
 use super::internal::server::{self, NonceManager, Request, new_short_nonce_hash};
-use super::net::{Addr, ConnectionState, Listener, PacketConn, is_closed};
+use super::net::{self, Addr, ConnectionState, HandshakeFailure, Listener, PacketConn, is_closed};
 use super::{
     Error, ListenerConfig, PacketConnConfig, PermissionHandler, QuotaHandler,
     RelayAddressGenerator, ServerConfig, default_permission_handler,
@@ -204,15 +209,26 @@ impl Server {
                         tls_conn.handshake(),
                     )
                     .await;
+                    // musivum: at the level of what the failure points at (see the header)
                     match handshake {
                         Ok(Ok(())) => {}
                         Ok(Err(err)) => {
-                            errorf!(s.log, "TLS handshake failed: {}", err);
+                            match net::handshake_failure(&err) {
+                                HandshakeFailure::Peer => {
+                                    debugf!(s.log, "TLS handshake failed: {}", err)
+                                }
+                                HandshakeFailure::Certificate => {
+                                    warnf!(s.log, "TLS handshake failed: {}", err)
+                                }
+                                HandshakeFailure::Local => {
+                                    errorf!(s.log, "TLS handshake failed: {}", err)
+                                }
+                            }
 
                             return;
                         }
                         Err(_) => {
-                            errorf!(
+                            debugf!(
                                 s.log,
                                 "TLS handshake failed: {}",
                                 "context deadline exceeded"

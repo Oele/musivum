@@ -16,6 +16,7 @@
 //   handler checks). The certificate of TestTLSHandshakeConnectionState is identified by its DER
 //   instead of its common name (the port has no parser of X.509); the CA verifies it in the
 //   handshake, as there.
+// - musivum's own, at the end: the level of the line a failed TLS handshake gives.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use std::time::Duration as StdDuration;
 use parking_lot::Mutex;
 
 use super::*;
+use crate::testutils::LogCapture;
 use crate::webrtc::stun::message::{BINDING_REQUEST, CLASS_ERROR_RESPONSE, Message};
 use crate::webrtc::turn::internal::allocation::{AllocateListenerConfig, EventHandler};
 use crate::webrtc::turn::internal::proto::{
@@ -1239,4 +1241,178 @@ fn test_nil_address_generator() {
     assert!(matches!(r, Err(Error::RelayAddressGeneratorNil)));
 
     // Not here: AllocateListener, see the header.
+}
+
+// musivum: the level of the line a failed TLS handshake gives (see server.rs's header).
+
+/// A TURN server on a TLS listener of the loopback interface, with a self-signed certificate
+/// for "turn.test", and where it listens.
+fn tls_turn_server() -> (Arc<Server>, SocketAddr) {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["turn.test".to_string()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![cert.der().clone()],
+        rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+    )
+    .unwrap();
+    let listener = net::new_tls_listener(
+        Box::new(net::listen("tcp4", "127.0.0.1:0").unwrap()),
+        Arc::new(config),
+    );
+    let addr = listener.addr().socket_addr();
+    let server = Server::new(ServerConfig {
+        auth_handler: Some(Arc::new(|_: &RequestAttributes| {
+            (String::new(), Vec::new(), false)
+        })),
+        listener_configs: vec![ListenerConfig {
+            listener: Some(Arc::new(listener)),
+            relay_address_generator: Some(static_generator("127.0.0.1")),
+            ..Default::default()
+        }],
+        realm: "pion.ly".to_string(),
+        logger_factory: Some(Logger::default()),
+        ..Default::default()
+    })
+    .unwrap();
+    (server, addr)
+}
+
+/// The lines about failed TLS handshakes that `capture` has, once it has `n` of them (or
+/// after half a minute).
+async fn tls_handshake_lines(capture: &LogCapture, n: usize) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + StdDuration::from_secs(30);
+    loop {
+        let lines: Vec<String> = capture
+            .text()
+            .lines()
+            .filter(|l| l.contains("TLS handshake failed"))
+            .map(|l| l.trim_start().to_string())
+            .collect();
+        if lines.len() >= n || tokio::time::Instant::now() > deadline {
+            return lines;
+        }
+        tokio::time::sleep(StdDuration::from_millis(10)).await;
+    }
+}
+
+// On the test's thread (the runtime of a plain `tokio::test`): the server's tasks log where the
+// capture sees them.
+#[tokio::test]
+async fn a_tls_handshake_that_a_scanner_breaks_off_is_a_debug_line() {
+    use tokio::io::AsyncWriteExt;
+
+    let capture = LogCapture::start(tracing::Level::DEBUG);
+    let (server, addr) = tls_turn_server();
+
+    // what is not TLS
+    let mut plain = tokio::net::TcpStream::connect(addr).await.unwrap();
+    plain
+        .write_all(b"GET / HTTP/1.1\r\nHost: turn.test\r\n\r\n")
+        .await
+        .unwrap();
+    // a stream that ends before its handshake
+    drop(tokio::net::TcpStream::connect(addr).await.unwrap());
+
+    let lines = tls_handshake_lines(&capture, 2).await;
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().all(|l| l.starts_with("DEBUG")), "{lines:?}");
+
+    assert!(server.close().is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tls_handshake_that_does_not_finish_in_time_is_a_debug_line() {
+    let capture = LogCapture::start(tracing::Level::DEBUG);
+    let (server, addr) = tls_turn_server();
+
+    // connected, and silent past the ten seconds
+    let _silent = tokio::net::TcpStream::connect(addr).await.unwrap();
+
+    let lines = tls_handshake_lines(&capture, 1).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("DEBUG musivum: TLS handshake failed: context deadline exceeded"),
+        "{lines:?}"
+    );
+
+    assert!(server.close().is_ok());
+}
+
+#[tokio::test]
+async fn a_client_that_refuses_the_certificate_gives_a_warning() {
+    let capture = LogCapture::start(tracing::Level::DEBUG);
+    let (server, addr) = tls_turn_server();
+
+    // a client that trusts no certificate at all, as every client would one that has expired
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(rustls::RootCertStore::empty())
+    .with_no_client_auth();
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let connected = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(
+            rustls::pki_types::ServerName::try_from("turn.test").unwrap(),
+            tcp,
+        )
+        .await;
+    assert!(connected.is_err());
+
+    let lines = tls_handshake_lines(&capture, 1).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("WARN"), "{lines:?}");
+    assert!(lines[0].contains("UnknownCA"), "{lines:?}");
+
+    assert!(server.close().is_ok());
+}
+
+#[test]
+fn what_a_failed_tls_handshake_points_at() {
+    use net::HandshakeFailure::{Certificate, Local, Peer};
+    use std::io;
+
+    // as tokio-rustls hands on what rustls finds wrong
+    let tls = |err: rustls::Error| io::Error::new(io::ErrorKind::InvalidData, err);
+    let of = |err: &io::Error| net::handshake_failure(err);
+
+    // the line that most often stood for nothing on a server reachable from the internet
+    assert_eq!(
+        of(&tls(rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::SignatureAlgorithmsExtensionRequired
+        ))),
+        Peer
+    );
+    assert_eq!(
+        of(&tls(rustls::Error::AlertReceived(
+            rustls::AlertDescription::HandshakeFailure
+        ))),
+        Peer
+    );
+    assert_eq!(of(&io::Error::from(io::ErrorKind::UnexpectedEof)), Peer);
+    assert_eq!(of(&io::Error::from(io::ErrorKind::ConnectionReset)), Peer);
+
+    assert_eq!(
+        of(&tls(rustls::Error::AlertReceived(
+            rustls::AlertDescription::CertificateExpired
+        ))),
+        Certificate
+    );
+
+    assert_eq!(of(&tls(rustls::Error::FailedToGetRandomBytes)), Local);
+    assert_eq!(
+        of(&tls(rustls::Error::General("no keys".to_string()))),
+        Local
+    );
+    assert_eq!(of(&io::Error::from(io::ErrorKind::OutOfMemory)), Local);
 }

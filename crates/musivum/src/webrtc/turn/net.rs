@@ -542,6 +542,68 @@ impl Listener for TlsListener {
     }
 }
 
+/// What a failed TLS handshake of a server points at, which decides the level the server logs
+/// it at. pion logs every failed handshake as an error; on a server that can be reached from
+/// the internet nearly all of them are scanners and clients that speak another TLS, and they
+/// drown the errors that are the server's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandshakeFailure {
+    /// The other side: it went away, sent what is not TLS or a TLS this server does not speak,
+    /// or misbehaved.
+    Peer,
+    /// The other side refused the server's certificate. That one client may be wrong, but
+    /// when every client does it, the certificate is (expired, or not for this name).
+    Certificate,
+    /// This side: its TLS or its connection failed in a way no peer causes.
+    Local,
+}
+
+/// Which [`HandshakeFailure`] an error of [`TlsConn::handshake`] is.
+pub fn handshake_failure(err: &io::Error) -> HandshakeFailure {
+    use rustls::AlertDescription as Alert;
+
+    // tokio-rustls hands on what rustls finds wrong inside the error it gives
+    let Some(tls) = err
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<rustls::Error>())
+    else {
+        return match err.kind() {
+            // the stream ended or was broken off, or the handshake had failed before
+            io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::NotConnected => HandshakeFailure::Peer,
+            _ => HandshakeFailure::Local,
+        };
+    };
+    match tls {
+        rustls::Error::AlertReceived(
+            Alert::BadCertificate
+            | Alert::UnsupportedCertificate
+            | Alert::CertificateRevoked
+            | Alert::CertificateExpired
+            | Alert::CertificateUnknown
+            | Alert::UnknownCA,
+        ) => HandshakeFailure::Certificate,
+        rustls::Error::InappropriateMessage { .. }
+        | rustls::Error::InappropriateHandshakeMessage { .. }
+        | rustls::Error::InvalidEncryptedClientHello(_)
+        | rustls::Error::InvalidMessage(_)
+        | rustls::Error::NoCertificatesPresented
+        | rustls::Error::UnsupportedNameType
+        | rustls::Error::DecryptError
+        | rustls::Error::PeerIncompatible(_)
+        | rustls::Error::PeerMisbehaved(_)
+        | rustls::Error::AlertReceived(_)
+        | rustls::Error::InvalidCertificate(_)
+        | rustls::Error::PeerSentOversizedRecord
+        | rustls::Error::NoApplicationProtocol => HandshakeFailure::Peer,
+        _ => HandshakeFailure::Local,
+    }
+}
+
 /// Go's `net.IPNet`: a network, as `net.ParseCIDR` reads one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IpNet {
