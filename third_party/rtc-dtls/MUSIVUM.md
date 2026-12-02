@@ -1,6 +1,6 @@
 # rtc-dtls, with pion's retransmission backoff
 
-This directory is the crate `rtc-dtls` 0.21.1 of webrtc-rs (https://github.com/webrtc-rs/rtc,
+This directory is the crate `rtc-dtls` 0.21.2 of webrtc-rs (https://github.com/webrtc-rs/rtc,
 MIT or Apache-2.0: the two licence files here are that repository's) as published on
 crates.io, with one change, `MUSIVUM.patch`. Of the published crate `src`, `examples` and
 `benches` (which its unchanged `Cargo.toml` names), the licences and the README are here.

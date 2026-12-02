@@ -1004,8 +1004,8 @@ async fn test_data_channels() {
         let channel = at_server.lock()[0].clone();
         assert_eq!(channel.label(), "_lossy");
         assert!(!channel.ordered());
-        // `rtc` does not say how often a channel the other side opened retransmits.
-        assert_eq!(channel.max_retransmits(), None);
+        // As the client made it (`rtc` says so since 0.21.2).
+        assert_eq!(channel.max_retransmits(), Some(0));
         assert!(!channel.negotiated());
         assert_eq!(channel.id(), from_client.id());
     }
@@ -2980,8 +2980,12 @@ async fn test_codec_preferences_outlive_an_offer() {
 /// LiveKit configures one to a client transceiver that has no preferences. The client's
 /// re-offer has no `sprop-stereo` (a browser's has none): the audio that arrives after it is
 /// still the stereo Opus the server's answers give, with the payload type of its answers.
-/// `rtc` forgets the streams at a negotiation and binds each again at its next packet, with
-/// the codec it maps that packet to; `on_track` comes once for a stream, as pion's `OnTrack`.
+/// Since 0.21.2 `rtc` keeps a receiver's streams through a negotiation that names the same
+/// track (as pion does, `runIfNewReceiver`): they are neither unbound nor bound again, so
+/// they keep the codec they were bound with, and their packets go on reaching the sink;
+/// `on_track` comes once for a stream, as pion's `OnTrack`. (0.21.1 forgot the streams at
+/// every negotiation and bound each again at its next packet, which for a simulcast layer
+/// whose packets no longer carry MID and RID never came.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_media_after_a_renegotiation_has_its_codec() {
     let server = Peer::server();
@@ -3092,12 +3096,23 @@ async fn test_media_after_a_renegotiation_has_its_codec() {
         .set_remote_description(server.pc.local_description().unwrap())
         .unwrap();
 
-    // `rtc` binds each stream again at its first packet after a negotiation; the tracks are
-    // not announced again, and keep their codecs.
-    check(
-        2,
-        send_until_bound(2, &mut sequence_number, streams.0, streams.1).await,
-    );
+    // The streams stay bound as they were, with their codecs, and their packets go on
+    // arriving; the tracks are not announced again, and keep their codecs.
+    send_until_received(20, &mut sequence_number, streams.0, streams.1).await;
+    for (peer, ssrc) in [(&client, audio_ssrc), (&server, video_ssrc)] {
+        let calls = peer.sink.calls.lock();
+        assert!(
+            !calls
+                .iter()
+                .any(|c| matches!(c, SinkCall::UnbindRemote(s) if *s == ssrc)),
+            "{ssrc} was unbound"
+        );
+        let binds = calls
+            .iter()
+            .filter(|c| matches!(c, SinkCall::BindRemote(s) if *s == ssrc))
+            .count();
+        assert_eq!(binds, 1, "{ssrc} was bound again");
+    }
     assert_eq!((1, 1), announcements());
     let tracks: Vec<_> = client
         .tracks
@@ -3110,6 +3125,57 @@ async fn test_media_after_a_renegotiation_has_its_codec() {
 
     client.pc.close().unwrap();
     server.pc.close().unwrap();
+}
+
+/// Writes the audio track's packets from one peer and the video track's from the other until
+/// `n` more packets of each stream have reached the sink of the other end.
+async fn send_until_received(
+    n: usize,
+    sequence_number: &mut u16,
+    (audio_peer, audio): (&Peer, &TestTrack),
+    (video_peer, video): (&Peer, &TestTrack),
+) {
+    let (audio_ssrc, video_ssrc) = (audio.context().ssrc(), video.context().ssrc());
+    let received = |peer: &Peer, ssrc: u32| {
+        let calls = peer.sink.calls.lock();
+        calls
+            .iter()
+            .filter(|c| matches!(c, SinkCall::Rtp(s) if *s == ssrc))
+            .count()
+    };
+    let before = (
+        received(video_peer, audio_ssrc),
+        received(audio_peer, video_ssrc),
+    );
+    for _ in 0..500 {
+        *sequence_number = sequence_number.wrapping_add(1);
+        audio
+            .writer()
+            .write_rtp(
+                &header(audio_ssrc, audio.payload_type(), *sequence_number),
+                &[1; 20],
+            )
+            .unwrap();
+        video
+            .writer()
+            .write_rtp(
+                &header(video_ssrc, video.payload_type(), *sequence_number),
+                &[2; 20],
+            )
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if received(video_peer, audio_ssrc) >= before.0 + n
+            && received(audio_peer, video_ssrc) >= before.1 + n
+        {
+            return;
+        }
+    }
+    panic!(
+        "not {n} more packets of each stream arrived: {:?} at the audio's receiver, {:?} at \
+         the video's",
+        video_peer.sink.calls.lock().len(),
+        audio_peer.sink.calls.lock().len()
+    );
 }
 
 /// Writes the audio track's packets from one peer and the video track's from the other until

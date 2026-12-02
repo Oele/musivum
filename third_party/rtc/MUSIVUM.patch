@@ -1,4 +1,4 @@
-diff -ru a/src/peer_connection/configuration/setting_engine.rs b/src/peer_connection/configuration/setting_engine.rs
+diff -ruN a/src/peer_connection/configuration/setting_engine.rs b/src/peer_connection/configuration/setting_engine.rs
 --- a/src/peer_connection/configuration/setting_engine.rs
 +++ b/src/peer_connection/configuration/setting_engine.rs
 @@ -357,6 +357,8 @@
@@ -10,7 +10,7 @@ diff -ru a/src/peer_connection/configuration/setting_engine.rs b/src/peer_connec
      pub(crate) disable_certificate_fingerprint_verification: bool,
      pub(crate) allow_insecure_verification_algorithm: bool,
      pub(crate) disable_media_engine_copy: bool,
-@@ -587,6 +589,14 @@
+@@ -607,6 +609,14 @@
          self
      }
  
@@ -25,10 +25,31 @@ diff -ru a/src/peer_connection/configuration/setting_engine.rs b/src/peer_connec
      /// Configures ICE connection attempt behavior, including number of connection attempts
      /// per candidate, and the amount of time between connection attempts.
      ///
-diff -ru a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
+diff -ruN a/src/peer_connection/handler/dtls.rs b/src/peer_connection/handler/dtls.rs
+--- a/src/peer_connection/handler/dtls.rs
++++ b/src/peer_connection/handler/dtls.rs
+@@ -553,6 +553,8 @@
+                 disable_certificate_fingerprint_verification: false,
+                 replay_protection: Default::default(),
+                 crypto_provider: provider,
++                // musivum: the field the patch adds (see MUSIVUM.md)
++                dtls_retransmission_interval: None,
+             },
+         )
+         .expect("transport");
+@@ -582,6 +584,8 @@
+                 disable_certificate_fingerprint_verification: false,
+                 replay_protection: Default::default(),
+                 crypto_provider: provider,
++                // musivum: the field the patch adds (see MUSIVUM.md)
++                dtls_retransmission_interval: None,
+             },
+         )
+         .expect("transport");
+diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
 --- a/src/peer_connection/internal.rs
 +++ b/src/peer_connection/internal.rs
-@@ -134,6 +134,7 @@
+@@ -135,6 +135,7 @@
              disable_certificate_fingerprint_verification: setting_engine
                  .disable_certificate_fingerprint_verification,
              replay_protection: setting_engine.replay_protection,
@@ -36,10 +57,10 @@ diff -ru a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
              crypto_provider,
          })?;
  
-diff -ru a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
+diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
 --- a/src/peer_connection/mod.rs
 +++ b/src/peer_connection/mod.rs
-@@ -1445,7 +1445,8 @@
+@@ -1473,7 +1473,8 @@
                                  transceiver.set_direction(RTCRtpTransceiverDirection::Recvonly);
                              }
  
@@ -49,7 +70,7 @@ diff -ru a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                                  media,
                                  &self.media_engine,
                              )?;
-@@ -1528,10 +1529,9 @@
+@@ -1556,10 +1557,9 @@
  
                          transceiver.set_current_direction(direction);
  
@@ -63,7 +84,7 @@ diff -ru a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                      }
                  }
              }
-diff -ru a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/transport/dtls/mod.rs
+diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/transport/dtls/mod.rs
 --- a/src/peer_connection/transport/dtls/mod.rs
 +++ b/src/peer_connection/transport/dtls/mod.rs
 @@ -14,7 +14,7 @@
@@ -136,7 +157,7 @@ diff -ru a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/trans
                  crypto_provider: provider.clone(),
              })
          };
-diff -ru a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
+diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 --- a/src/rtp_transceiver/internal.rs
 +++ b/src/rtp_transceiver/internal.rs
 @@ -4,7 +4,7 @@
@@ -194,7 +215,7 @@ diff -ru a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 +        Ok(filtered_codecs)
      }
  }
-diff -ru a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/rtp_receiver/internal.rs
+diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/rtp_receiver/internal.rs
 --- a/src/rtp_transceiver/rtp_receiver/internal.rs
 +++ b/src/rtp_transceiver/rtp_receiver/internal.rs
 @@ -7,8 +7,8 @@
@@ -319,7 +340,7 @@ diff -ru a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/rt
      pub(crate) fn set_track(&mut self, track: MediaStreamTrack) {
          self.track = track;
      }
-diff -ru a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp_sender/internal.rs
+diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp_sender/internal.rs
 --- a/src/rtp_transceiver/rtp_sender/internal.rs
 +++ b/src/rtp_transceiver/rtp_sender/internal.rs
 @@ -3,6 +3,7 @@
@@ -343,7 +364,7 @@ diff -ru a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp_
  
              self.last_returned_parameters = Some(RTCRtpSendParameters {
                  rtp_parameters,
-diff -ru a/src/rtp_transceiver/rtp_sender/rtp_codec.rs b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
+diff -ruN a/src/rtp_transceiver/rtp_sender/rtp_codec.rs b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
 --- a/src/rtp_transceiver/rtp_sender/rtp_codec.rs
 +++ b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
 @@ -254,21 +254,23 @@

@@ -1,6 +1,6 @@
 # rtc-ice, with a controlled agent that follows the nomination
 
-This directory is the crate `rtc-ice` 0.21.1 of webrtc-rs (https://github.com/webrtc-rs/rtc,
+This directory is the crate `rtc-ice` 0.21.2 of webrtc-rs (https://github.com/webrtc-rs/rtc,
 MIT or Apache-2.0: the two licence files here are that repository's) as published on
 crates.io, with two changes, `MUSIVUM.patch`. Of the published crate `src`, `examples` (which
 its unchanged `Cargo.toml` names, so that `cargo test` runs here), the licences and the README
@@ -48,7 +48,10 @@ stay, with what was last sent to and received from it (`copyCandidateActivity`).
 kept both, the peer-reflexive one first, so the selected pair went on having a
 peer-reflexive remote where pion's has the type that was signalled (a relay, say), and a
 check from that address found the peer-reflexive pair. Test:
-`a_signalled_candidate_takes_the_place_of_a_peer_reflexive_one`.
+`a_signalled_candidate_takes_the_place_of_a_peer_reflexive_one`. Since 0.21.2 the crate holds
+at most `MAX_REMOTE_CANDIDATES` remote candidates; a candidate that takes a peer-reflexive
+one's place adds none, so the limit applies only to one that is added (merged by hand when
+the copy moved from 0.21.1 to 0.21.2).
 
 It is used through `[patch.crates-io]`. To move to a newer rtc-ice: replace the sources with
 the new version's and apply `MUSIVUM.patch`. If the change is accepted upstream, this

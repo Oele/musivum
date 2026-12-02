@@ -1,8 +1,8 @@
-diff -ru a/src/endpoint.rs b/src/endpoint.rs
+diff -ruN a/src/endpoint.rs b/src/endpoint.rs
 --- a/src/endpoint.rs
 +++ b/src/endpoint.rs
-@@ -1035,4 +1035,58 @@
-         );
+@@ -1431,4 +1431,58 @@
+         assert_eq!(alert.message.first(), Some(&(ContentType::Alert as u8)));
          Ok(())
      }
 +
@@ -60,7 +60,7 @@ diff -ru a/src/endpoint.rs b/src/endpoint.rs
 +        Ok(())
 +    }
  }
-diff -ru a/src/handshaker.rs b/src/handshaker.rs
+diff -ruN a/src/handshaker.rs b/src/handshaker.rs
 --- a/src/handshaker.rs
 +++ b/src/handshaker.rs
 @@ -4,7 +4,7 @@

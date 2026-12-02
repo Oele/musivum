@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "rtc"
-version = "0.21.1"
+version = "0.21.2"
 authors = ["Rain Liu <yliu@webrtc.rs>"]
 build = false
 autolib = false
@@ -279,6 +279,10 @@ name = "crypto_provider_peer_connections"
 path = "tests/crypto_provider_peer_connections.rs"
 
 [[test]]
+name = "data_channel_accept_reliability_rtc2rtc"
+path = "tests/data_channel_accept_reliability_rtc2rtc.rs"
+
+[[test]]
 name = "data_channel_backpressure_rtc2rtc"
 path = "tests/data_channel_backpressure_rtc2rtc.rs"
 
@@ -315,6 +319,10 @@ name = "data_channels_interop"
 path = "tests/data_channels_interop.rs"
 
 [[test]]
+name = "data_channels_negotiated_first_message_rtc2rtc"
+path = "tests/data_channels_negotiated_first_message_rtc2rtc.rs"
+
+[[test]]
 name = "data_channels_negotiated_rtc2rtc"
 path = "tests/data_channels_negotiated_rtc2rtc.rs"
 
@@ -333,6 +341,10 @@ path = "tests/dtls_disable_fingerprint_verification.rs"
 [[test]]
 name = "dtls_rsa_certificate"
 path = "tests/dtls_rsa_certificate.rs"
+
+[[test]]
+name = "extmap_renegotiation"
+path = "tests/extmap_renegotiation.rs"
 
 [[test]]
 name = "firefox_simulcast_interop"
@@ -357,6 +369,10 @@ path = "tests/ice_restart_by_rtc_interop.rs"
 [[test]]
 name = "ice_restart_by_webrtc_interop"
 path = "tests/ice_restart_by_webrtc_interop.rs"
+
+[[test]]
+name = "ice_source_filter"
+path = "tests/ice_source_filter.rs"
 
 [[test]]
 name = "ice_tcp_active_passive"
@@ -419,6 +435,10 @@ name = "reflect_webrtc_to_rtc_interop"
 path = "tests/reflect_webrtc_to_rtc_interop.rs"
 
 [[test]]
+name = "remote_input_out_of_range"
+path = "tests/remote_input_out_of_range.rs"
+
+[[test]]
 name = "renegotiation_duplicate_mid"
 path = "tests/renegotiation_duplicate_mid.rs"
 
@@ -474,16 +494,16 @@ path = "tests/trickle_ice_interop.rs"
 version = "1.12.0"
 
 [dependencies.crypto]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-crypto"
 
 [dependencies.datachannel]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-datachannel"
 
 [dependencies.dtls]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-dtls"
 
@@ -491,23 +511,23 @@ package = "rtc-dtls"
 version = "0.4.3"
 
 [dependencies.ice]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-ice"
 
 [dependencies.interceptor]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-interceptor"
 
 [dependencies.log]
 version = "0.4.33"
 
 [dependencies.mdns]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-mdns"
 
 [dependencies.media]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-media"
 
 [dependencies.pem]
@@ -522,12 +542,15 @@ features = ["pem"]
 default-features = false
 
 [dependencies.rtcp]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-rtcp"
 
 [dependencies.rtp]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-rtp"
+
+[dependencies.rustc-hash]
+version = "2"
 
 [dependencies.rustls]
 version = "0.23.27"
@@ -538,22 +561,19 @@ default-features = false
 version = "1"
 
 [dependencies.sctp]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-sctp"
 
 [dependencies.sdp]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-sdp"
 
 [dependencies.serde]
 version = "1.0.228"
 features = ["derive"]
 
-[dependencies.serde_json]
-version = "1.0.114"
-
 [dependencies.shared]
-version = "0.21.1"
+version = "0.21.2"
 features = [
     "marshal",
     "replay",
@@ -562,17 +582,17 @@ default-features = false
 package = "rtc-shared"
 
 [dependencies.srtp]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-srtp"
 
 [dependencies.stun]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-stun"
 
 [dependencies.turn]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-turn"
 
@@ -609,7 +629,7 @@ version = "0.14.28"
 features = ["full"]
 
 [dev-dependencies.ice]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-ice"
 
@@ -619,13 +639,16 @@ version = "0.4.33"
 [dev-dependencies.sansio]
 version = "1"
 
+[dev-dependencies.serde_json]
+version = "1.0.114"
+
 [dev-dependencies.shared]
-version = "0.21.1"
+version = "0.21.2"
 default-features = false
 package = "rtc-shared"
 
 [dev-dependencies.signal]
-version = "0.21.1"
+version = "0.21.2"
 package = "rtc-signal"
 
 [dev-dependencies.tokio]

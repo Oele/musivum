@@ -553,6 +553,8 @@ mod tests {
                 disable_certificate_fingerprint_verification: false,
                 replay_protection: Default::default(),
                 crypto_provider: provider,
+                // musivum: the field the patch adds (see MUSIVUM.md)
+                dtls_retransmission_interval: None,
             },
         )
         .expect("transport");
@@ -582,6 +584,8 @@ mod tests {
                 disable_certificate_fingerprint_verification: false,
                 replay_protection: Default::default(),
                 crypto_provider: provider,
+                // musivum: the field the patch adds (see MUSIVUM.md)
+                dtls_retransmission_interval: None,
             },
         )
         .expect("transport");

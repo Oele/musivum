@@ -1,6 +1,6 @@
 # rtc, with a transceiver's codecs as pion has them, and pion's DTLS retransmission setting
 
-This directory is the crate `rtc` 0.21.1 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
+This directory is the crate `rtc` 0.21.2 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
 or Apache-2.0: the two licence files here are that repository's) as published on crates.io,
 with two changes, `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
 the licences and the README are here: its examples, tests, documents and scripts are not
@@ -79,7 +79,10 @@ dtls crate's default, a flight sent again after a second, seven times at most; L
 seconds the client waits after ICE ("could not establish pc connection"); with 100 ms it
 connects in 0.9 s. Unset, nothing changes.
 
+The copy also gives the field the patch adds (`dtls_retransmission_interval`, `None`) in two
+tests of `src/peer_connection/handler/dtls.rs` that 0.21.2 added, so that they build.
+
 It is used through `[patch.crates-io]`. To move to a newer rtc: replace the sources with the
-new version's and apply `MUSIVUM.patch` (made with `diff -ru a/src b/src` against the
-published crate). If the change is accepted upstream, this directory goes away; it has not
-been proposed there yet.
+new version's and apply `MUSIVUM.patch` (made with `diff -ruN a b` against the published
+crate). If the change is accepted upstream, this directory goes away; the codec part was
+proposed there as webrtc-rs/rtc#328 (an issue, 2026-11-15).

@@ -1,7 +1,7 @@
 # The WebRTC library: `rtc`
 
-Decided on 2026-11-14: musivum stands on **`rtc`**, the protocol core of webrtc-rs (0.21.1,
-MIT or Apache-2.0), with its RTP crate patched by one field and five places of its own
+Decided on 2026-11-14: musivum stands on **`rtc`**, the protocol core of webrtc-rs (0.21.1, since 2026-12-02
+0.21.2; MIT or Apache-2.0), with its RTP crate patched by one field and five places of its own
 patched. This page says why, what was run to find out, what musivum's connection layer on it
 does, and what was not tested.
 
@@ -118,7 +118,7 @@ hard-coded.
    whose codec is gone); and replaces a transceiver's preferences with the other side's
    codecs at every remote description, offer or answer (pion only for a transceiver a
    remote offer creates), so preferences did not outlive a renegotiation. `third_party/rtc`
-   is `rtc` 0.21.1 with all of this as pion has it, in five places of about 150 changed
+   is `rtc` 0.21.2 with all of this as pion has it, in five places of about 150 changed
    lines (`MUSIVUM.md`, `MUSIVUM.patch`), used through `[patch.crates-io]`. Incoming payload
    types are mapped through the codecs the latest remote description gave the receiver's
    media section, where `rtc` used the preferences it had set from it (pion uses its media
@@ -135,7 +135,7 @@ hard-coded.
    check coming before its candidates; when it nominated a better pair later, musivum went
    on sending DTLS and media to the first. On loopback that still arrived; behind a phone's
    hotspot ICE connected and the connection never did (found in production, 2026-11-14).
-   `third_party/rtc-ice` is `rtc-ice` 0.21.1 with pion's rules (`MUSIVUM.md`,
+   `third_party/rtc-ice` is `rtc-ice` 0.21.2 with pion's rules (`MUSIVUM.md`,
    `MUSIVUM.patch`), used through `[patch.crates-io]`, and with pion's replacement of a
    peer-reflexive candidate by one signalled at its address (RFC 8838, 11.4), which `rtc`
    did not do either. Not proposed upstream yet.
@@ -183,8 +183,8 @@ Found in `rtc` 0.21.1 while building it (the places named are under `src/` of th
    RTX packets itself (`pkg/sfu/interceptor/rtx.go`), which is the part to port for it.
 2. **A data channel added by a later negotiation never opens**: the SCTP association is
    only begun when DTLS completes (`peer_connection/handler/sctp.rs`). LiveKit creates its channels before the first offer.
-3. A channel the remote opened reports no retransmission limits
-   (`data_channel/internal.rs`, `accept`).
+3. A channel the remote opened reported no retransmission limits
+   (`data_channel/internal.rs`, `accept`); 0.21.2 reports them.
 4. `rtc` has no public getters for the connection's states (`peer_connection/mod.rs`; the
    layer tracks them from events) and sets the gathering state back on every local
    description. An ICE restart reuses credentials that were fixed with
@@ -198,6 +198,16 @@ Found in `rtc` 0.21.1 while building it (the places named are under `src/` of th
    Opus parameters in the publisher's answer) and remote descriptions before setting, both
    of which `rtc` allows. `tr.SetMid(mid)`, used for migration only, has no public
    counterpart in `rtc`.
+6. **A renegotiation forgot the streams of a simulcast track** (fixed upstream in 0.21.2,
+   `peer_connection/internal.rs`, `start_rtp`). Every remote description gave each receiver
+   a new track whose layers had no SSRC, to be learned again from the MID and RID header
+   extensions of the next packets; Chrome stops sending those once the receiver has
+   acknowledged the stream, so they were not. When the track was unpublished later, its
+   streams were not unbound and it never ended: of two video tracks taken off one after
+   the other, the other participants saw one go (asaroton's tracker, 2026-11-24;
+   `tests/call/unpub2.js`: 4 of 4 trials with one peer connection, 2 of 4 with two, none
+   against LiveKit). 0.21.2 keeps a receiver's track when the description names the same
+   one, as pion does (`runIfNewReceiver`).
 6. A rollback removes transceivers by index (`peer_connection/internal.rs`); passed
    through, untested.
 7. Not there yet in the layer: detached data channels with deadlines (LiveKit writes with a

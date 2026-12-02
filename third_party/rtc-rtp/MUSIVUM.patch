@@ -1,7 +1,7 @@
-diff -ru a/src/header.rs b/src/header.rs
+diff -ruN a/src/header.rs b/src/header.rs
 --- a/src/header.rs
 +++ b/src/header.rs
-@@ -105,6 +105,10 @@
+@@ -107,6 +107,10 @@
      pub extensions: Vec<Extension>,
      /// Padding bytes appended to the extension block so it ends on a 32-bit boundary.
      pub extensions_padding: usize,
@@ -12,7 +12,7 @@ diff -ru a/src/header.rs b/src/header.rs
  }
  
  impl Unmarshal for Header {
-@@ -267,6 +271,7 @@
+@@ -268,6 +272,7 @@
              extension_profile,
              extensions,
              extensions_padding,
@@ -20,7 +20,7 @@ diff -ru a/src/header.rs b/src/header.rs
          })
      }
  }
-diff -ru a/src/packet/mod.rs b/src/packet/mod.rs
+diff -ruN a/src/packet/mod.rs b/src/packet/mod.rs
 --- a/src/packet/mod.rs
 +++ b/src/packet/mod.rs
 @@ -43,13 +43,14 @@
@@ -67,3 +67,15 @@ diff -ru a/src/packet/mod.rs b/src/packet/mod.rs
              if padding_len == 0 {
                  padding_len = 4;
              }
+diff -ruN a/src/packetizer/packetizer_test.rs b/src/packetizer/packetizer_test.rs
+--- a/src/packetizer/packetizer_test.rs
++++ b/src/packetizer/packetizer_test.rs
+@@ -78,6 +78,8 @@
+                 payload: Bytes::from_static(&[0x40, 0, 0]),
+             }],
+             extensions_padding: 0,
++            // musivum: the field the patch adds (see MUSIVUM.md)
++            padding_size: 0,
+         },
+         payload: Bytes::from_static(&[0x11, 0x12, 0x13, 0x14]),
+     };

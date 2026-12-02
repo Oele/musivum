@@ -78,6 +78,8 @@ fn test_packetizer_abs_send_time() -> Result<()> {
                 payload: Bytes::from_static(&[0x40, 0, 0]),
             }],
             extensions_padding: 0,
+            // musivum: the field the patch adds (see MUSIVUM.md)
+            padding_size: 0,
         },
         payload: Bytes::from_static(&[0x11, 0x12, 0x13, 0x14]),
     };

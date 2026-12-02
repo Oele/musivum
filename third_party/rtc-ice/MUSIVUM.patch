@@ -1,4 +1,4 @@
-diff -ru a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_musivum_test.rs
+diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_musivum_test.rs
 --- a/src/agent/agent_selector_musivum_test.rs
 +++ b/src/agent/agent_selector_musivum_test.rs
 @@ -0,0 +1,302 @@
@@ -304,10 +304,10 @@ diff -ru a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_m
 +    assert_eq!(pairs, a.candidate_pairs.len());
 +}
 +
-diff -ru a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
+diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
 --- a/src/agent/agent_selector.rs
 +++ b/src/agent/agent_selector.rs
-@@ -505,6 +505,20 @@
+@@ -522,6 +522,20 @@
                      self.remote_candidates[p.remote_index].addr(),
                      rtt.as_millis()
                  );
@@ -328,7 +328,7 @@ diff -ru a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
              } else {
                  // This shouldn't happen
                  error!("Success response from invalid candidate pair");
-@@ -532,20 +546,37 @@
+@@ -551,20 +565,37 @@
              // Track request received on the candidate pair
              self.candidate_pairs[pair_index].on_request_received();
  
@@ -370,7 +370,7 @@ diff -ru a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
                  } else {
                      // If the received Binding request triggered a new check to be
                      // enqueued in the triggered-check queue (Section 7.3.1.4), once the
-@@ -555,12 +586,46 @@
+@@ -574,12 +605,46 @@
                      // MUST remove the candidate pair from the valid list, set the
                      // candidate pair state to Failed, and set the checklist state to
                      // Failed.
@@ -420,7 +420,7 @@ diff -ru a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
 +        }
 +    }
  }
-diff -ru a/src/agent/mod.rs b/src/agent/mod.rs
+diff -ruN a/src/agent/mod.rs b/src/agent/mod.rs
 --- a/src/agent/mod.rs
 +++ b/src/agent/mod.rs
 @@ -10,6 +10,9 @@
@@ -433,22 +433,44 @@ diff -ru a/src/agent/mod.rs b/src/agent/mod.rs
  
  /// Configuration for a new [`Agent`]: servers, timeouts and role.
  pub mod agent_config;
-@@ -500,12 +503,26 @@
-     fn trigger_request_connectivity_check(&mut self, remote_candidates: Vec<Candidate>) {
+@@ -543,23 +546,37 @@
+         let mut all_added = true;
          for c in remote_candidates {
              if !self.remote_candidates.iter().any(|cand| cand.equal(&c)) {
+-                if self.remote_candidates.len() >= MAX_REMOTE_CANDIDATES {
+-                    warn!(
+-                        "[{}]: ignoring remote candidate {}: already holding {}",
+-                        self.get_name(),
+-                        c,
+-                        MAX_REMOTE_CANDIDATES
+-                    );
+-                    all_added = false;
+-                    continue;
+-                }
+-
 -                self.remote_candidates.push(c);
 -                let remote_index = self.remote_candidates.len() - 1;
 +                // musivum: RFC 8838 Section 11.4, as pion's `replaceRedundantPeerReflexiveCandidates`:
 +                // a signalled candidate at the transport address of a peer-reflexive one takes
 +                // its place, with its pairs, their priorities and the selection (the pairs
-+                // keep the priorities they were made with, pion's `setPriorityOverride`).
++                // keep the priorities they were made with, pion's `setPriorityOverride`). It adds
++                // no candidate, so the limit below is not in its way.
 +                let remote_index = match self.redundant_peer_reflexive(&c) {
 +                    Some(index) => {
 +                        self.replace_peer_reflexive(index, c);
 +                        index
 +                    }
 +                    None => {
++                        if self.remote_candidates.len() >= MAX_REMOTE_CANDIDATES {
++                            warn!(
++                                "[{}]: ignoring remote candidate {}: already holding {}",
++                                self.get_name(),
++                                c,
++                                MAX_REMOTE_CANDIDATES
++                            );
++                            all_added = false;
++                            continue;
++                        }
 +                        self.remote_candidates.push(c);
 +                        self.remote_candidates.len() - 1
 +                    }
@@ -462,8 +484,8 @@ diff -ru a/src/agent/mod.rs b/src/agent/mod.rs
                      {
                          self.add_pair(local_index, remote_index);
                      }
-@@ -516,6 +533,38 @@
-         }
+@@ -571,6 +588,38 @@
+         all_added
      }
  
 +    /// musivum: pion's `removeRedundantPrflxFromSet` for one candidate: the peer-reflexive
@@ -501,7 +523,7 @@ diff -ru a/src/agent/mod.rs b/src/agent/mod.rs
      /// Sets the credentials of the remote agent.
      pub fn set_remote_credentials(
          &mut self,
-diff -ru a/src/candidate/candidate_pair.rs b/src/candidate/candidate_pair.rs
+diff -ruN a/src/candidate/candidate_pair.rs b/src/candidate/candidate_pair.rs
 --- a/src/candidate/candidate_pair.rs
 +++ b/src/candidate/candidate_pair.rs
 @@ -79,6 +79,9 @@
