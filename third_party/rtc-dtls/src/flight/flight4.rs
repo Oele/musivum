@@ -42,14 +42,17 @@ impl fmt::Display for Flight4 {
     }
 }
 
-impl Flight for Flight4 {
-    fn parse(
-        &self,
-        //tx: &mut mpsc::Sender<mpsc::Sender<()>>,
+impl Flight4 {
+    /// Processes the client's Certificate, ClientKeyExchange and CertificateVerify, and returns
+    /// the handshake sequence after them. `parse` calls it until it succeeds, and not again: its
+    /// signature and certificate checks are the expensive part of the server's handshake, and a
+    /// client that holds back its Finished must not get them repeated for every datagram it
+    /// sends (pion/dtls GHSA-qpgj-64qg-5m4r).
+    fn process_client_flight(
         state: &mut State,
         cache: &HandshakeCache,
         cfg: &HandshakeConfig,
-    ) -> Result<Box<dyn Flight>, (Option<Alert>, Option<Error>)> {
+    ) -> Result<isize, (Option<Alert>, Option<Error>)> {
         let (seq, msgs) = match cache.full_pull_map(
             state.handshake_recv_sequence,
             &[
@@ -415,6 +418,27 @@ impl Flight for Flight4 {
                 }
             }
         }
+
+        Ok(seq)
+    }
+}
+
+impl Flight for Flight4 {
+    fn parse(
+        &self,
+        //tx: &mut mpsc::Sender<mpsc::Sender<()>>,
+        state: &mut State,
+        cache: &HandshakeCache,
+        cfg: &HandshakeConfig,
+    ) -> Result<Box<dyn Flight>, (Option<Alert>, Option<Error>)> {
+        let seq = match state.client_flight_seq {
+            Some(seq) => seq,
+            None => {
+                let seq = Flight4::process_client_flight(state, cache, cfg)?;
+                state.client_flight_seq = Some(seq);
+                seq
+            }
+        };
 
         // Now, encrypted packets can be handled
         /*TODO:
@@ -867,5 +891,110 @@ mod tests {
         let f = Flight4 {};
         let res = f.parse(&mut state, &cache, &cfg);
         assert!(res.is_err());
+    }
+
+    fn push_client_message(
+        cache: &mut HandshakeCache,
+        epoch: u16,
+        message_sequence: u16,
+        message: HandshakeMessage,
+    ) -> Vec<u8> {
+        let typ = message.handshake_type();
+        let mut handshake = Handshake::new(message);
+        handshake.handshake_header.message_sequence = message_sequence;
+        let mut raw = vec![];
+        handshake.marshal(&mut raw).unwrap();
+        assert!(cache.push(raw.clone(), epoch, message_sequence, typ, true));
+        raw
+    }
+
+    // The client's flight is verified once per handshake, however many datagrams the client
+    // sends before its Finished: `parse` runs for every one of them (pion/dtls
+    // GHSA-qpgj-64qg-5m4r).
+    #[test]
+    fn test_flight4_processes_client_flight_once() -> Result<()> {
+        use crate::cipher_suite::cipher_suite_aes_128_gcm_sha256::CipherSuiteAes128GcmSha256;
+        use crate::handshake::handshake_message_certificate_verify::HandshakeMessageCertificateVerify;
+        use crate::handshake::handshake_message_client_key_exchange::HandshakeMessageClientKeyExchange;
+        use crate::handshake::handshake_message_finished::HandshakeMessageFinished;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let provider =
+            crypto::default_provider().expect("a built-in crypto provider is enabled for tests");
+        let certificate =
+            Certificate::generate_self_signed(vec!["localhost".to_owned()], provider.crypto())?;
+        let client_keypair = NamedCurve::X25519.generate_keypair_with_crypto(provider.crypto())?;
+        let mut state = State {
+            cipher_suite: Some(Box::new(CipherSuiteAes128GcmSha256::new(false))),
+            local_keypair: Some(
+                NamedCurve::X25519.generate_keypair_with_crypto(provider.crypto())?,
+            ),
+            ..State::new(provider.clone(), false)
+        };
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let mut cfg = HandshakeConfig::new(provider);
+        cfg.client_auth = ClientAuthType::RequireAnyClientCert;
+        cfg.local_signature_schemes = default_signature_schemes();
+        cfg.verify_peer_certificate = Some(Arc::new(move |_, _| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }));
+
+        let mut cache = HandshakeCache::new();
+        let mut transcript = push_client_message(
+            &mut cache,
+            0,
+            0,
+            HandshakeMessage::Certificate(HandshakeMessageCertificate {
+                certificate: certificate.certificate.iter().map(|c| c.to_vec()).collect(),
+            }),
+        );
+        transcript.extend(push_client_message(
+            &mut cache,
+            0,
+            1,
+            HandshakeMessage::ClientKeyExchange(HandshakeMessageClientKeyExchange {
+                identity_hint: vec![],
+                public_key: client_keypair.public_key.clone(),
+            }),
+        ));
+        let algorithm = SignatureHashAlgorithm {
+            hash: HashAlgorithm::Sha256,
+            signature: SignatureAlgorithm::Ecdsa,
+        };
+        let signature =
+            generate_certificate_verify(&transcript, &algorithm, &certificate.private_key)?;
+        push_client_message(
+            &mut cache,
+            0,
+            2,
+            HandshakeMessage::CertificateVerify(HandshakeMessageCertificateVerify {
+                algorithm,
+                signature,
+            }),
+        );
+
+        // Every datagram of the client before its Finished: the flight is checked once.
+        for _ in 0..100 {
+            assert!(matches!(
+                Flight4 {}.parse(&mut state, &cache, &cfg),
+                Err((None, None))
+            ));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        push_client_message(
+            &mut cache,
+            1,
+            3,
+            HandshakeMessage::Finished(HandshakeMessageFinished {
+                verify_data: vec![0; 12],
+            }),
+        );
+        assert!(Flight4 {}.parse(&mut state, &cache, &cfg).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        Ok(())
     }
 }

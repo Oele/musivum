@@ -17,7 +17,6 @@ const CRYPTO_GCM_NONCE_LENGTH: usize = 12;
 
 /// AES-GCM authenticated encryption for DTLS records, holding the per-direction keys.
 pub struct CryptoGcm {
-    provider: Arc<dyn RTCCryptoProvider>,
     local_gcm: Box<dyn AeadCipher>,
     remote_gcm: Box<dyn AeadCipher>,
     local_write_iv: Vec<u8>,
@@ -42,7 +41,6 @@ impl CryptoGcm {
             .new_aead(AeadAlgorithm::Aes128Gcm, remote_key)
             .map_err(crypto_error)?;
         Ok(CryptoGcm {
-            provider,
             local_gcm,
             local_write_iv: local_write_iv.to_vec(),
             remote_gcm,
@@ -61,10 +59,7 @@ impl CryptoGcm {
 
         let mut nonce = [0u8; CRYPTO_GCM_NONCE_LENGTH];
         nonce[..4].copy_from_slice(&self.local_write_iv[..4]);
-        self.provider
-            .random()
-            .fill(&mut nonce[4..])
-            .map_err(crypto_error)?;
+        nonce[4..].copy_from_slice(&explicit_nonce(pkt_rlh));
 
         let additional_data = generate_aead_additional_data(pkt_rlh, payload.len());
 
@@ -202,6 +197,38 @@ mod tests {
             &raw[..RECORD_LAYER_HEADER_SIZE - 2]
         );
         assert_eq!(&decrypted[RECORD_LAYER_HEADER_SIZE..], &payload[..]);
+    }
+
+    /// The explicit nonce is the record's epoch and sequence number, not random bytes, so no two
+    /// records share one under a key (pion/dtls GHSA-9f3f-wv7r-qc8r).
+    #[test]
+    fn test_crypto_gcm_explicit_nonce_is_epoch_and_sequence_number() {
+        let key = [0x11u8; 16];
+        let iv = [0x22u8; 4];
+        let mut cg =
+            CryptoGcm::new(crypto::default_provider().unwrap(), &key, &iv, &key, &iv).unwrap();
+
+        let header = RecordLayerHeader {
+            content_type: ContentType::ApplicationData,
+            protocol_version: PROTOCOL_VERSION1_2,
+            epoch: 2,
+            sequence_number: 0x1234_5678_9abc,
+            content_len: 7,
+        };
+        let mut raw = Vec::new();
+        header.marshal(&mut raw).unwrap();
+        raw.extend_from_slice(b"payload");
+
+        let encrypted = cg.encrypt(&header, &raw).unwrap();
+        assert_eq!(
+            &encrypted[RECORD_LAYER_HEADER_SIZE..RECORD_LAYER_HEADER_SIZE + 8],
+            &[0x00, 0x02, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc]
+        );
+        assert_eq!(cg.encrypt(&header, &raw).unwrap(), encrypted);
+        assert_eq!(
+            &cg.decrypt(&encrypted).unwrap()[RECORD_LAYER_HEADER_SIZE..],
+            b"payload"
+        );
     }
 
     /// A record long enough to hold the explicit nonce but too short for the

@@ -470,6 +470,13 @@ pub(crate) fn generate_aead_additional_data(h: &RecordLayerHeader, payload_len: 
     additional_data
 }
 
+/// The explicit part of an AES-GCM or AES-CCM record nonce: the record's epoch and sequence
+/// number, as RFC 9325 7.2.1 recommends. They never repeat under one key, where 8 random bytes
+/// can; and a repeated GCM nonce gives away the authentication key.
+pub(crate) fn explicit_nonce(h: &RecordLayerHeader) -> [u8; 8] {
+    ((u64::from(h.epoch) << 48) | (h.sequence_number & 0x0000_ffff_ffff_ffff)).to_be_bytes()
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

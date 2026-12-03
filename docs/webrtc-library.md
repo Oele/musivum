@@ -151,6 +151,16 @@ hard-coded.
    had 0.8 s in all, and an iPhone behind a TURN relay on a mobile network failed it in
    production. `third_party/rtc-dtls` has pion's backoff (100, 200, 400 ms … to 60 s; the
    seven cover 25.5 s).
+8. **Two of pion's DTLS security fixes were not in it.** On 2026-12-03 the `rtc` crates were
+   compared with the security advisories pion had published for the code they port (dtls,
+   stun, rtp, interceptor, webrtc: thirteen). Eleven did not apply: fixed in 0.21.2 already,
+   not reachable from WebRTC (session resumption), impossible in safe Rust (a data race), or
+   in code musivum does not use (the library's interceptors; musivum's ported downtrack gives
+   every retransmission a new RTX sequence number). Two did, in `rtc-dtls`: AES-GCM and
+   AES-CCM records took a random explicit nonce, which can repeat under a key
+   (GHSA-9f3f-wv7r-qc8r), and a server verified the client's certificate flight again for
+   every datagram before its Finished (GHSA-qpgj-64qg-5m4r). `third_party/rtc-dtls` has
+   pion's fixes, each with a test that fails without it (its `MUSIVUM.md`).
 
 None of these changes the structure of the port.
 
