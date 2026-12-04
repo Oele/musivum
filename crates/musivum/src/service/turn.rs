@@ -10,6 +10,8 @@
 //   listener is `proxyproto.rs`, written after the specification with go-proxyproto's
 //   behaviour; `proxyProtocolPolicy` is its connection policy, an untrusted proxy being an
 //   `InvalidUpstream` error (go-proxyproto's `ErrInvalidUpstream`).
+// - New: the certificate is read again when its files change (`ReloadingCert`), so that a
+//   renewed certificate is served without a restart; LiveKit reads it once, at the start.
 // - pion's logger factory (`pionlogger.NewLoggerFactory`) is the server's logger with the
 //   component that factory gives pion's scope "turn", `pion.turn`, so that `pion_level` (by
 //   default `error`) and `component_levels` govern it as in LiveKit.
@@ -294,23 +296,122 @@ pub(crate) fn new_turn_tcp_listener(
     Ok(listener)
 }
 
-// tls.LoadX509KeyPair and the configuration made of it.
+// tls.LoadX509KeyPair and the configuration made of it, with the certificate read again
+// when its files change (`ReloadingCert`).
 fn load_tls_config(
     cert_file: &str,
     key_file: &str,
 ) -> Result<rustls::ServerConfig, Box<dyn std::error::Error>> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let resolver = ReloadingCert::new(cert_file, key_file, provider.clone())?;
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(resolver));
+    Ok(config)
+}
+
+/// New: the certificate of TURN/TLS, read again when its files change, so that a renewed
+/// certificate (certbot's, say) is served without a restart. LiveKit reads it once, at the
+/// start. At each handshake the files are read and compared with what was loaded; when they
+/// differ they are loaded, and if that fails (a certificate whose key is not written yet,
+/// say) the previous certificate stays, with a warning once for each change of the files.
+#[derive(Debug)]
+pub(crate) struct ReloadingCert {
+    cert_file: String,
+    key_file: String,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+    loaded: parking_lot::Mutex<LoadedCert>,
+}
+
+#[derive(Debug)]
+struct LoadedCert {
+    // Detect changes without retaining a printable copy of the private key's PEM.
+    file_hashes: [[u8; 32]; 2],
+    key: Arc<rustls::sign::CertifiedKey>,
+}
+
+fn file_hashes((cert, key): &(Vec<u8>, Vec<u8>)) -> [[u8; 32]; 2] {
+    [Sha256::digest(cert).into(), Sha256::digest(key).into()]
+}
+
+impl ReloadingCert {
+    pub(crate) fn new(
+        cert_file: &str,
+        key_file: &str,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    ) -> Result<ReloadingCert, Box<dyn std::error::Error>> {
+        let files = (std::fs::read(cert_file)?, std::fs::read(key_file)?);
+        let key = certified_key(&files, &provider)?;
+        Ok(ReloadingCert {
+            cert_file: cert_file.to_string(),
+            key_file: key_file.to_string(),
+            provider,
+            loaded: parking_lot::Mutex::new(LoadedCert {
+                file_hashes: file_hashes(&files),
+                key,
+            }),
+        })
+    }
+
+    /// The certificate to serve: the one loaded last, after loading the files again if they
+    /// changed.
+    pub(crate) fn current(&self) -> Arc<rustls::sign::CertifiedKey> {
+        let mut loaded = self.loaded.lock();
+        let files = match (
+            std::fs::read(&self.cert_file),
+            std::fs::read(&self.key_file),
+        ) {
+            (Ok(cert), Ok(key)) => (cert, key),
+            // Between the writes of a renewal, or gone: keep what there is.
+            _ => return loaded.key.clone(),
+        };
+        let hashes = file_hashes(&files);
+        if hashes != loaded.file_hashes {
+            match certified_key(&files, &self.provider) {
+                Ok(key) => {
+                    loaded.key = key;
+                    infow!(logger::get_logger(), "TURN TLS certificate reloaded",
+                        "certFile" => self.cert_file);
+                }
+                Err(err) => {
+                    warnw!(logger::get_logger(),
+                        "could not reload TURN TLS certificate, keeping the previous one", err,
+                        "certFile" => self.cert_file, "keyFile" => self.key_file);
+                }
+            }
+            loaded.file_hashes = hashes;
+        }
+        loaded.key.clone()
+    }
+}
+
+impl rustls::server::ResolvesServerCert for ReloadingCert {
+    fn resolve(
+        &self,
+        _client_hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.current())
+    }
+}
+
+// The certificate chain and key of PEM files' contents, the key checked against the
+// certificate as `with_single_cert` checks it.
+fn certified_key(
+    (cert, key): &(Vec<u8>, Vec<u8>),
+    provider: &rustls::crypto::CryptoProvider,
+) -> Result<Arc<rustls::sign::CertifiedKey>, Box<dyn std::error::Error>> {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-    let certs = CertificateDer::pem_file_iter(cert_file)?.collect::<Result<Vec<_>, _>>()?;
-    let key = PrivateKeyDer::from_pem_file(key_file)?;
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(certs, key)?;
-    Ok(config)
+    let certs = CertificateDer::pem_slice_iter(cert).collect::<Result<Vec<_>, _>>()?;
+    if certs.is_empty() {
+        return Err("no certificate in the certificate file".into());
+    }
+    let key = PrivateKeyDer::from_pem_slice(key)?;
+    Ok(Arc::new(rustls::sign::CertifiedKey::from_der(
+        certs, key, provider,
+    )?))
 }
 
 // proxyProtocolPolicy requires the PROXY header from trusted proxies and closes

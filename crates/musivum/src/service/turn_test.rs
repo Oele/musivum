@@ -2,7 +2,8 @@
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A connection the listener closed reads as the end of
 // the stream (`Ok(0)`), which is Go's `io.EOF` error. TestNewTurnServer_InvalidPeerCIDRFailsStartup
-// has no bind addresses, as there: nothing is bound.
+// has no bind addresses, as there: nothing is bound. New: three tests of the certificate read
+// again when its files change (`ReloadingCert`), at the end.
 
 use std::sync::Arc;
 
@@ -432,4 +433,229 @@ async fn test_new_turn_tcp_listener_proxy_protocol_requires_trusted_cidrs() {
     assert!(
         new_turn_tcp_listener(&proxy_protocol_turn_config(&["not-a-cidr"]), "127.0.0.1:0").is_err()
     );
+}
+
+// New: the TURN/TLS certificate is read again when its files change (`ReloadingCert`).
+
+// A directory of its own for a test's certificate files, removed when it goes.
+struct TestDir(std::path::PathBuf);
+
+impl TestDir {
+    fn new(name: &str) -> TestDir {
+        let dir = std::env::temp_dir().join(format!("musivum-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TestDir(dir)
+    }
+
+    fn path(&self, file: &str) -> String {
+        self.0.join(file).to_str().unwrap().to_string()
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+// A self-signed certificate: its DER, and the PEM of it and of its key.
+fn self_signed_cert() -> (Vec<u8>, String, String) {
+    let ck = rcgen::generate_simple_self_signed(vec!["turn.example".to_string()]).unwrap();
+    (
+        ck.cert.der().to_vec(),
+        ck.cert.pem(),
+        ck.signing_key.serialize_pem(),
+    )
+}
+
+// Writes a file as certbot renews one: a new file put in the old one's place.
+fn replace_file(path: &str, contents: &str) {
+    let tmp = format!("{path}.new");
+    std::fs::write(&tmp, contents).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
+}
+
+fn served(r: &ReloadingCert) -> Vec<u8> {
+    r.current().end_entity_cert().unwrap().to_vec()
+}
+
+#[test]
+fn test_reloading_cert_follows_its_files() {
+    let dir = TestDir::new("turn-tls-reload");
+    let (cert_file, key_file) = (dir.path("cert.pem"), dir.path("key.pem"));
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+
+    let (a_der, a_cert, a_key) = self_signed_cert();
+    replace_file(&cert_file, &a_cert);
+    replace_file(&key_file, &a_key);
+    let r = ReloadingCert::new(&cert_file, &key_file, provider).unwrap();
+    assert_eq!(served(&r), a_der);
+    assert_eq!(served(&r), a_der);
+
+    // renewed: both files new
+    let (b_der, b_cert, b_key) = self_signed_cert();
+    replace_file(&cert_file, &b_cert);
+    replace_file(&key_file, &b_key);
+    assert_eq!(served(&r), b_der);
+
+    // halfway through a renewal: the certificate new, its key not yet; the previous stays
+    let (c_der, c_cert, c_key) = self_signed_cert();
+    replace_file(&cert_file, &c_cert);
+    assert_eq!(served(&r), b_der);
+    assert_eq!(served(&r), b_der);
+    // and the key follows
+    replace_file(&key_file, &c_key);
+    assert_eq!(served(&r), c_der);
+
+    // a file that cannot be read or is no certificate: the previous stays
+    std::fs::remove_file(&cert_file).unwrap();
+    assert_eq!(served(&r), c_der);
+    replace_file(&cert_file, "not a certificate");
+    assert_eq!(served(&r), c_der);
+}
+
+#[test]
+fn test_reloading_cert_new_fails_on_a_mismatched_key() {
+    let dir = TestDir::new("turn-tls-mismatch");
+    let (cert_file, key_file) = (dir.path("cert.pem"), dir.path("key.pem"));
+    let (_, a_cert, _) = self_signed_cert();
+    let (_, _, b_key) = self_signed_cert();
+    replace_file(&cert_file, &a_cert);
+    replace_file(&key_file, &b_key);
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    assert!(ReloadingCert::new(&cert_file, &key_file, provider).is_err());
+    assert!(
+        new_turn_tcp_listener(
+            &TurnConfig {
+                cert_file,
+                key_file,
+                ..Default::default()
+            },
+            "127.0.0.1:0",
+        )
+        .is_err()
+    );
+}
+
+// A client's verifier that takes any certificate and keeps the one it was shown.
+#[derive(Debug)]
+struct RecordingVerifier {
+    provider: Arc<rustls::crypto::CryptoProvider>,
+    seen: parking_lot::Mutex<Vec<Vec<u8>>>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for RecordingVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        self.seen.lock().push(end_entity.to_vec());
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_new_turn_tcp_listener_serves_renewed_certificate() {
+    let dir = TestDir::new("turn-tls-listener");
+    let (cert_file, key_file) = (dir.path("cert.pem"), dir.path("key.pem"));
+    let (a_der, a_cert, a_key) = self_signed_cert();
+    replace_file(&cert_file, &a_cert);
+    replace_file(&key_file, &a_key);
+
+    let listener: Arc<dyn Listener> = Arc::from(
+        new_turn_tcp_listener(
+            &TurnConfig {
+                cert_file: cert_file.clone(),
+                key_file: key_file.clone(),
+                ..Default::default()
+            },
+            "127.0.0.1:0",
+        )
+        .unwrap(),
+    );
+    {
+        let listener = listener.clone();
+        tokio::spawn(async move {
+            // the handshake runs as the connection is first read
+            while let Ok(mut conn) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 16];
+                    let _ = conn.read(&mut buf).await;
+                });
+            }
+        });
+    }
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = Arc::new(RecordingVerifier {
+        provider: provider.clone(),
+        seen: parking_lot::Mutex::new(Vec::new()),
+    });
+    let client_config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(verifier.clone())
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
+    let addr = listener.addr().socket_addr();
+    let handshake = || async {
+        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let name = rustls::pki_types::ServerName::try_from("turn.example").unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            connector.connect(name, tcp),
+        )
+        .await
+        .expect("timed out waiting for the handshake")
+        .unwrap();
+    };
+
+    handshake().await;
+    let (b_der, b_cert, b_key) = self_signed_cert();
+    replace_file(&cert_file, &b_cert);
+    replace_file(&key_file, &b_key);
+    handshake().await;
+
+    assert_eq!(*verifier.seen.lock(), vec![a_der, b_der]);
+    let _ = listener.close();
 }
