@@ -1,6 +1,10 @@
-These files are copies from `protobufs/` of https://github.com/livekit/protocol at the
-version LiveKit v1.13.11 is built with (`upstream.toml`, `[livekit.modules]`): Copyright 2023
-LiveKit, Inc., Apache License 2.0. They are not changed here. Only the files a media server
-for calls needs are copied, with what they import.
+# LiveKit protocol definitions
 
-To move to another version: copy the same files from the new version over these and build.
+These files are copied verbatim from the [LiveKit protocol repository](https://github.com/livekit/protocol/tree/46332a036e252b59880320f00376273630232005/protobufs).
+The version used by LiveKit is recorded under `[livekit.modules]` in
+[upstream.toml](../../../upstream.toml). The definitions retain LiveKit's Apache-2.0
+licence. This directory contains the messages musivum uses and the LiveKit definitions they import.
+
+When updating the pin, copy the corresponding upstream files, including any new imports.
+Run `cargo build -p musivum-protocol` to regenerate the Rust bindings. The
+[build script](../build.rs) compiles the definitions with `protox`.

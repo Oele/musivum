@@ -14,8 +14,9 @@ way, to look at first.
   `github.com/pion/...`, `github.com/livekit/webrtc-pion/v4@...` which is the `pion/webrtc`
   LiveKit uses). Only open what `CLAUDE.md` allows; when in doubt, look at the module's
   `LICENSE` first.
-- `reference/` is not committed, so a git worktree of the repository does not have it: use
-  the main checkout's.
+- Run [`scripts/fetch-reference.sh`](../scripts/fetch-reference.sh) from the repository root
+  to fetch and verify the pinned LiveKit source. With Go installed it also downloads the
+  pinned modules. Linked worktrees share these copies in the main checkout.
 - `scripts/go-reference-test.sh -run TestName -v ./pkg/sfu` runs an upstream test at the pin.
   That is how "what does the original do here" is answered.
 
@@ -320,12 +321,9 @@ implements or calls these traits; the header of the file has them at greater len
 
 ## Running things
 
-- Everything cargo runs here (test binaries, `cargo run`) goes through
-  `scripts/capped-run.sh` (`.cargo/config.toml`): 8 GB of memory at most, and for a test
-  binary 30 minutes at most. A loop that allocates without end, by mistake or by a
-  mutation made on purpose, then fails instead of taking the machine's memory. It happened:
-  a mutation check without a cap had a 45 GB test binary killed by the kernel on a machine
-  that also runs other services.
+- On Unix, Cargo runs programs and tests through [`scripts/capped-run.sh`](../scripts/capped-run.sh).
+  The default data-segment limit is 8 GiB. If GNU `timeout` is available, the runner also
+  limits each test binary to 30 minutes. The runner documents how to override these limits.
 - Anything run outside cargo that could run away (a Go harness, a script that replays
   generated inputs) gets the same by hand: `ulimit -d 8388608` in the shell that starts it
   (`-d`, not `-v`: a limit on address space keeps programs with many threads from starting
@@ -348,5 +346,5 @@ implements or calls these traits; the header of the file has them at greater len
 
 ## Before it counts as done
 
-`cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`,
-`cargo test --workspace`, and a line in `docs/port-status.md`.
+Run [`scripts/check.sh`](../scripts/check.sh) for the formatting check, Clippy and the
+workspace tests. Record the port and its coverage in [the port status](port-status.md).

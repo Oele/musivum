@@ -39,10 +39,11 @@ stands on **`rtc`**, the protocol core of webrtc-rs (MIT or Apache-2.0): no I/O 
 pion's vocabulary (peer connection, transceivers, interceptors), and, what decided it, it
 hands over RTP and RTCP as they are and leaves retransmission, feedback, bandwidth estimation
 and pacing to LiveKit's ported code. str0m, the other candidate, does those itself.
-`docs/webrtc-library.md` has the experiment that was run, the connection layer musivum
-built on `rtc` (one UDP socket per address and port for all connections, ICE over TCP), what
-`rtc` lacks and the two small patches musivum carries for it (`third_party/rtc-rtp`,
-`third_party/rtc`).
+The [WebRTC library notes](webrtc-library.md) describe the experiment, the connection layer
+(shared UDP sockets and ICE over TCP) and the four patched webrtc-rs crates in
+[`third_party/`](../third_party/). They cover RTP padding in `rtc-rtp`, codec preferences
+and DTLS configuration in `rtc`, candidate selection in `rtc-ice`, and handshake and record
+handling in `rtc-dtls`.
 
 ## Sources used beyond the listed ones
 
@@ -68,7 +69,10 @@ was checked:
 - **pion/ice** as LiveKit builds it (`livekit/ice` v4.4.0-warp.3, MIT): the rules by which
   a node's advertised addresses follow from its NAT 1:1 mappings (`gather.go`,
   `external_ip_mapper.go`) are followed in `mediatransportutil/rtcconfig/webrtc_config.rs`,
-  reduced to what that package configures.
+  reduced to what that package configures. The changes to [`rtc-ice`](../third_party/rtc-ice/MUSIVUM.md)
+  also follow pion's candidate selection and replacement rules.
+- **pion/dtls** (MIT) is the source for retransmission backoff and the two security fixes
+  carried by [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md).
 - **gopkg.in/yaml.v3 v3.0.1**: its decoder (`decode.go`, `resolve.go`, Apache-2.0, Canonical)
   is followed in `config/yaml.rs`, so that a LiveKit configuration file is read as LiveKit
   reads it (which scalars are bools and numbers, decoding onto defaults, strict mode). Its
@@ -139,13 +143,13 @@ signalling endpoint, the room manager and the server binary; then the first call
 musivum with LiveKit's JavaScript SDK in a browser, and the comparisons with LiveKit below.
 The room API, webhooks, metrics, ICE over TCP and the embedded TURN server followed.
 
-## What is not done
+## Coverage and limits
 
-- Clients other than Chrome (and Element Call and Element X on Android, which use it):
-  Safari and WebKit, which includes Element X on iOS, and LiveKit's native SDKs.
-- More than one machine, and networks other than the loopback interface beyond what a
-  homeserver's lab on one host covers: address translation and ICE restarts on an address
-  change are untested.
+- The scripted browser comparison covers Chrome, Firefox and Playwright's Linux WebKit.
+  Safari itself and dedicated mobile SDK test suites remain outside that comparison.
+- Phones have made calls over LAN, mobile networks and TURN. The reproducible network
+  comparisons run on loopback. ICE restarts after a real client changes networks remain
+  untested. See the [browser and deployment results](port-status.md#other-browsers).
 - Latency and freezes under load, and runs of hours.
 - What LiveKit does for a cluster, agents, egress, ingress, SIP and WHIP: left out on purpose.
 
@@ -210,11 +214,11 @@ close to their originals so that each release can be followed as a diff. Per rel
    line that says so in the Rust file nearest to it. A deleted or renamed origin is followed.
 4. **The modules.** When the protocol moves, the same files of its new version are copied
    over `crates/musivum-protocol/protobufs/` (its README). Files ported from pion's modules
-   and the others the report lists are ported files like LiveKit's, step 3. musivum's
-   WebRTC library, webrtc-rs's `rtc` and `rtc-rtp`, is not part of the pin: when it is
-   moved, the new crate replaces the sources in `third_party/<crate>/` and its
-   `MUSIVUM.patch` is applied again, or the directory goes when upstream has the change
-   (`MUSIVUM.md` there).
+   and the others the report lists are ported files like LiveKit's, step 3. The four
+   webrtc-rs crates under `third_party/` are versioned separately from the LiveKit pin.
+   When updating one, compare its `MUSIVUM.md` and `MUSIVUM.patch` with the new release,
+   reapply the changes still needed and run their regression tests. Remove the local crate
+   override once upstream includes all its changes.
 5. **Moving the pin.** `scripts/upstream-diff.sh --bump-unchanged vX.Y.Z` writes the new
    version into each header whose origins did not change, and into no other; the places the
    report lists as naming the old version outside a header are looked at by hand.
@@ -230,10 +234,9 @@ close to their originals so that each release can be followed as a diff. Per rel
 
 ## Open questions
 
-- The padding size field and a transceiver's codec handling are proposed to webrtc-rs
-  (webrtc-rs/rtc#327 and #328); when they land, `third_party/rtc-rtp` and `third_party/rtc`
-  can go. `third_party/rtc-ice` (a controlled ICE agent that follows the nomination) is not
-  proposed yet.
+- Upstream discussions cover the [RTP padding size](https://github.com/webrtc-rs/rtc/issues/327)
+  and [transceiver codec handling](https://github.com/webrtc-rs/rtc/issues/328).
+  The local `rtc` crate also supplies the DTLS retransmission interval.
 - The remaining CPU difference under load, in small rooms (4 to 8% more than LiveKit; with
   50 subscribers in a room musivum uses less): most of it is in the write of each packet
   through `rtc`'s pipeline (`docs/port-status.md`, "Under load").

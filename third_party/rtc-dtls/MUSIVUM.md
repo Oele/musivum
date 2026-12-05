@@ -44,5 +44,5 @@ The second and third come from a comparison with pion/dtls's published security 
 All three tests fail on the published crate.
 
 It is used through `[patch.crates-io]`. To move to a newer rtc-dtls: replace the sources with
-the new version's and apply `MUSIVUM.patch`. If the changes are accepted upstream, this
-directory goes away; they have not been proposed there yet.
+the new version's and apply `MUSIVUM.patch` for any changes still needed. Run the
+regression tests above against the new version to check which changes it already includes.

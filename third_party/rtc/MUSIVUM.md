@@ -2,9 +2,9 @@
 
 This directory is the crate `rtc` 0.21.2 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
 or Apache-2.0: the two licence files here are that repository's) as published on crates.io,
-with two changes, `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
+with two source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
 the licences and the README are here: its examples, tests, documents and scripts are not
-needed to build it as a dependency.
+needed to build it as a dependency. The README links to the upstream checkout for those files.
 
 The first change, a transceiver's codecs, in five places:
 

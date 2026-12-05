@@ -1,13 +1,14 @@
 # The WebRTC library: `rtc`
 
-Decided on 2026-11-14: musivum stands on **`rtc`**, the protocol core of webrtc-rs (0.21.1, since 2026-12-02
-0.21.2; MIT or Apache-2.0), with its RTP crate patched by one field and five places of its own
-patched. This page says why, what was run to find out, what musivum's connection layer on it
-does, and what was not tested.
+Musivum uses **`rtc`**, the protocol core of webrtc-rs. The initial evaluation on
+2026-11-14 used 0.21.1. Musivum now builds on 0.21.2 with local changes to four crates
+under the upstream MIT or Apache-2.0 licence. Each crate documents its changes and tests:
+[`rtc`](../third_party/rtc/MUSIVUM.md), [`rtc-rtp`](../third_party/rtc-rtp/MUSIVUM.md),
+[`rtc-ice`](../third_party/rtc-ice/MUSIVUM.md) and [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md).
 
 ## What the library has to do
 
-From the survey (`docs/port-map.md`): LiveKit answers and generates NACKs, writes and reads
+From the [original survey](port-map.md): LiveKit answers and generates NACKs, writes and reads
 RTX, generates and reads transport-wide feedback, estimates bandwidth, paces and probes, all
 in its own code, and that code is what the port is for. So the library has to
 
@@ -97,8 +98,7 @@ hard-coded.
    bytes when marshalling and forgets the size when unmarshalling. LiveKit probes with
    padding of up to 255 bytes and counts padding received. `third_party/rtc-rtp` is the
    crate with one field more (`Header::padding_size`, as pion has it), used through
-   `[patch.crates-io]`; the whole of `rtc` builds against it unchanged. To be proposed
-   upstream: proposed as webrtc-rs/rtc#327 and #328 (issues; pull requests after a reply).
+   `[patch.crates-io]`. [Upstream RTP padding issue](https://github.com/webrtc-rs/rtc/issues/327)
 2. **RTCP stops at the interceptors.** By design: an application gets RTCP when one of its
    own interceptors marks it (`Attribute::DeliverToApplication`). musivum's own interceptor
    is where the ported code takes RTP and RTCP anyway.
@@ -124,7 +124,7 @@ hard-coded.
    media section, where `rtc` used the preferences it had set from it (pion uses its media
    engine's negotiated codecs). It cannot be done above the crate: its media engine cannot
    be read once a connection has it, and a local description has to be set as the crate
-   wrote it. To be proposed upstream: proposed as webrtc-rs/rtc#327 and #328 (issues; pull requests after a reply).
+   wrote it. [Upstream codec preferences issue](https://github.com/webrtc-rs/rtc/issues/328)
 6. **Its controlled ICE agent keeps the first nominated pair.** `rtc-ice` selects a pair at
    the first nomination on a pair its own check has proved and never moves after that; it
    drops a nomination on a pair it has not checked yet (and leaves it unanswered), and as a
@@ -138,7 +138,7 @@ hard-coded.
    `third_party/rtc-ice` is `rtc-ice` 0.21.2 with pion's rules (`MUSIVUM.md`,
    `MUSIVUM.patch`), used through `[patch.crates-io]`, and with pion's replacement of a
    peer-reflexive candidate by one signalled at its address (RFC 8838, 11.4), which `rtc`
-   did not do either. Not proposed upstream yet.
+   did not do either.
 7. **Its DTLS handshake waits a second before it sends a flight again.** `rtc` builds its
    DTLS configuration with the dtls crate's default (1 s, seven times at most) and has no
    setting for it; LiveKit sets pion's to 100 ms. With 30% loss while two browsers joined
@@ -214,13 +214,13 @@ Found in `rtc` 0.21.1 while building it (the places named are under `src/` of th
    extensions of the next packets; Chrome stops sending those once the receiver has
    acknowledged the stream, so they were not. When the track was unpublished later, its
    streams were not unbound and it never ended: of two video tracks taken off one after
-   the other, the other participants saw one go (asaroton's tracker, 2026-11-24;
+   the other, the other participants saw one go (2026-11-24;
    `tests/call/unpub2.js`: 4 of 4 trials with one peer connection, 2 of 4 with two, none
    against LiveKit). 0.21.2 keeps a receiver's track when the description names the same
    one, as pion does (`runIfNewReceiver`).
-6. A rollback removes transceivers by index (`peer_connection/internal.rs`); passed
+7. A rollback removes transceivers by index (`peer_connection/internal.rs`); passed
    through, untested.
-7. Not there yet in the layer: detached data channels with deadlines (LiveKit writes with a
+8. Other gaps identified in that evaluation: detached data channels with deadlines (LiveKit writes with a
    deadline; here `send` never blocks and `buffered_amount` is what the writer has to go
    by), what migration between nodes needs, the selected candidate pair other than through
    the statistics, pion's own congestion control interceptors (not used by default).
@@ -233,7 +233,7 @@ addresses one connection advertises when they differ from the node's, ICE server
 configuration (kept and validated; nothing gathers from them), a distinct error for sending
 on a closed data channel and any number of listeners for a channel's low threshold, and
 `rtc`'s ICE and STUN types under the layer's names, so that nothing outside `webrtc/` names
-the library. The layer has fifteen tests of its own now.
+the library.
 
 Still not there, each with what it would take:
 
@@ -257,13 +257,10 @@ transceiver can be stopped through the seam. Unlike pion's, the replacement bind
 unbinds on the connection's task after the call returns, so a failure to bind the new track
 is not returned by `replace_track`: it is reported where the track reports its binding.
 
-Found then: **`rtc` forgets every receiver's stream at each negotiation** (`start_rtp` in
-`peer_connection/internal.rs` resets the receiver's track). At the first packet after a
-renegotiation the stream is bound again at the sink (`bind_remote_stream` a second time, no
-unbind in between). The layer passes `on_track` on once per stream, as pion fires `OnTrack`
-(found by the first call, where LiveKit's participant published the same track twice); the
-sink has to expect the second bind. A transceiver stopped between a renegotiation and the
-stream's next packet unbinds nothing at the sink.
+In 0.21.1 a renegotiation reset the receiver's track. The first subsequent packet bound
+the stream again without an intervening unbind, and the participant could report the same
+track twice. The connection layer emits `on_track` once per stream. Version 0.21.2 also
+preserves the receiver's track across a renegotiation that still names the same track.
 
 Added since: **ICE over TCP** (RFC 6544), with no change to `rtc`. Its ICE agent tells TCP
 from UDP by the protocol it is given, answers a check that came over a stream as a
@@ -321,23 +318,22 @@ done since, the others each with a stand-in on the transport's side:
   the statistics, which have none under ICE lite.
 - **Gathering is synchronous**, so the transport's paths that wait for gathering to end are
   kept and never taken.
-- **Settings `rtc` lacks:** DTLS curves, skipping HelloVerify, DTLS retransmission interval
-  and handshake timeout, closing by DTLS, SRTP replay protection off, SCTP zero checksum.
+- **Settings `rtc` lacks:** DTLS curves, skipping HelloVerify, the DTLS handshake
+  timeout, closing by DTLS, SRTP replay protection off, SCTP zero checksum.
 
-## Not tested
+## Test coverage and limits
 
-- Clients other than Chrome: Safari and WebKit (Element X on iOS among them) and LiveKit's
-  native SDKs. Chrome, Element Call in Chrome and Element X on Android were run.
-- Networks other than one host: address translation and ICE restarts when an address
-  changes. Loss, delay and bandwidth caps are tested through a relay in user space
-  (`tests/netem`); TURN and ICE over TCP with a browser on loopback and behind a homeserver
-  on one host.
-- Load beyond 100 subscribers of a track and 10 calls of 4 (`tests/load`).
-- H.264, VP9 and AV1 with their layer modes, RED and FlexFEC: the library carries them as
-  payload; what matters is in the ported code.
-- How long `rtc` has been used in production. Its sans-I/O core dates from 2026; it is
-  developed actively (0.21.1 is a month old) and is what webrtc-rs itself now stands on.
-  That is younger than str0m, and is the risk taken with this choice.
+- The scripted browser call exercised Chrome, Firefox and Playwright's Linux WebKit. Firefox
+  passed all 20 checks on each server. Linux WebKit passed the same 17 on both. The
+  comparison did not run Safari or dedicated mobile SDK test suites. Separate calls
+  exercised Element X on Android and calls from iOS devices. [Browser and device results](port-status.md#other-browsers)
+- Mobile and LAN calls, relay-only calls and ICE over TCP were exercised. An ICE restart
+  during an actual change of network remains untested. The [network harness](../tests/netem)
+  covers loss, delay and bandwidth caps under controlled conditions.
+- The [load harness](../tests/load) covers up to 100 subscribers of a track and ten calls
+  of four participants. These figures describe the tested workloads.
+- The initial `rtc` forwarding experiment used VP8. It did not establish end-to-end coverage
+  of H.264, VP9 and AV1 layer modes, RED or FlexFEC.
 
 ## What follows for the port
 
