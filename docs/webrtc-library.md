@@ -1,7 +1,7 @@
 # The WebRTC library: `rtc`
 
 Musivum uses **`rtc`**, the protocol core of webrtc-rs. The initial evaluation on
-2026-11-14 used 0.21.1. Musivum now builds on 0.21.2 with local changes to four crates
+2026-11-14 used 0.21.1. Musivum now builds on 0.21.3 with local changes to four crates
 under the upstream MIT or Apache-2.0 licence. Each crate documents its changes and tests:
 [`rtc`](../third_party/rtc/MUSIVUM.md), [`rtc-rtp`](../third_party/rtc-rtp/MUSIVUM.md),
 [`rtc-ice`](../third_party/rtc-ice/MUSIVUM.md) and [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md).
@@ -118,7 +118,7 @@ hard-coded.
    whose codec is gone); and replaces a transceiver's preferences with the other side's
    codecs at every remote description, offer or answer (pion only for a transceiver a
    remote offer creates), so preferences did not outlive a renegotiation. `third_party/rtc`
-   is `rtc` 0.21.2 with all of this as pion has it, in five places of about 150 changed
+   is `rtc` 0.21.3 with all of this as pion has it, in five places of about 150 changed
    lines (`MUSIVUM.md`, `MUSIVUM.patch`), used through `[patch.crates-io]`. Incoming payload
    types are mapped through the codecs the latest remote description gave the receiver's
    media section, where `rtc` used the preferences it had set from it (pion uses its media
@@ -135,10 +135,12 @@ hard-coded.
    check coming before its candidates; when it nominated a better pair later, musivum went
    on sending DTLS and media to the first. On loopback that still arrived; behind a phone's
    hotspot ICE connected and the connection never did (found in production, 2026-11-14).
-   `third_party/rtc-ice` is `rtc-ice` 0.21.2 with pion's rules (`MUSIVUM.md`,
+   `third_party/rtc-ice` is `rtc-ice` 0.21.3 with pion's rules (`MUSIVUM.md`,
    `MUSIVUM.patch`), used through `[patch.crates-io]`, and with pion's replacement of a
    peer-reflexive candidate by one signalled at its address (RFC 8838, 11.4), which `rtc`
-   did not do either.
+   did not do either. Since 0.21.3 `rtc-ice` itself has a lite agent follow the latest
+   nomination; for a full agent it keeps the first one on purpose (RFC 8445, 8.1.1), where
+   musivum follows pion.
 7. **Its DTLS handshake waits a second before it sends a flight again.** `rtc` builds its
    DTLS configuration with the dtls crate's default (1 s, seven times at most) and has no
    setting for it; LiveKit sets pion's to 100 ms. With 30% loss while two browsers joined

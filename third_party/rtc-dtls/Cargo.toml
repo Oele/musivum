@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "rtc-dtls"
-version = "0.21.2"
+version = "0.21.3"
 authors = ["Rain Liu <yliu@webrtc.rs>"]
 build = false
 autolib = false
@@ -63,6 +63,10 @@ path = "tests/completed_handshake.rs"
 name = "retransmission_timer"
 path = "tests/retransmission_timer.rs"
 
+[[test]]
+name = "srtp_profile_selection"
+path = "tests/srtp_profile_selection.rs"
+
 [[bench]]
 name = "record_protection"
 path = "benches/record_protection.rs"
@@ -78,7 +82,7 @@ version = "1.5.0"
 version = "1.12.0"
 
 [dependencies.crypto]
-version = "0.21.2"
+version = "0.21.3"
 default-features = false
 package = "rtc-crypto"
 
@@ -105,7 +109,7 @@ features = ["std"]
 default-features = false
 
 [dependencies.shared]
-version = "0.21.2"
+version = "0.21.3"
 features = ["replay"]
 default-features = false
 package = "rtc-shared"

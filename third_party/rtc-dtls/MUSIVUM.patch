@@ -157,7 +157,7 @@ diff -ruN a/src/crypto/crypto_gcm.rs b/src/crypto/crypto_gcm.rs
 diff -ruN a/src/crypto/mod.rs b/src/crypto/mod.rs
 --- a/src/crypto/mod.rs
 +++ b/src/crypto/mod.rs
-@@ -470,6 +470,13 @@
+@@ -491,6 +491,13 @@
      additional_data
  }
  
@@ -174,9 +174,9 @@ diff -ruN a/src/crypto/mod.rs b/src/crypto/mod.rs
 diff -ruN a/src/endpoint.rs b/src/endpoint.rs
 --- a/src/endpoint.rs
 +++ b/src/endpoint.rs
-@@ -1431,4 +1431,58 @@
-         assert_eq!(alert.message.first(), Some(&(ContentType::Alert as u8)));
-         Ok(())
+@@ -1496,4 +1496,58 @@
+         )?;
+         exchange_with_server(&mut p384_server(aws)?, ring, client_addr(), suite)
      }
 +
 +    /// musivum: a client with a short retransmission interval (LiveKit's 100 ms) whose server

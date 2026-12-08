@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "rtc-rtp"
-version = "0.21.2"
+version = "0.21.3"
 authors = ["Rain Liu <yliu@webrtc.rs>"]
 build = false
 autolib = false
@@ -57,7 +57,7 @@ version = "1.0.228"
 features = ["derive"]
 
 [dependencies.shared]
-version = "0.21.2"
+version = "0.21.3"
 features = ["marshal"]
 default-features = false
 package = "rtc-shared"

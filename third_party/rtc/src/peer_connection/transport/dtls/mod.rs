@@ -7,7 +7,7 @@ use crate::peer_connection::transport::dtls::state::RTCDtlsTransportState;
 use crate::peer_connection::transport::ice::role::RTCIceRole;
 use crypto::{HashAlgorithm, RTCCryptoProvider};
 use dtls::cipher_suite::CipherSuiteId;
-use dtls::config::{ClientAuthType, VerifyPeerCertificateFn};
+use dtls::config::{ClientAuthType, SrtpProfileSelection, VerifyPeerCertificateFn};
 use dtls::extension::extension_use_srtp::SrtpProtectionProfile;
 use rcgen::CertificateParams;
 use rustls::pki_types::CertificateDer;
@@ -56,6 +56,7 @@ pub(crate) struct DtlsTransport {
     // From SettingEngine
     pub(crate) answering_dtls_role: RTCDtlsRole,
     pub(crate) srtp_protection_profiles: Vec<SrtpProtectionProfile>,
+    pub(crate) srtp_profile_selection: SrtpProfileSelection,
     /// Empty means "use the `dtls` crate's default set" (see
     /// [`SettingEngineBuilder::with_dtls_cipher_suites`](crate::peer_connection::configuration::setting_engine::SettingEngineBuilder::with_dtls_cipher_suites)).
     pub(crate) dtls_cipher_suites: Vec<CipherSuiteId>,
@@ -72,6 +73,7 @@ pub(crate) struct RTCDtlsTransportConfig {
     pub(crate) certificates: Vec<RTCCertificate>,
     pub(crate) answering_dtls_role: RTCDtlsRole,
     pub(crate) srtp_protection_profiles: Vec<SrtpProtectionProfile>,
+    pub(crate) srtp_profile_selection: SrtpProfileSelection,
     pub(crate) dtls_cipher_suites: Vec<CipherSuiteId>,
     pub(crate) allow_insecure_verification_algorithm: bool,
     pub(crate) disable_certificate_fingerprint_verification: bool,
@@ -88,6 +90,7 @@ impl DtlsTransport {
             mut certificates,
             answering_dtls_role,
             srtp_protection_profiles,
+            srtp_profile_selection,
             dtls_cipher_suites,
             allow_insecure_verification_algorithm,
             disable_certificate_fingerprint_verification,
@@ -125,6 +128,7 @@ impl DtlsTransport {
 
             answering_dtls_role,
             srtp_protection_profiles,
+            srtp_profile_selection,
             dtls_cipher_suites,
             allow_insecure_verification_algorithm,
             disable_certificate_fingerprint_verification,
@@ -256,6 +260,7 @@ impl DtlsTransport {
                 .with_crypto_provider(self.crypto_provider.clone())
                 .with_certificates(vec![certificate])
                 .with_srtp_protection_profiles(profiles)
+                .with_srtp_profile_selection(self.srtp_profile_selection)
                 // Empty leaves `dtls`'s default set in place; a non-empty list replaces it.
                 .with_cipher_suites(self.dtls_cipher_suites.clone())
                 .with_client_auth(ClientAuthType::RequireAnyClientCert)
@@ -399,6 +404,7 @@ mod tests {
             certificates: vec![],
             answering_dtls_role: DEFAULT_DTLS_ROLE_ANSWER,
             srtp_protection_profiles: vec![],
+            srtp_profile_selection: SrtpProfileSelection::default(),
             dtls_cipher_suites,
             allow_insecure_verification_algorithm: false,
             disable_certificate_fingerprint_verification: false,
@@ -508,6 +514,7 @@ mod tests {
                 certificates: vec![certificate.clone()],
                 answering_dtls_role: DEFAULT_DTLS_ROLE_ANSWER,
                 srtp_protection_profiles: profiles,
+                srtp_profile_selection: SrtpProfileSelection::default(),
                 dtls_cipher_suites: vec![],
                 allow_insecure_verification_algorithm: false,
                 disable_certificate_fingerprint_verification: false,

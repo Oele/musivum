@@ -566,15 +566,26 @@ impl ControlledSelector for Agent {
             self.candidate_pairs[pair_index].on_request_received();
 
             let use_candidate = m.contains(ATTR_USE_CANDIDATE);
-            if use_candidate {
-                // https://tools.ietf.org/html/rfc8445#section-7.3.1.5
-
-                // musivum: as pion's controlled selector. A lite agent sends no checks of
-                // its own; RFC 8445 Section 7.3.2 puts a nominated pair straight into the
-                // valid list.
-                if self.lite {
-                    self.candidate_pairs[pair_index].state = CandidatePairState::Succeeded;
+            if use_candidate && self.lite {
+                // https://tools.ietf.org/html/rfc8445#section-7.3.2
+                //
+                // An accepted nomination places its pair in the valid list and nominates
+                // it, without waiting for a check of this agent's own on the pair.
+                //
+                // The peer may nominate another pair later: libwebrtc keeps USE-CANDIDATE
+                // on every check of its selected pair against a lite agent, as with RFC
+                // 5245 aggressive nomination, and changes that pair when another one
+                // becomes better. Section 8.1.1 then has both agents use one of the
+                // nominated pairs, and the pairs of a lite agent have arbitrary
+                // priorities, so the latest nomination stands: it is the pair the peer
+                // is now sending on and checking, and so the one consent can be kept on.
+                self.candidate_pairs[pair_index].state = CandidatePairState::Succeeded;
+                if self.get_selected_pair() != Some(pair_index) {
+                    self.set_selected_pair(Some(now), Some(pair_index));
                 }
+                self.send_binding_success(now, m, local_index, remote_index);
+            } else if use_candidate {
+                // https://tools.ietf.org/html/rfc8445#section-7.3.1.5
 
                 if self.candidate_pairs[pair_index].state == CandidatePairState::Succeeded {
                     // If the state of this pair is Succeeded, it means that the check
@@ -583,10 +594,9 @@ impl ControlledSelector for Agent {
                     // nominated flag value of the valid pair to true.
                     //
                     // musivum: and moves to it when the controlling agent nominates
-                    // another pair than the selected one (pion: when its priority is
-                    // higher, or always for a lite agent); before, the first nominated
-                    // pair stayed selected, and media went on to an address the other
-                    // side had left.
+                    // another pair than the selected one of a higher priority (pion's
+                    // controlled selector); before, the first nominated pair stayed
+                    // selected, and media went on to an address the other side had left.
                     if self.should_switch_selected_pair(pair_index, false) {
                         self.set_selected_pair(Some(now), Some(pair_index));
                     } else if self.get_selected_pair() != Some(pair_index) {
@@ -605,35 +615,29 @@ impl ControlledSelector for Agent {
                     // MUST remove the candidate pair from the valid list, set the
                     // candidate pair state to Failed, and set the checklist state to
                     // Failed.
+                    //
+                    // musivum: the nomination is remembered on the pair and takes effect
+                    // when this agent's check of it succeeds (pion's
+                    // `nominateOnBindingSuccess`); the crate dropped it.
                     self.candidate_pairs[pair_index].nominate_on_binding_success = true;
                 }
-            }
-
-            // musivum: every request is answered, a nomination too (pion), and a full
-            // agent checks the pair back only while it is not yet a valid one or nothing is
-            // selected (pion: answering each request with a check of its own once
-            // connected makes the two sides ping each other at the round-trip rate). A lite
-            // agent sends no checks (RFC 8445 Section 7).
-            self.send_binding_success(now, m, local_index, remote_index);
-            if !self.lite
-                && (self.candidate_pairs[pair_index].state != CandidatePairState::Succeeded
-                    || self.get_selected_pair().is_none())
-            {
-                self.ping_candidate(now, local_index, remote_index);
+                self.answer_and_check_back(now, m, local_index, remote_index, pair_index);
+            } else {
+                self.answer_and_check_back(now, m, local_index, remote_index, pair_index);
             }
         }
     }
 }
 
-// musivum: the rules by which a controlled agent moves its selected pair (see
-// `ControlledSelector::handle_binding_request`).
+// musivum: the rules by which a controlled agent moves its selected pair and answers a
+// check (see `ControlledSelector::handle_binding_request`).
 impl Agent {
-    /// pion's `controlledSelector.shouldSwitchSelectedPair` without renomination: whether a
-    /// nomination of `pair_index` moves the selected pair there. Nothing selected: yes; the
-    /// same pair: no; otherwise a lite agent follows every nomination, and a full one a pair
-    /// of higher priority (pion's `needsToCheckPriorityOnNominated`); `or_equal` also a pair
-    /// of the same priority, as pion's `HandleSuccessResponse` does for a nomination that
-    /// waited for its check.
+    /// pion's `controlledSelector.shouldSwitchSelectedPair` for a full agent, without
+    /// renomination: whether a nomination of `pair_index` moves the selected pair there.
+    /// Nothing selected: yes; the same pair: no; otherwise a pair of higher priority (pion's
+    /// `needsToCheckPriorityOnNominated`); `or_equal` also a pair of the same priority, as
+    /// pion's `HandleSuccessResponse` does for a nomination that waited for its check. (A
+    /// lite agent follows every nomination, in the crate's own branch for it.)
     fn should_switch_selected_pair(&self, pair_index: usize, or_equal: bool) -> bool {
         match self.get_selected_pair() {
             None => true,
@@ -643,8 +647,31 @@ impl Agent {
                     self.candidate_pairs[selected].priority(),
                     self.candidate_pairs[pair_index].priority(),
                 );
-                self.lite || old < new || (or_equal && old == new)
+                old < new || (or_equal && old == new)
             }
+        }
+    }
+
+    /// Every request is answered, a nomination of a pair not checked yet too (pion; the
+    /// crate left it unanswered), and a full agent checks the pair back only while it is not
+    /// yet a valid one or nothing is selected (pion: answering each request with a check of
+    /// its own once connected makes the two sides ping each other at the round-trip rate).
+    /// A lite agent sends no checks (RFC 8445 Section 7); the crate checked back on a
+    /// request without USE-CANDIDATE.
+    fn answer_and_check_back(
+        &mut self,
+        now: Instant,
+        m: &Message,
+        local_index: usize,
+        remote_index: usize,
+        pair_index: usize,
+    ) {
+        self.send_binding_success(now, m, local_index, remote_index);
+        if !self.lite
+            && (self.candidate_pairs[pair_index].state != CandidatePairState::Succeeded
+                || self.get_selected_pair().is_none())
+        {
+            self.ping_candidate(now, local_index, remote_index);
         }
     }
 }
