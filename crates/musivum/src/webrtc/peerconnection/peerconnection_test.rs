@@ -3337,3 +3337,84 @@ mod tcp_test;
 
 #[path = "ports_test.rs"]
 mod ports_test;
+
+/// New for musivum. `add_track` reuses a transceiver only for a section the other side
+/// receives on, as pion's `RTPTransceiver.isSendAllowed`: on a single connection LiveKit adds
+/// a subscribed track with `AddTrack` on the connection the client publishes on, and `rtc`
+/// took the transceiver that received the client's own microphone (audio, no sender), made it
+/// sendrecv, and answered the client's next offer, sendonly there, with sendrecv. The client
+/// rejects that answer ("Incompatible receive direction") and media stops. A section the
+/// client offered to receive on (as it adds them when the server asks for media sections) is
+/// still taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_add_track_takes_only_a_section_the_other_side_receives_on() {
+    let codec = opus(OPUS, "minptime=10;useinbandfec=1", vec![]);
+    let client = opus_connection(&codec);
+    let server = opus_connection(&codec);
+    client
+        .add_transceiver_from_track(
+            TestTrack::new("microphone", RtpCodecType::Audio),
+            Some(RtpTransceiverInit {
+                direction: RtpTransceiverDirection::Sendonly,
+            }),
+        )
+        .unwrap();
+    negotiate(&client, &server);
+
+    // Another participant's audio, subscribed: not on the section of the client's microphone.
+    let sender = server
+        .add_track(TestTrack::new("subscribed", RtpCodecType::Audio))
+        .unwrap();
+    let transceivers = server.get_transceivers();
+    let microphone = transceivers.iter().find(|t| t.mid() == "0").unwrap();
+    assert!(microphone.sender().is_none());
+    assert_eq!(microphone.direction(), RtpTransceiverDirection::Recvonly);
+    let subscribed = transceivers
+        .iter()
+        .find(|t| t.sender().is_some_and(|s| Arc::ptr_eq(&s, &sender)))
+        .unwrap();
+    assert_eq!(subscribed.mid(), "");
+
+    // The client's next offer, its microphone alone: the answer receives on it.
+    negotiate(&client, &server);
+    let answer = server.local_description().unwrap().sdp;
+    assert_eq!(answer.matches("m=audio").count(), 1, "{answer}");
+    assert_eq!(
+        audio_codec_lines(&answer).last().map(String::as_str),
+        Some("a=recvonly"),
+        "{answer}"
+    );
+
+    // The client adds a section to receive on: the subscribed track's transceiver takes it,
+    // and the answer sends there.
+    client
+        .add_transceiver_from_kind(
+            RtpCodecType::Audio,
+            Some(RtpTransceiverInit {
+                direction: RtpTransceiverDirection::Recvonly,
+            }),
+        )
+        .unwrap();
+    negotiate(&client, &server);
+    assert_eq!(subscribed.mid(), "1");
+    let answer = server.local_description().unwrap().sdp;
+    let directions: Vec<&str> = answer
+        .lines()
+        .filter(|l| ["a=sendonly", "a=recvonly", "a=sendrecv", "a=inactive"].contains(l))
+        .collect();
+    assert_eq!(directions, vec!["a=recvonly", "a=sendonly"], "{answer}");
+
+    // A track added after that, with no section left that the client receives on, gets a
+    // transceiver of its own.
+    let another = server
+        .add_track(TestTrack::new("another", RtpCodecType::Audio))
+        .unwrap();
+    let transceivers = server.get_transceivers();
+    let added = transceivers
+        .iter()
+        .find(|t| t.sender().is_some_and(|s| Arc::ptr_eq(&s, &another)))
+        .unwrap();
+    assert_eq!(added.mid(), "");
+    server.close().unwrap();
+    client.close().unwrap();
+}

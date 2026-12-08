@@ -60,7 +60,17 @@ diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
 diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
 --- a/src/peer_connection/mod.rs
 +++ b/src/peer_connection/mod.rs
-@@ -1473,7 +1473,8 @@
+@@ -1451,6 +1451,9 @@
+                         };
+ 
+                         if let Some(transceiver) = transceiver {
++                            // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
++                            transceiver.set_current_remote_direction(direction);
++
+                             if direction == RTCRtpTransceiverDirection::Recvonly {
+                                 if transceiver.direction() == RTCRtpTransceiverDirection::Sendrecv {
+                                     transceiver.set_direction(RTCRtpTransceiverDirection::Sendonly);
+@@ -1473,7 +1476,8 @@
                                  transceiver.set_direction(RTCRtpTransceiverDirection::Recvonly);
                              }
  
@@ -70,7 +80,16 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                                  media,
                                  &self.media_engine,
                              )?;
-@@ -1556,10 +1557,9 @@
+@@ -1512,6 +1516,8 @@
+                             // is later rolled back, the transceiver is stopped and removed
+                             // (RFC 9429, Section 5.7) — unless a track is attached via add_track.
+                             transceiver.set_created_by_remote_description(true);
++                            // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
++                            transceiver.set_current_remote_direction(direction);
+ 
+                             self.add_rtp_transceiver(transceiver);
+                         }
+@@ -1556,10 +1562,9 @@
  
                          transceiver.set_current_direction(direction);
  
@@ -84,6 +103,20 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                      }
                  }
              }
+@@ -2126,10 +2131,9 @@
+         let (track, send_encodings, codec_preferences) =
+             self.normalize_sender_track(track, send_encodings)?;
+         for (id, transceiver) in self.rtp_transceivers.iter_mut().enumerate() {
+-            if !transceiver.stopped()
+-                && transceiver.kind() == track.kind()
+-                && transceiver.sender().is_none()
+-            {
++            // musivum: pion's `isSendAllowed`, which also leaves a transceiver whose section
++            // the other side sends on and does not receive on.
++            if transceiver.is_send_allowed(track.kind()) {
+                 let mut sender =
+                     RTCRtpSenderInternal::new(track.kind(), track, vec![], send_encodings);
+ 
 diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/transport/dtls/mod.rs
 --- a/src/peer_connection/transport/dtls/mod.rs
 +++ b/src/peer_connection/transport/dtls/mod.rs
@@ -169,7 +202,34 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
  };
  use crate::rtp_transceiver::rtp_sender::{RTCRtpCodecParameters, RtpCodecKind};
  use crate::rtp_transceiver::{
-@@ -225,6 +225,8 @@
+@@ -33,6 +33,10 @@
+     receiver: Option<RTCRtpReceiverInternal>,
+     direction: RTCRtpTransceiverDirection,
+     current_direction: RTCRtpTransceiverDirection,
++    // musivum: the direction of this transceiver's section in the latest remote offer
++    // (pion's `currentRemoteDirection`), which `add_track` checks before it reuses the
++    // transceiver (`is_send_allowed`).
++    current_remote_direction: RTCRtpTransceiverDirection,
+     preferred_codecs: Vec<RTCRtpCodecParameters>,
+     stopped: bool,
+     /// Whether this transceiver was implicitly created while applying a remote offer
+@@ -52,6 +56,7 @@
+             //.field("receiver", &self.receiver)
+             .field("direction", &self.direction)
+             .field("current_direction", &self.current_direction)
++            .field("current_remote_direction", &self.current_remote_direction)
+             .field("preferred_codecs", &self.preferred_codecs)
+             .field("stopped", &self.stopped)
+             .finish()
+@@ -84,6 +89,7 @@
+             },
+             direction: init.direction,
+             current_direction: RTCRtpTransceiverDirection::Unspecified,
++            current_remote_direction: RTCRtpTransceiverDirection::Unspecified,
+             preferred_codecs: vec![],
+             stopped: false,
+             created_by_remote_description: false,
+@@ -225,6 +231,8 @@
                  return Err(Error::ErrRTPTransceiverCodecUnsupported);
              }
          }
@@ -178,7 +238,62 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
  
          if let Some(sender) = self.sender_mut() {
              sender.set_codec_preferences(codecs.clone());
-@@ -297,6 +299,19 @@
+@@ -279,6 +287,8 @@
+     pub(crate) fn disassociate(&mut self) {
+         self.mid = None;
+         self.current_direction = RTCRtpTransceiverDirection::Unspecified;
++        // musivum: and what the remote offer said of the section.
++        self.current_remote_direction = RTCRtpTransceiverDirection::Unspecified;
+     }
+ 
+     pub(crate) fn set_current_direction(&mut self, d: RTCRtpTransceiverDirection) {
+@@ -290,6 +300,45 @@
+         }
+     }
+ 
++    // musivum: pion's `setCurrentRemoteDirection`, set at every remote offer.
++    pub(crate) fn set_current_remote_direction(&mut self, d: RTCRtpTransceiverDirection) {
++        self.current_remote_direction = d;
++    }
++
++    /// musivum: pion's `RTPTransceiver.isSendAllowed` (pion/webrtc v4, as LiveKit builds it:
++    /// livekit/webrtc-pion v4.2.18-warp.7), whether `add_track` may give this transceiver a
++    /// track of `kind` to send: one of that kind, not stopped, without a sender, whose current
++    /// direction is not one it sends in, and whose section the other side's latest offer did
++    /// not mark sendonly or inactive (that side would not receive what is sent there; a
++    /// section the other side sends its own track on is one of those). `rtc` took any
++    /// transceiver of the kind without a sender, the one that received the other side's own
++    /// track too, and made it sendrecv.
++    pub(crate) fn is_send_allowed(&self, kind: RtpCodecKind) -> bool {
++        if self.stopped || self.kind != kind || self.sender.is_some() {
++            return false;
++        }
++
++        // According to https://www.w3.org/TR/webrtc/#dom-rtcpeerconnection-addtrack, if the
++        // transceiver can be reused only if its currentDirection was never sendrecv or sendonly.
++        // But that will cause sdp to inflate. So we only check currentDirection's current value,
++        // that's worked for all browsers.
++        if self.current_direction == RTCRtpTransceiverDirection::Sendrecv
++            || self.current_direction == RTCRtpTransceiverDirection::Sendonly
++        {
++            return false;
++        }
++
++        // `currentRemoteDirection` should be checked before using the transceiver for send.
++        // Remote directions could be
++        //   - `sendrecv` or `recvonly` - can send, remote direction will transition from
++        //     `sendrecv` -> `recvonly` if a remote track was removed.
++        //   - `sendonly` or `inactive` - cannot send, remote direction will transitions from
++        //     `sendonly` -> `inactive` if a remote track was removed.
++        //   - `unknown` - can send - we are the offering side and remote direction is unknown
++        !(self.current_remote_direction == RTCRtpTransceiverDirection::Sendonly
++            || self.current_remote_direction == RTCRtpTransceiverDirection::Inactive)
++    }
++
+     // match codecs from remote description, used when remote is offerer and creating a transceiver
+     // from remote description with the aim of keeping order of codecs in remote description.
+     pub(crate) fn set_codec_preferences_from_remote_description(
+@@ -297,6 +346,19 @@
          media: &MediaDescription,
          media_engine: &MediaEngine,
      ) -> Result<()> {
@@ -198,7 +313,7 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
          let mut remote_codecs = codecs_from_media_description(media)?;
  
          // make a copy as this slice is modified
-@@ -387,6 +402,15 @@
+@@ -387,6 +449,15 @@
              }
          }
  

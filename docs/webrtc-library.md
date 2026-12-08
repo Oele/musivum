@@ -163,6 +163,19 @@ hard-coded.
    (GHSA-9f3f-wv7r-qc8r), and a server verified the client's certificate flight again for
    every datagram before its Finished (GHSA-qpgj-64qg-5m4r). `third_party/rtc-dtls` has
    pion's fixes, each with a test that fails without it (its `MUSIVUM.md`).
+9. **Its `add_track` reuses a transceiver the other side only sends on.** `rtc` gives a new
+   track to any transceiver of its kind that has no sender, and makes it send. On a single
+   peer connection LiveKit adds a subscribed track with `AddTrack` on the connection the
+   client publishes on, so the transceiver that received the client's own microphone took
+   the other participant's audio and became sendrecv; the client's next offer was answered
+   with sendrecv where it offered sendonly, and LiveKit's Swift SDK 2.21.0 rejected the
+   answer ("Incompatible receive direction"; found on 2026-12-08). The browser call did not
+   see it: its subscriber publishes nothing, and LiveKit's JavaScript SDK offers three audio
+   and three video sections to receive on from the start, which the server takes first.
+   `tests/call/twopub.js` (both publish) without those sections failed 5 of 5 trials, as
+   iOS did; with the fix none. `third_party/rtc` has pion's rule
+   (`isSendAllowed`: no reuse of a transceiver that sends, or whose section the other side's
+   latest offer marks sendonly or inactive).
 
 None of these changes the structure of the port.
 

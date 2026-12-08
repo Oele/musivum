@@ -1451,6 +1451,9 @@ impl RTCPeerConnection {
                         };
 
                         if let Some(transceiver) = transceiver {
+                            // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
+                            transceiver.set_current_remote_direction(direction);
+
                             if direction == RTCRtpTransceiverDirection::Recvonly {
                                 if transceiver.direction() == RTCRtpTransceiverDirection::Sendrecv {
                                     transceiver.set_direction(RTCRtpTransceiverDirection::Sendonly);
@@ -1513,6 +1516,8 @@ impl RTCPeerConnection {
                             // is later rolled back, the transceiver is stopped and removed
                             // (RFC 9429, Section 5.7) — unless a track is attached via add_track.
                             transceiver.set_created_by_remote_description(true);
+                            // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
+                            transceiver.set_current_remote_direction(direction);
 
                             self.add_rtp_transceiver(transceiver);
                         }
@@ -2126,10 +2131,9 @@ impl RTCPeerConnection {
         let (track, send_encodings, codec_preferences) =
             self.normalize_sender_track(track, send_encodings)?;
         for (id, transceiver) in self.rtp_transceivers.iter_mut().enumerate() {
-            if !transceiver.stopped()
-                && transceiver.kind() == track.kind()
-                && transceiver.sender().is_none()
-            {
+            // musivum: pion's `isSendAllowed`, which also leaves a transceiver whose section
+            // the other side sends on and does not receive on.
+            if transceiver.is_send_allowed(track.kind()) {
                 let mut sender =
                     RTCRtpSenderInternal::new(track.kind(), track, vec![], send_encodings);
 

@@ -33,6 +33,10 @@ pub(crate) struct RTCRtpTransceiverInternal {
     receiver: Option<RTCRtpReceiverInternal>,
     direction: RTCRtpTransceiverDirection,
     current_direction: RTCRtpTransceiverDirection,
+    // musivum: the direction of this transceiver's section in the latest remote offer
+    // (pion's `currentRemoteDirection`), which `add_track` checks before it reuses the
+    // transceiver (`is_send_allowed`).
+    current_remote_direction: RTCRtpTransceiverDirection,
     preferred_codecs: Vec<RTCRtpCodecParameters>,
     stopped: bool,
     /// Whether this transceiver was implicitly created while applying a remote offer
@@ -52,6 +56,7 @@ impl fmt::Debug for RTCRtpTransceiverInternal {
             //.field("receiver", &self.receiver)
             .field("direction", &self.direction)
             .field("current_direction", &self.current_direction)
+            .field("current_remote_direction", &self.current_remote_direction)
             .field("preferred_codecs", &self.preferred_codecs)
             .field("stopped", &self.stopped)
             .finish()
@@ -84,6 +89,7 @@ impl RTCRtpTransceiverInternal {
             },
             direction: init.direction,
             current_direction: RTCRtpTransceiverDirection::Unspecified,
+            current_remote_direction: RTCRtpTransceiverDirection::Unspecified,
             preferred_codecs: vec![],
             stopped: false,
             created_by_remote_description: false,
@@ -281,6 +287,8 @@ impl RTCRtpTransceiverInternal {
     pub(crate) fn disassociate(&mut self) {
         self.mid = None;
         self.current_direction = RTCRtpTransceiverDirection::Unspecified;
+        // musivum: and what the remote offer said of the section.
+        self.current_remote_direction = RTCRtpTransceiverDirection::Unspecified;
     }
 
     pub(crate) fn set_current_direction(&mut self, d: RTCRtpTransceiverDirection) {
@@ -290,6 +298,45 @@ impl RTCRtpTransceiverInternal {
         if d != previous {
             trace!("Changing current direction of transceiver from {previous} to {d}",);
         }
+    }
+
+    // musivum: pion's `setCurrentRemoteDirection`, set at every remote offer.
+    pub(crate) fn set_current_remote_direction(&mut self, d: RTCRtpTransceiverDirection) {
+        self.current_remote_direction = d;
+    }
+
+    /// musivum: pion's `RTPTransceiver.isSendAllowed` (pion/webrtc v4, as LiveKit builds it:
+    /// livekit/webrtc-pion v4.2.18-warp.7), whether `add_track` may give this transceiver a
+    /// track of `kind` to send: one of that kind, not stopped, without a sender, whose current
+    /// direction is not one it sends in, and whose section the other side's latest offer did
+    /// not mark sendonly or inactive (that side would not receive what is sent there; a
+    /// section the other side sends its own track on is one of those). `rtc` took any
+    /// transceiver of the kind without a sender, the one that received the other side's own
+    /// track too, and made it sendrecv.
+    pub(crate) fn is_send_allowed(&self, kind: RtpCodecKind) -> bool {
+        if self.stopped || self.kind != kind || self.sender.is_some() {
+            return false;
+        }
+
+        // According to https://www.w3.org/TR/webrtc/#dom-rtcpeerconnection-addtrack, if the
+        // transceiver can be reused only if its currentDirection was never sendrecv or sendonly.
+        // But that will cause sdp to inflate. So we only check currentDirection's current value,
+        // that's worked for all browsers.
+        if self.current_direction == RTCRtpTransceiverDirection::Sendrecv
+            || self.current_direction == RTCRtpTransceiverDirection::Sendonly
+        {
+            return false;
+        }
+
+        // `currentRemoteDirection` should be checked before using the transceiver for send.
+        // Remote directions could be
+        //   - `sendrecv` or `recvonly` - can send, remote direction will transition from
+        //     `sendrecv` -> `recvonly` if a remote track was removed.
+        //   - `sendonly` or `inactive` - cannot send, remote direction will transitions from
+        //     `sendonly` -> `inactive` if a remote track was removed.
+        //   - `unknown` - can send - we are the offering side and remote direction is unknown
+        !(self.current_remote_direction == RTCRtpTransceiverDirection::Sendonly
+            || self.current_remote_direction == RTCRtpTransceiverDirection::Inactive)
     }
 
     // match codecs from remote description, used when remote is offerer and creating a transceiver

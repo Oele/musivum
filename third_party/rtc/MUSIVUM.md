@@ -1,8 +1,8 @@
-# rtc, with a transceiver's codecs as pion has them, and pion's DTLS retransmission setting
+# rtc, with a transceiver's codecs as pion has them, pion's DTLS retransmission setting, and pion's rule for reusing a transceiver
 
 This directory is the crate `rtc` 0.21.3 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
 or Apache-2.0: the two licence files here are that repository's) as published on crates.io,
-with two source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
+with three source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
 the licences and the README are here: its examples, tests, documents and scripts are not
 needed to build it as a dependency. The README links to the upstream checkout for those files.
 
@@ -82,7 +82,31 @@ connects in 0.9 s. Unset, nothing changes.
 The copy also gives the field the patch adds (`dtls_retransmission_interval`, `None`) in two
 tests of `src/peer_connection/handler/dtls.rs` that 0.21.2 added, so that they build.
 
+The third change: `RTCPeerConnection::add_track` (`src/peer_connection/mod.rs`) reuses a
+transceiver only where pion's `AddTrack` does, `RTCRtpTransceiverInternal::is_send_allowed`
+(`src/rtp_transceiver/internal.rs`, pion's `RTPTransceiver.isSendAllowed`, pion/webrtc v4 as
+LiveKit builds it: livekit/webrtc-pion v4.2.18-warp.7): one of the track's kind, not stopped,
+without a sender, whose current direction is not sendrecv or sendonly, and whose section the
+other side's latest offer did not mark sendonly or inactive. For the last, a transceiver keeps
+the direction of its section in the latest remote offer (`current_remote_direction`, pion's
+`currentRemoteDirection`), set in `set_remote_description` and cleared by `disassociate`.
+The crate took any transceiver of the kind that was not stopped and had no sender, and added
+sending to its direction.
+
+Why: on a single peer connection (LiveKit's `/rtc/v1`, the client offering every time)
+LiveKit adds a subscribed track with `AddTrack` on the connection the client publishes on.
+The transceiver that received the client's own microphone is audio and has no sender, so
+the crate gave it the subscribed track and made it sendrecv; the client's next offer, still
+sendonly there, was answered with sendrecv, and the client rejected the answer ("Incompatible
+receive direction", LiveKit's Swift SDK 2.21.0) and no media flowed after it. Test:
+`test_add_track_takes_only_a_section_the_other_side_receives_on` (in
+`crates/musivum/src/webrtc/peerconnection/peerconnection_test.rs`): the section of the
+client's microphone stays recvonly, a section the client offered to receive on is still
+taken, and a track with no such section gets a transceiver of its own. It fails on the
+published crate.
+
 It is used through `[patch.crates-io]`. To move to a newer rtc: replace the sources with the
 new version's and apply `MUSIVUM.patch` (made with `diff -ruN a b` against the published
 crate). If the change is accepted upstream, this directory goes away; the codec part was
-proposed there as webrtc-rs/rtc#328 (an issue, 2026-11-15).
+proposed there as webrtc-rs/rtc#328 (an issue, 2026-11-15); the transceiver reuse has not
+been proposed yet.
