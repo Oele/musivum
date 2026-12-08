@@ -145,7 +145,7 @@ connection layer (`webrtc/peerconnection`) does not have yet; each is logged whe
 | Option | What happens now | What it needs |
 |---|---|---|
 | `use_mdns: true` | `rtc` is left at query only | the node routing mDNS answers |
-| `stun_servers` as ICE servers of a node that is not ICE lite | the list is computed, nothing gathers | server reflexive candidates in the layer |
+| `stun_servers` as ICE servers of a node that is not ICE lite | the list is computed, nothing gathers; logged at warn level when set or when the node has no public address, at debug when LiveKit's default list is all there is and the node has a public address | server reflexive candidates in the layer |
 | `batch_io`, the SCTP window settings, the 16 MiB socket buffers | kept as data | batched writes; settings `rtc` 0.21 does not have; buffer sizes on the node's socket |
 
 IPv6, `interfaces`/`ips` (a socket per address), `udp_port` as a range, `port_range_start`/`_end`

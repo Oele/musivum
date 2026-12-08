@@ -1073,3 +1073,25 @@ fn test_new_webrtc_config_external_ip() {
     );
     node.close();
 }
+
+#[test]
+fn test_reachable_without_reflexive_candidates() {
+    // New for musivum: whether the STUN servers the original adds by itself lose anything.
+    let reachable = |addrs: &[&str]| reachable_without_reflexive_candidates(&ips(addrs));
+    assert!(reachable(&["203.0.113.5"]));
+    assert!(reachable(&["192.168.1.2", "203.0.113.5"]));
+    assert!(reachable(&["203.0.113.5", "fd00::5"]));
+    assert!(reachable(&["2001:db8::5"]));
+    assert!(reachable(&["2001:db8::5", "fe80::1"]));
+
+    assert!(!reachable(&[]));
+    assert!(!reachable(&["10.0.0.5"]));
+    assert!(!reachable(&["172.16.0.5", "192.168.1.2"]));
+    assert!(!reachable(&["100.64.1.2"]));
+    assert!(!reachable(&["127.0.0.1"]));
+    assert!(!reachable(&["169.254.1.2"]));
+    assert!(!reachable(&["::ffff:10.0.0.1"]));
+    assert!(!reachable(&["fd00::5", "fe80::1", "::1"]));
+    // a public IPv6 address does not help clients that have only IPv4
+    assert!(!reachable(&["10.0.0.5", "2001:db8::5"]));
+}

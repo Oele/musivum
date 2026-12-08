@@ -30,7 +30,9 @@
 //   layer's `Configuration.ice_servers`.
 // - `WebRTCConfig.TCPMuxListener` is not there: no listener is opened.
 // - What the layer cannot do yet is said in the log when the option is set (`not_applied`):
-//   see the table in the description of `new_webrtc_config`.
+//   see the table in the description of `new_webrtc_config`. The STUN servers the original
+//   adds by itself when no address is set are said at warn level only when something is lost
+//   by it: when the node has no public address (`reachable_without_reflexive_candidates`).
 // - `ICEAddressRewriteRule` and its mode are pion's types, with the fields this package
 //   sets; `net.IPNet` is `IpNet`.
 // - In `get_nat_1to1_ips_for_conf` the goroutines are threads, the mapping keeps the order
@@ -50,7 +52,7 @@ use crate::protocol::logger;
 use crate::webrtc::peerconnection::{
     IceServer, Node, NodeAddress, NodeConfig, SettingEngine, UdpPorts,
 };
-use crate::{infow, warnw};
+use crate::{debugw, infow, warnw};
 
 use super::config::{DEFAULT_UDP_BUFFER_SIZE, parse_ip};
 use super::ip::{Context, Interface, Network, get_external_ip_on, interfaces, is_link_local};
@@ -236,7 +238,7 @@ fn not_applied(option: &str, value: &dyn fmt::Debug, reason: &str) {
 /// | `enable_loopback_candidate` | loopback addresses are listened at and advertised too |
 /// | `use_ice_lite` | `setting_engine.lite`, to the layer |
 /// | `use_mdns` | off: `rtc` is told to drop mDNS candidates, and `use_mdns` is there for the server to drop them from what it signals; on: logged, the node gives the answer to an mDNS query to no connection |
-/// | `stun_servers` as the ICE servers of a server that is not ICE lite and has no address set | kept (`ice_servers`) and logged: the connections gather no server reflexive candidates |
+/// | `stun_servers` as the ICE servers of a server that is not ICE lite and has no address set | kept (`ice_servers`) and logged: the connections gather no server reflexive candidates. The original's own STUN servers, when none are set, are logged at warn level only when the node has no public address, and at debug otherwise |
 /// | `batch_io` | logged: the node writes every datagram at once |
 /// | `sctp_min_cwnd`, `sctp_fast_rtx_wnd`, `sctp_cwnd_ca_step` | kept and logged: `rtc` has no such settings |
 /// | `host_acceptance_min_wait` and the three like it | to the layer |
@@ -435,11 +437,34 @@ pub fn new_webrtc_config(rtc_conf: &RtcConfig, development: bool) -> Result<WebR
         } else {
             ice_servers = vec![ice_server_for_stun_servers(&DEFAULT_STUN_SERVERS)];
         }
-        not_applied(
-            "stun_servers, as the ICE servers of the node's connections",
-            &ice_servers,
-            "the connections gather no server reflexive candidates: the node's addresses are all they have",
-        );
+        // New: the layer gathers no server reflexive candidates. That loses something only
+        // when the node has no public address of its own (a server reflexive candidate of a
+        // public address is that address); the STUN servers the original adds by itself are
+        // said at warn level only then, so that a node on a public address does not warn at
+        // every start about servers nobody set.
+        const OPTION: &str = "stun_servers, as the ICE servers of the node's connections";
+        let reachable = s
+            .host_candidate_ips()
+            .is_ok_and(|ips| reachable_without_reflexive_candidates(&ips));
+        if !reachable {
+            not_applied(
+                OPTION,
+                &ice_servers,
+                "the connections gather no server reflexive candidates, and the node has no public address: \
+                 clients outside its network reach it only through TURN (set use_external_ip or node_ip)",
+            );
+        } else if !rtc_conf.stun_servers.is_empty() {
+            not_applied(
+                OPTION,
+                &ice_servers,
+                "the connections gather no server reflexive candidates: the node's addresses are all they have",
+            );
+        } else {
+            debugw!(logger::get_logger(), "rtc option is accepted but not applied",
+                "option" => OPTION,
+                "value" => ice_servers,
+                "reason" => "the node's own public address is what a server reflexive candidate would be");
+        }
     }
 
     Ok(WebRtcConfig {
@@ -453,6 +478,40 @@ pub fn new_webrtc_config(rtc_conf: &RtcConfig, development: bool) -> Result<WebR
 }
 
 const NO_SCTP_SETTING: &str = "the WebRTC library has no such setting";
+
+/// New: whether clients outside the node's network can reach it at the addresses it has,
+/// with no server reflexive candidates: when it has IPv4 addresses, one of them is public;
+/// when it has only IPv6 addresses, one of those is. A node with a public IPv6 address
+/// behind an IPv4 translation is not reachable by clients that have only IPv4.
+pub(crate) fn reachable_without_reflexive_candidates(ips: &[IpAddr]) -> bool {
+    let has_v4 = ips.iter().any(|ip| ip.to_canonical().is_ipv4());
+    ips.iter()
+        .map(|ip| ip.to_canonical())
+        .filter(|ip| ip.is_ipv4() == has_v4)
+        .any(|ip| is_public(&ip))
+}
+
+// Not private (RFC 1918, RFC 4193), shared (RFC 6598, carrier-grade translation), loopback,
+// link-local, unspecified or broadcast.
+fn is_public(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+            !(ip.is_private()
+                || shared
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast())
+        }
+        IpAddr::V6(ip) => {
+            !(ip.is_unique_local()
+                || ip.is_loopback()
+                || ip.is_unicast_link_local()
+                || ip.is_unspecified())
+        }
+    }
+}
 
 /// Go's `runtime.NumCPU()`: how many ports of a range the node binds.
 fn num_cpu() -> usize {
