@@ -257,6 +257,10 @@ impl SingleConnection {
         params.use_single_peer_connection = true;
         params.protocol_version = types::ProtocolVersion(18);
         change(&mut params);
+        let (publish_codecs, subscribe_codecs) = (
+            params.enabled_publish_codecs.clone(),
+            params.enabled_subscribe_codecs.clone(),
+        );
         let manager = TransportManager::new(params).unwrap();
         let ice_configs = Arc::new(Mutex::new(Vec::new()));
         manager.on_ice_config_changed(Box::new({
@@ -265,12 +269,12 @@ impl SingleConnection {
         }));
 
         let client_handler = Arc::new(FakeHandler::default());
-        let client = PcTransport::new(client_params(
-            &client_handler,
-            livekit::SignalTarget::Publisher,
-            true,
-        ))
-        .unwrap();
+        // the client can send what the manager receives, and receive what it sends
+        let mut client_params =
+            client_params(&client_handler, livekit::SignalTarget::Publisher, true);
+        client_params.enabled_publish_codecs = subscribe_codecs;
+        client_params.enabled_subscribe_codecs = publish_codecs;
+        let client = PcTransport::new(client_params).unwrap();
         create_client_data_channels(&client, true);
         route_publisher_negotiation(
             &manager,
@@ -957,4 +961,115 @@ async fn test_send_errors_are_handed_on() {
     assert_eq!(1, manager.data_channel_send_error_count.load());
 
     manager.close();
+}
+
+// A client that stops a transceiver lets the next one recycle its m-line (JSEP 5.2.2): the new
+// section, with a mid of its own, comes before sections that are already answered. On a
+// single connection those are the server's sending sections, after the client's own. The
+// Swift SDK does this when a track is published again. `GetUnmatchMediaForOffer` finds such a
+// section by its mid (upstream since 0d762b4, livekit/livekit#5122); v1.13.11 stopped at the
+// last answered section of the kind and did not reach it, so the participant never set its
+// codec preferences.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_unmatched_media_found_by_mid_not_position() {
+    use crate::webrtc::RtpCodecType;
+    use crate::webrtc::peerconnection::{RtpTransceiverDirection, RtpTransceiverInit};
+
+    let s = SingleConnection::connect(|p| {
+        let video = vec![
+            livekit::Codec {
+                mime: "video/VP8".to_string(),
+                ..Default::default()
+            },
+            livekit::Codec {
+                mime: "video/H264".to_string(),
+                ..Default::default()
+            },
+        ];
+        p.enabled_publish_codecs = video.clone();
+        p.enabled_subscribe_codecs = video;
+    })
+    .await;
+    // the client's camera, then two sections it receives on
+    for direction in [
+        RtpTransceiverDirection::Sendonly,
+        RtpTransceiverDirection::Recvonly,
+        RtpTransceiverDirection::Recvonly,
+    ] {
+        s.client
+            .add_transceiver_from_kind(RtpCodecType::Video, RtpTransceiverInit { direction })
+            .unwrap();
+    }
+    s.client.negotiate(true);
+    // "second offer not answered"
+    eventually_async(
+        || s.publisher_handler.on_answer_call_count() == 2,
+        10 * SECOND,
+        TEN_MS,
+    )
+    .await;
+
+    let offer = s.manager.last_publisher_offer_parsed().unwrap();
+    let mids = |media: &[&sdp::MediaDescription]| -> Vec<String> {
+        media
+            .iter()
+            .map(|m| {
+                sdp::attribute(&m.attributes, sdp::ATTR_KEY_MID)
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect()
+    };
+    let video_mids: Vec<String> = mids(
+        &offer
+            .media_descriptions
+            .iter()
+            .filter(|m| m.media_name.media == "video")
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(3, video_mids.len());
+
+    // the offer that was answered has nothing unmatched
+    assert!(
+        s.manager
+            .get_unmatch_media_for_offer(&offer, "video")
+            .unwrap()
+            .is_empty()
+    );
+
+    // the camera's m-line recycled by a new transceiver, and one more section at the end
+    let mut recycled = (*offer).clone();
+    let set_mid = |m: &mut sdp::MediaDescription, mid: &str| {
+        for a in &mut m.attributes {
+            if a.key == sdp::ATTR_KEY_MID {
+                a.value = Some(mid.to_string());
+            }
+        }
+    };
+    let camera = recycled
+        .media_descriptions
+        .iter()
+        .position(|m| {
+            sdp::attribute(&m.attributes, sdp::ATTR_KEY_MID) == Some(video_mids[0].as_str())
+        })
+        .unwrap();
+    set_mid(&mut recycled.media_descriptions[camera], "recycled");
+    let mut appended = recycled.media_descriptions[camera].clone();
+    set_mid(&mut appended, "appended");
+    recycled.media_descriptions.push(appended);
+
+    let unmatched = s
+        .manager
+        .get_unmatch_media_for_offer(&recycled, "video")
+        .unwrap();
+    // from the end of the offer, as upstream collects them
+    assert_eq!(vec!["appended", "recycled"], mids(&unmatched));
+    assert!(
+        s.manager
+            .get_unmatch_media_for_offer(&recycled, "audio")
+            .unwrap()
+            .is_empty()
+    );
+
+    s.close();
 }

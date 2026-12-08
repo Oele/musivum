@@ -43,6 +43,13 @@
 //   through, as `errors.Is` looks through a wrapped error.
 // - The media loss proxy's callback is set once the manager is made, after the transports;
 //   upstream sets it first. Nothing reports loss before `new` returns.
+// - `GetUnmatchMediaForOffer` is as upstream has it after v1.13.11, since 0d762b4 ("rtc:
+//   match publisher m-sections by mid, not by position", livekit/livekit#5122): an m-section
+//   of the offer is unmatched when the last answer has no section of its mid. v1.13.11 took
+//   the sections after the last answered one of the kind, and missed a new section that
+//   recycles the m-line of a stopped transceiver (JSEP 5.2.2) ahead of answered ones, as a
+//   client on a single connection makes when it publishes again (the Swift SDK stops the
+//   transceiver of an unpublished track): its codec preferences were never set.
 //
 // Who holds whom: the participant holds the manager. The manager holds its transports, its
 // media loss proxy and, in its params, the participant's two handlers. Each transport holds
@@ -56,7 +63,7 @@
 // `on_ice_candidate`, `on_unmatched_media`, `on_set_remote_description_offer`, and
 // `on_negotiation_failed` from a failed event).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -816,11 +823,9 @@ impl TransportManager {
         media_type: &str,
     ) -> Result<Vec<&'a sdp::MediaDescription>, Error> {
         let mut unmatched = Vec::new();
-        let mut last_matched_mid = "";
-        let last_answer = self.publisher.current_local_description();
-        let parsed_answer;
-        if let Some(last_answer) = &last_answer {
-            parsed_answer = match last_answer.unmarshal() {
+        let mut matched_mids: HashSet<String> = HashSet::new();
+        if let Some(last_answer) = self.publisher.current_local_description() {
+            let parsed_answer = match last_answer.unmarshal() {
                 Ok(parsed_answer) => parsed_answer,
                 Err(err1) => {
                     // should not happen
@@ -829,21 +834,19 @@ impl TransportManager {
                 }
             };
 
-            for media in parsed_answer.media_descriptions.iter().rev() {
-                if media.media_name.media == media_type {
-                    last_matched_mid =
-                        sdp::attribute(&media.attributes, sdp::ATTR_KEY_MID).unwrap_or("");
-                    break;
+            for media in &parsed_answer.media_descriptions {
+                if let Some(mid) = sdp::attribute(&media.attributes, sdp::ATTR_KEY_MID) {
+                    matched_mids.insert(mid.to_string());
                 }
             }
         }
 
         for media in parsed_offer.media_descriptions.iter().rev() {
-            if media.media_name.media == media_type {
-                let mid = sdp::attribute(&media.attributes, sdp::ATTR_KEY_MID).unwrap_or("");
-                if mid == last_matched_mid {
-                    break;
-                }
+            if media.media_name.media != media_type {
+                continue;
+            }
+            let mid = sdp::attribute(&media.attributes, sdp::ATTR_KEY_MID).unwrap_or("");
+            if !matched_mids.contains(mid) {
                 unmatched.push(media);
             }
         }

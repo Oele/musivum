@@ -511,7 +511,9 @@ fn expected_join(room: &str) -> livekit::JoinResponse {
         ping_interval: 5,
         server_info: Some(livekit::ServerInfo {
             version: "1.13.11".to_string(),
-            protocol: 18,
+            // the original sent 18; musivum says 19, as upstream since 0d762b4
+            // (rtc/types/protocol_version.rs)
+            protocol: 19,
             region: "testregion".to_string(),
             node_id: "ND_x".to_string(),
             agent_protocol: 1,

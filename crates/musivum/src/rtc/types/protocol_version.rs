@@ -3,13 +3,15 @@
 // Changes: translated from Go to Rust; `ProtocolVersion`, an `int` upstream, is a struct
 // around the number, 32 bits wide as the field of the protocol it is converted from
 // (`ClientInfo.protocol`); `CurrentProtocol`, an untyped constant upstream that is used both
-// as that field and as a `ProtocolVersion`, is the number. The test at the end is new: the
-// original has none.
+// as that field and as a `ProtocolVersion`, is the number. `CurrentProtocol` is 19, as
+// upstream has it after v1.13.11 since 0d762b4 (livekit/livekit#5122), which tells clients
+// that they can stop transceivers (transportmanager.rs finds the m-section that recycles one).
+// The test at the end is new: the original has none.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProtocolVersion(pub i32);
 
-pub const CURRENT_PROTOCOL: i32 = 18;
+pub const CURRENT_PROTOCOL: i32 = 19;
 
 impl ProtocolVersion {
     pub fn supports_packed_stream_id(self) -> bool {
@@ -211,12 +213,14 @@ mod tests {
             }
         }
 
-        assert_eq!(18, CURRENT_PROTOCOL);
-        // the current protocol supports everything, the one before it all but the newest
+        assert_eq!(19, CURRENT_PROTOCOL);
+        // the current protocol supports everything, and so does the one before it: 19 asks
+        // nothing new of the server's answers, it tells clients they can stop transceivers
         for (name, supports, _) in table {
             assert!(supports(ProtocolVersion(CURRENT_PROTOCOL)), "{name}");
+            assert!(supports(ProtocolVersion(CURRENT_PROTOCOL - 1)), "{name}");
         }
-        let before = ProtocolVersion(CURRENT_PROTOCOL - 1);
+        let before = ProtocolVersion(CURRENT_PROTOCOL - 2);
         assert!(before.supports_packet_trailer());
         assert!(!before.supports_negotiated_data_channels());
         assert!(!ProtocolVersion::default().supports_protobuf());

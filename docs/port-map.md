@@ -53,7 +53,9 @@ gives them. "Tests" is the `_test.go` file next to a source file where there is 
    `v1.53.1-0.20261023175527-46332a036e25`. Version 16 added moving participants, 17 the
    packet trailer, 18 negotiated data channels. Clients name their version when they
    connect; the server answers each according to what its version supports, which is the
-   list in that file.
+   list in that file. musivum says 19: it has upstream's 0d762b4 (livekit/livekit#5122,
+   after v1.13.11), which finds a publisher's m-section that recycles the m-line of a
+   stopped transceiver, and with it tells clients that they can stop transceivers.
 
 5. **Code outside `livekit/livekit` that has to come along**, all Apache-2.0:
    `livekit/mediatransportutil` (about 2,800 lines with 2,200 of tests: sequence number
