@@ -4595,7 +4595,7 @@ impl ParticipantImpl {
         Some(mt)
     }
 
-    fn add_media_track(
+    pub(super) fn add_media_track(
         &self,
         pt: &mut PendingTracks,
         signal_cid: &str,
@@ -7250,7 +7250,7 @@ impl ParticipantDataBlobHandler for ParticipantImpl {
 
 #[cfg(test)]
 #[path = "participant_internal_test.rs"]
-mod participant_internal_test;
+pub(super) mod participant_internal_test;
 
 #[cfg(test)]
 #[path = "participant_sdp_test.rs"]

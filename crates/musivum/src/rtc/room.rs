@@ -52,6 +52,7 @@
 //   references (`&dyn Trait`, `Option<&dyn Trait>` where nil is passed).
 // - The workers end at the first chance once the room is closed or gone. New: a room that
 //   is dropped without having been closed cancels `closed` too, so its workers end.
+// - Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148).
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -686,9 +687,7 @@ impl Room {
         infow!(p_logger, "setting sync state", "state" => state);
 
         let mut should_reconnect = false;
-        let pub_tracks = &state.publish_tracks;
-        let existing_pub_tracks = participant.get_published_tracks();
-        for pub_track in pub_tracks {
+        for pub_track in &state.publish_tracks {
             // client may not have sent TrackInfo for each published track
             let Some(ti) = &pub_track.track else {
                 warnw!(p_logger, "TrackInfo not sent during resume", nil);
@@ -696,19 +695,12 @@ impl Room {
                 break;
             };
 
-            let ti_sid = livekit::TrackId::from(&ti.sid);
-            let mut found = false;
-            for existing_pub_track in &existing_pub_tracks {
-                if existing_pub_track.id() == ti_sid {
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                // is there a pending track?
-                found = participant.get_pending_track(&ti_sid).is_some();
-            }
-            if !found {
+            // pending first cannot miss a track moving to published; one published then closed in between reads as unknown,
+            // which is fine since signals are handled sequentially per participant, so only participant close can do that
+            let track_id = livekit::TrackId::from(&ti.sid);
+            if participant.get_pending_track(&track_id).is_none()
+                && participant.get_published_track(&track_id).is_none()
+            {
                 warnw!(p_logger, "unknown track during resume", nil, "trackID" => ti.sid);
                 should_reconnect = true;
                 break;

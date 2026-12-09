@@ -9,12 +9,12 @@
 //   original reads the pending track for the line after letting go of the lock.
 // - `parsedAnswer.GetPayloadTypeForCodec(sdp.Codec{Name: "opus"})` of pion/sdp is not in the
 //   port's `webrtc::sdp`: `get_payload_type_for_codec` at the end of this file is a copy of it
-//   for a codec that has only a name (its error is pion's text), and `attribute_string` a copy
-//   of pion's `Attribute.String()`, which is private to `webrtc::sdp` (see the report).
+//   for a codec that has only a name (its error is pion's text).
 // - `parsedAnswer.Marshal()` of the library cannot fail: its error branch has no counterpart.
 // - The library's attribute keeps its value as an `Option`: a value that is not there is
-//   taken as the empty one, as pion has it, when Opus parameters are added to it.
-// - Has upstream's fixes after v1.13.11: 0dd174b3e (livekit/livekit#5146).
+//   taken as the empty one, as pion has it, when the Opus parameters are rewritten.
+// - Has upstream's fixes after v1.13.11: 0dd174b3e (livekit/livekit#5146), 6087e6bef
+//   (livekit/livekit#5148).
 
 use super::participant::{ParticipantImpl, as_media_track, equal_fold};
 use super::{configure_receiver_codecs, is_red_enabled};
@@ -407,29 +407,28 @@ impl ParticipantImpl {
                         }
                     };
 
-                    let prefix = format!("fmtp:{opus_pt}");
-                    for attr in &mut m.attributes {
-                        if attribute_string(attr).starts_with(&prefix) {
-                            let value = attr.value.get_or_insert_with(String::new);
-                            if !ti
-                                .audio_features
-                                .contains(&(livekit::AudioTrackFeature::TfNoDtx as i32))
-                            {
-                                value.push_str(";usedtx=1");
-                            } else {
-                                *value = value.replace(";usedtx=1", "");
-                            }
-                            if ti
-                                .audio_features
-                                .contains(&(livekit::AudioTrackFeature::TfStereo as i32))
-                            {
-                                value.push_str(";stereo=1;maxaveragebitrate=510000");
-                            } else {
-                                *value = value.replace(";stereo=1", "");
-                            }
+                    let opus_fmtp_pt = opus_pt.to_string();
+                    let mut attrs = Vec::with_capacity(m.attributes.len());
+                    for mut attr in std::mem::take(&mut m.attributes) {
+                        let value = attr.value.clone().unwrap_or_default();
+                        let (pt, _) = value.split_once(' ').unwrap_or((&value, ""));
+                        if attr.key == "fmtp" && pt == opus_fmtp_pt {
                             changed = true;
+                            let (value, ok) = rewrite_opus_fmtp(
+                                &value,
+                                !ti.audio_features
+                                    .contains(&(livekit::AudioTrackFeature::TfNoDtx as i32)),
+                                ti.audio_features
+                                    .contains(&(livekit::AudioTrackFeature::TfStereo as i32)),
+                            );
+                            attr.value = Some(value);
+                            if !ok {
+                                continue;
+                            }
                         }
+                        attrs.push(attr);
                     }
+                    m.attributes = attrs;
                 }
 
                 _ => continue,
@@ -443,6 +442,32 @@ impl ParticipantImpl {
         answer.sdp = parsed_answer.marshal();
         answer
     }
+}
+
+// rewrites by key, so a leading stereo=1 or usedtx=1 is replaced too and the rest keep their order;
+// false means nothing remains and the caller drops the line, since libwebrtc rejects a bare a=fmtp:<pt>
+fn rewrite_opus_fmtp(value: &str, dtx: bool, stereo: bool) -> (String, bool) {
+    let (payload_type, params) = value.split_once(' ').unwrap_or((value, ""));
+    let mut kept: Vec<&str> = Vec::new();
+    for param in params.split(';') {
+        let (key, _) = param.split_once('=').unwrap_or((param, ""));
+        match key.trim().to_lowercase().as_str() {
+            "" | "usedtx" | "stereo" => continue,
+            "maxaveragebitrate" if stereo => continue,
+            _ => {}
+        }
+        kept.push(param);
+    }
+    if dtx {
+        kept.push("usedtx=1");
+    }
+    if stereo {
+        kept.extend(["stereo=1", "maxaveragebitrate=510000"]);
+    }
+    (
+        format!("{payload_type} {}", kept.join(";")),
+        !kept.is_empty(),
+    )
 }
 
 // pion/sdp's `GetPayloadTypeForCodec` for a wanted codec that has a name and nothing else
@@ -461,12 +486,4 @@ fn get_payload_type_for_codec(
     }
 
     Err("codec not found")
-}
-
-// pion/sdp's `Attribute.String()`. A copy (see the header).
-fn attribute_string(a: &sdp::Attribute) -> String {
-    match a.value.as_deref() {
-        Some(value) if !value.is_empty() => format!("{}:{}", a.key, value),
-        _ => a.key.clone(),
-    }
 }

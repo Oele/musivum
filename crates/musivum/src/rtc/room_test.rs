@@ -10,6 +10,7 @@
 // the room when it is dropped (`TestRoom`). `WebRTCConfig{}` is a configuration of the node
 // with the receiver's sizes zero, as in the original, made once. A `t.Run` is a block that
 // names its subtest in the messages of its assertions; a table is a loop.
+// Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148).
 
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -1251,4 +1252,75 @@ fn new_room_with_participants(opts: TestRoomOpts) -> TestRoom {
         participant.get_published_tracks_returns(vec![Arc::new(FakeMediaTrack::default())]);
     }
     rm
+}
+
+// `parkedReaderDeadline` is the longest the original waits for a reader to park; here the time
+// the request is given to reach the lock (see `wait_for_parked_reader`)
+const PARKED_READER_WAIT: StdDuration = StdDuration::from_millis(100);
+
+// The original finds a goroutine parked in RLock under `frame` in the stacks of all goroutines
+// (`runtime.Stack`); another thread's stack cannot be read here, so the reader is given
+// `PARKED_READER_WAIT` to reach the lock, and must not have returned by then.
+fn wait_for_parked_reader<R>(frame: &str, returned: &tokio::task::JoinHandle<R>) {
+    std::thread::sleep(PARKED_READER_WAIT);
+    assert!(
+        !returned.is_finished(),
+        "no goroutine parked in RLock under {frame}"
+    );
+}
+
+// The original parks the move in `AddPublishedTrack` on the up track manager's lock, which the
+// test holds, and lets the resume run into it: on release Go's RWMutex lets the parked reader
+// in before the waiting writer. parking_lot's lock hands it to whoever waits first, which is
+// mostly the move, so the resume of v1.13.11 would see the moved track there and the test
+// would not fail. The window is made here as the participant's tests of the same fix make it:
+// the test holds the pending tracks lock, lets the resume run into it and makes the move with
+// the lock held.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_sync_state_while_track_moves_to_published() {
+    const CID: &str = "C";
+    let p = crate::rtc::participant::participant_internal_test::new_participant_for_test("test");
+    p.add_track(&livekit::AddTrackRequest {
+        cid: CID.to_string(),
+        name: "mic".to_string(),
+        r#type: livekit::TrackType::Audio as i32,
+        ..Default::default()
+    });
+    let sid = p.pending_tracks_lock.read().pending_tracks[CID].track_infos[0]
+        .sid
+        .clone();
+
+    // `(&Room{})`: a room of no participants
+    let rm = new_room_with_participants(TestRoomOpts::default());
+    let returned = {
+        let mut pt = p.pending_tracks_lock.write();
+        let returned = tokio::task::spawn_blocking({
+            let rm = rm.0.clone();
+            let p = p.clone();
+            move || {
+                rm.on_sync_state(
+                    p,
+                    &livekit::SyncState {
+                        publish_tracks: vec![livekit::TrackPublishedResponse {
+                            track: Some(livekit::TrackInfo {
+                                sid,
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                )
+            }
+        });
+        wait_for_parked_reader("(*Room).onSyncState", &returned);
+        let (signal_cid, ti, _, _, _) = pt.get_pending_track(CID, livekit::TrackType::Audio, true);
+        p.add_media_track(&mut pt, &signal_cid, &ti.unwrap());
+        returned
+    };
+    returned.await.unwrap().unwrap();
+    assert!(
+        !p.is_closed(),
+        "resume forced a full reconnect for a track that moved to published"
+    );
 }
