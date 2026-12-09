@@ -34,7 +34,7 @@
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
 //   (livekit/livekit#5154), 2ff5c83ec (livekit/livekit#5158), fc8104b41
-//   (livekit/livekit#5166).
+//   (livekit/livekit#5166), 8af97efcf (livekit/livekit#5180).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -792,6 +792,45 @@ async fn test_out_of_order_updates() {
         panic!("not an update: {sent:?}");
     };
     assert_eq!("second update", update.participants[0].metadata);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_server_attributes_not_sent() {
+    let p = new_participant_for_test("test");
+    p.update_state(livekit::participant_info::State::Joined);
+    let sink = fakes::downcast::<FakeMessageSink>(p.get_response_sink().unwrap());
+
+    let attrs: HashMap<String, String> = [
+        ("lk.rtc.joinRequestTime".to_string(), "1".to_string()),
+        ("app".to_string(), "a".to_string()),
+    ]
+    .into();
+    let other = livekit::ParticipantInfo {
+        sid: "PA_other".to_string(),
+        identity: "other".to_string(),
+        version: 1,
+        attributes: attrs.clone(),
+        ..Default::default()
+    };
+    let this = livekit::ParticipantInfo {
+        sid: p.id().as_str().to_string(),
+        identity: "test".to_string(),
+        version: 1,
+        attributes: attrs,
+        ..Default::default()
+    };
+    assert_eq!(Ok(()), p.send_participant_update(&[other.clone(), this]));
+
+    let sent = signal_response(sink.write_message_args_for_call(0));
+    let Some(livekit::signal_response::Message::Update(update)) = sent.message else {
+        panic!("not an update: {sent:?}");
+    };
+    let sent = update.participants;
+    let want: HashMap<String, String> = [("app".to_string(), "a".to_string())].into();
+    assert_eq!(want, sent[0].attributes);
+    assert_eq!(want, sent[1].attributes);
+    // the shared input is not changed
+    assert_eq!(2, other.attributes.len());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -8,7 +8,9 @@
 // in participant.rs) and is behind `updateLock`, as upstream uses it, `VerifySubscribeParticipantInfo`
 // apart (see participant.rs). `sendICECandidate` returns the error of the connection layer where
 // pion's `ToJSON` cannot fail. A participant update is logged by the `Debug` of the cache's
-// entry, which writes what its `String()` writes upstream.
+// entry, which writes what its `String()` writes upstream. `withoutServerAttributes` stands
+// where the original has it, between the methods, which are in two `impl` blocks around it.
+// Has upstream's fixes after v1.13.11: 8af97efcf (livekit/livekit#5180).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,10 +44,17 @@ impl ParticipantImpl {
     }
 
     pub fn send_join_response(&self, join_response: &livekit::JoinResponse) -> Result<(), Error> {
+        let mut join_response = join_response.clone();
+        join_response.participant = join_response
+            .participant
+            .as_ref()
+            .map(without_server_attributes);
+
         // keep track of participant updates and versions
         {
             let mut updates = self.update_lock.lock();
-            for op in &join_response.other_participants {
+            for op in &mut join_response.other_participants {
+                *op = without_server_attributes(op);
                 updates.update_cache.add(
                     livekit::ParticipantId::from(op.sid.as_str()),
                     ParticipantUpdateInfo {
@@ -60,7 +69,7 @@ impl ParticipantImpl {
 
         // send Join response
         self.signaller
-            .write_message(self.signalling.signal_join_response(join_response.clone()))?;
+            .write_message(self.signalling.signal_join_response(join_response))?;
 
         // update state after sending message, so that no participant updates could slip through before JoinResponse is sent
         let queued_updates = {
@@ -131,7 +140,7 @@ impl ParticipantImpl {
                             updated_at: time::now(),
                         },
                     );
-                    valid_updates.push(pi.clone());
+                    valid_updates.push(without_server_attributes(pi));
                 }
             }
             valid_updates
@@ -141,7 +150,28 @@ impl ParticipantImpl {
             .signaller
             .write_message(self.signalling.signal_participant_update(valid_updates))?)
     }
+}
 
+// serverAttributePrefix marks attributes the server sets for its own use; older clients
+// treat them as attribute changes, so they are never sent to clients.
+const SERVER_ATTRIBUTE_PREFIX: &str = "lk.rtc.";
+
+// withoutServerAttributes returns pi, or a copy without server attributes when it has any.
+// The input is shared across participants, so it is never changed.
+fn without_server_attributes(pi: &livekit::ParticipantInfo) -> livekit::ParticipantInfo {
+    for k in pi.attributes.keys() {
+        if k.starts_with(SERVER_ATTRIBUTE_PREFIX) {
+            let mut cloned = pi.clone();
+            cloned
+                .attributes
+                .retain(|ck, _| !ck.starts_with(SERVER_ATTRIBUTE_PREFIX));
+            return cloned;
+        }
+    }
+    pi.clone()
+}
+
+impl ParticipantImpl {
     // SendSpeakerUpdate notifies participant changes to speakers. only send members that have changed since last update
     pub fn send_speaker_update(
         &self,
@@ -216,9 +246,17 @@ impl ParticipantImpl {
         &self,
         room_moved_response: &livekit::RoomMovedResponse,
     ) -> Result<(), Error> {
+        let mut room_moved_response = room_moved_response.clone();
+        room_moved_response.participant = room_moved_response
+            .participant
+            .as_ref()
+            .map(without_server_attributes);
+        for op in &mut room_moved_response.other_participants {
+            *op = without_server_attributes(op);
+        }
         Ok(self.signaller.write_message(
             self.signalling
-                .signal_room_moved_response(room_moved_response.clone()),
+                .signal_room_moved_response(room_moved_response),
         )?)
     }
 
