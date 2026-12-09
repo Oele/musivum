@@ -56,7 +56,7 @@
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 788c418d0
 //   (livekit/livekit#5249), 46b81ee00 (livekit/livekit#5265), b80b65978
-//   (livekit/livekit#5250).
+//   (livekit/livekit#5250), 383aa6ae7 (livekit/livekit#5312).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -1237,6 +1237,9 @@ impl SubscriptionManager {
                     }
                 }
             };
+            // install the track first: an already bound track runs the bind callback at once,
+            // and installing after it would clear the bound state and lose the success
+            sub.set_subscribed_track(Some(sub_track.clone()));
             {
                 let this = self.this.clone();
                 let sub = Arc::downgrade(sub);
@@ -1255,7 +1258,6 @@ impl SubscriptionManager {
                     sub.maybe_record_success(participant.get_telemetry_listener());
                 }));
             }
-            sub.set_subscribed_track(Some(sub_track.clone()));
 
             match track.kind() {
                 livekit::TrackType::Video => {

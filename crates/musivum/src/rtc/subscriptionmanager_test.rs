@@ -36,7 +36,8 @@
 //   `on_close_for_test`.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 46b81ee00
-//   (livekit/livekit#5265), b80b65978 (livekit/livekit#5250).
+//   (livekit/livekit#5265), b80b65978 (livekit/livekit#5250), 383aa6ae7
+//   (livekit/livekit#5312).
 
 use std::sync::LazyLock;
 
@@ -64,6 +65,34 @@ const SUB_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_subscribe() {
+    {
+        let name = "track already bound";
+        let sm = new_test_subscription_manager();
+        let resolver = new_test_resolver(true, true, "pub", "pubID");
+        resolver.lock.lock().bound = true;
+        sm.set_track_resolver({
+            let resolver = resolver.clone();
+            move |sub, track_id| resolver.resolve(sub, track_id)
+        });
+        let tl = sm.telemetry_listener();
+
+        sm.subscribe_to_track(&"track".into(), false);
+        let s = sm.subscription("track");
+        eventually_async(
+            || s.get_subscribed_track().is_some(),
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // track was not subscribed
+        eventually_async(
+            || tl.on_track_subscribed_call_count() == 1,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // success was not recorded
+        assert!(!s.needs_bind(), "{name}");
+    }
+
     {
         let name = "happy path subscribe";
         let sm = new_test_subscription_manager();
@@ -2114,6 +2143,8 @@ struct TestResolverInner {
     has_track: bool,
 
     paused: bool,
+    // the subscribed track is already bound, so AddOnBind runs the callback at once
+    bound: bool,
 }
 
 fn new_test_resolver(
@@ -2127,6 +2158,7 @@ fn new_test_resolver(
             has_permission,
             has_track,
             paused: false,
+            bound: false,
         }),
         pub_identity: pub_identity.into(),
         pub_id: pub_id.into(),
@@ -2162,6 +2194,9 @@ impl TestResolver {
             let mt = Arc::new(FakeMediaTrack::default());
             let st = new_fake_subscribed_track();
             st.id_returns(track_id.clone());
+            if t.bound {
+                st.add_on_bind_calls(|f| f(Ok(())));
+            }
             st.publisher_id_returns(self.pub_id.clone());
             st.publisher_identity_returns(self.pub_identity.clone());
             mt.add_subscriber_calls({
