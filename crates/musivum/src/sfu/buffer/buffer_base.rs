@@ -48,6 +48,7 @@
 // - Where the original would stop on a nil pointer the port panics too, with a message:
 //   a packet handed to a buffer that is not bound (no statistics) or that was bound to a
 //   codec that is neither audio nor video (no bucket), and a restart of such a buffer.
+// - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093).
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -298,6 +299,7 @@ pub(super) struct BufferBase {
     enable_stream_restart_detection: bool,
 
     pli_throttle: i64,
+    last_pli_at: atomic::Int64,
 
     pub(super) rtp_stats: Option<Arc<rtpstats::RtpStatsReceiver>>,
     pps_snapshot_id: u32,
@@ -374,6 +376,7 @@ impl BufferBase {
             audio_level_ext_id: 0,
             enable_stream_restart_detection: false,
             pli_throttle: (500 * time::MILLISECOND).nanoseconds(),
+            last_pli_at: atomic::Int64::default(),
             rtp_stats: None,
             pps_snapshot_id: 0,
             rr_snapshot_id: 0,
@@ -676,6 +679,8 @@ impl Buffer {
 impl BufferBase {
     fn setup_rtp_stats(&mut self, clock_rate: u32) {
         let rtp_stats = rtpstats::RtpStatsReceiver::new(rtpstats::RtpStatsParams::default());
+        // a new stream has no PLI history, so the PLI throttle starts fresh with it
+        self.last_pli_at.store(0);
         rtp_stats.set_logger(self.logger.clone());
         rtp_stats.set_clock_rate(clock_rate);
 
@@ -777,7 +782,7 @@ impl Buffer {
 }
 
 impl BufferBase {
-    fn restart_stream_locked(&mut self, reason: &str, is_detected: bool) {
+    pub(super) fn restart_stream_locked(&mut self, reason: &str, is_detected: bool) {
         infow!(self.logger, "stream restart", "reason" => reason);
 
         // stop
@@ -940,16 +945,26 @@ impl Buffer {
         let (rtp_stats, pli_throttle) = {
             let lock = self.lock.read();
             let b = &lock.buffer_base;
-            if b.codec_type != webrtc::RtpCodecType::Video {
-                return;
+            let rtp_stats = match &b.rtp_stats {
+                Some(rtp_stats) if b.codec_type == webrtc::RtpCodecType::Video => rtp_stats,
+                _ => return,
+            };
+
+            // throttle before the rtpstats lock, every subscriber of a track can ask for a key frame at once,
+            // under the buffer read lock so a stream restart cannot interleave with claiming the window
+            let now = mono::unix_nano();
+            if force {
+                b.last_pli_at.store(now);
+            } else {
+                let last_pli_at = b.last_pli_at.load();
+                if now - last_pli_at < b.pli_throttle || !b.last_pli_at.cas(last_pli_at, now) {
+                    return;
+                }
             }
 
-            (b.rtp_stats.clone(), b.pli_throttle)
+            (rtp_stats.clone(), b.pli_throttle)
         };
 
-        let Some(rtp_stats) = rtp_stats else {
-            return;
-        };
         if !rtp_stats.check_and_update_pli(pli_throttle, force) {
             return;
         }

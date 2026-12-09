@@ -9,7 +9,7 @@
 // out, and so is the assertion on allocations of `TestIngestNoAlloc`, whose one input buffer
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 9a2693259 (livekit/livekit#5114).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -19,6 +19,7 @@ use bytes::Bytes;
 use parking_lot::{Condvar, Mutex};
 
 use super::*;
+use crate::go::atomic;
 use crate::go::time::Duration;
 use crate::mediatransportutil::nack;
 use crate::sfu::rtpextension::abscapturetime as act;
@@ -854,6 +855,63 @@ fn test_get_packet_concurrent_with_write() {
             let _read: i32 = reader.join().unwrap();
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_send_pli_throttle() {
+    let buff = Buffer::new(123, 1, 1);
+    set_codec_type(&buff, webrtc::RtpCodecType::Video);
+    let plis = Arc::new(atomic::Int32::default());
+    buff.on_rtcp_feedback({
+        let plis = plis.clone();
+        move |fb| {
+            for pkt in &fb {
+                if pkt
+                    .as_any()
+                    .downcast_ref::<PictureLossIndication>()
+                    .is_some()
+                {
+                    plis.inc();
+                }
+            }
+        }
+    });
+    assert_eq!(
+        Ok(()),
+        buff.bind(
+            webrtc::RtpParameters {
+                codecs: vec![vp8_codec()],
+                ..Default::default()
+            },
+            &vp8_codec().rtp_codec_capability,
+            0,
+        )
+    );
+    buff.set_pli_throttle(time::MINUTE.nanoseconds());
+
+    // many subscribers asking at once send one PLI upstream
+    std::thread::scope(|s| {
+        for _ in 0..100 {
+            s.spawn(|| buff.send_pli(false));
+        }
+    });
+    assert_eq!(1, plis.load());
+
+    // force bypasses the throttle and restarts the window
+    buff.send_pli(true);
+    assert_eq!(2, plis.load());
+    buff.send_pli(false);
+    assert_eq!(2, plis.load());
+
+    // a restarted stream needs a key frame right away, the old window does not apply
+    {
+        let mut lock = buff.lock.write();
+        lock.buffer_base.restart_stream_locked("test", false);
+        // b.params.OnStreamRestartLocked, which `restartStreamLocked` calls upstream
+        lock.on_stream_restart_locked();
+    }
+    buff.send_pli(false);
+    assert_eq!(3, plis.load());
 }
 
 // New for musivum: the original has no test in which a read has to wait. A read waits, as a
