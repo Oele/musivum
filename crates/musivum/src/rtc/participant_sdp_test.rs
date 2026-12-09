@@ -10,7 +10,7 @@
 // `Attribute.String()` is `attribute_string`, a copy. A `t.Run` is a block that names its
 // subtest in the messages of its assertions.
 // Has upstream's fixes after v1.13.11: 0dd174b3e (livekit/livekit#5146), 6087e6bef
-// (livekit/livekit#5148).
+// (livekit/livekit#5148), fc8104b41 (livekit/livekit#5166).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -132,6 +132,7 @@ async fn test_configure_publisher_answer_while_track_moves_to_published() {
     let mover: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
     let started = AtomicBool::new(false);
     let decoy = Arc::new(FakeLocalMediaTrack::default());
+    decoy.is_open_returns(true);
     {
         let weak = Arc::downgrade(&p);
         let done = done.clone();

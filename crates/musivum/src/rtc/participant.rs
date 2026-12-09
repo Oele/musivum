@@ -87,7 +87,7 @@
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146), beee7b0ea
 //   (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154), 2ff5c83ec
-//   (livekit/livekit#5158).
+//   (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -4745,9 +4745,17 @@ impl ParticipantImpl {
 
             {
                 let mut pt = p.pending_tracks_lock.write();
-                if let Some(pti) = pt.pending_tracks.get_mut(&signal_cid) {
-                    let _ = p.send_track_published(&signal_cid, &pti.track_infos[0]);
-                    pti.queued = false;
+                // a replacement queued behind any cid of this track waits till no open track holds that cid,
+                // this close may be an older track's
+                for (cid, pti) in pt.pending_tracks.iter_mut() {
+                    if pti.queued
+                        && (*cid == signal_cid || mt.has_sdp_cid(cid))
+                        && p.get_published_track_by_signal_cid(cid).is_none()
+                        && p.get_published_track_by_sdp_cid(cid).is_none()
+                    {
+                        let _ = p.send_track_published(cid, &pti.track_infos[0]);
+                        pti.queued = false;
+                    }
                 }
             }
             p.handle_pending_remote_tracks();
@@ -4816,12 +4824,15 @@ impl ParticipantImpl {
         let _ = self.pub_rtcp_queue.stop();
     }
 
+    // a track whose receiver closed stays published while its subscribers flush, a republish of its cid must not land on it
     pub(super) fn get_published_track_by_signal_cid(
         &self,
         client_id: &str,
     ) -> Option<Arc<dyn types::MediaTrack>> {
         for published_track in self.up_track_manager.get_published_tracks() {
-            if as_local_media_track(published_track.clone()).has_signal_cid(client_id) {
+            if published_track.is_open()
+                && as_local_media_track(published_track.clone()).has_signal_cid(client_id)
+            {
                 debugw!(self.pub_logger, "found track by signal cid", "signalCid" => client_id, "trackID" => published_track.id());
                 return Some(published_track);
             }
@@ -4835,7 +4846,9 @@ impl ParticipantImpl {
         client_id: &str,
     ) -> Option<Arc<dyn types::MediaTrack>> {
         for published_track in self.up_track_manager.get_published_tracks() {
-            if as_local_media_track(published_track.clone()).has_sdp_cid(client_id) {
+            if published_track.is_open()
+                && as_local_media_track(published_track.clone()).has_sdp_cid(client_id)
+            {
                 debugw!(self.pub_logger, "found track by SDP cid", "sdpCid" => client_id, "trackID" => published_track.id());
                 return Some(published_track);
             }

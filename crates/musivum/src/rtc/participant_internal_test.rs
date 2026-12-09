@@ -33,7 +33,8 @@
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
-//   (livekit/livekit#5154), 2ff5c83ec (livekit/livekit#5158).
+//   (livekit/livekit#5154), 2ff5c83ec (livekit/livekit#5158), fc8104b41
+//   (livekit/livekit#5166).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -263,6 +264,7 @@ async fn test_track_publishing() {
         let track = Arc::new(FakeLocalMediaTrack::default());
         track.has_signal_cid_calls(|s| s == "cid");
         track.to_proto_returns(livekit::TrackInfo::default());
+        track.is_open_returns(true);
         // directly add to publishedTracks without lock - for testing purpose only
         p.up_track_manager.add_published_track(track);
 
@@ -301,6 +303,7 @@ async fn test_track_publishing() {
 
         let track = Arc::new(FakeLocalMediaTrack::default());
         track.to_proto_returns(livekit::TrackInfo::default());
+        track.is_open_returns(true);
         track.has_sdp_cid_calls(|s| s == "cid");
         // directly add to publishedTracks without lock - for testing purpose only
         p.up_track_manager.add_published_track(track);
@@ -329,6 +332,143 @@ async fn test_track_publishing() {
 
         // check SID is the same
         assert_eq!(track_infos[0].sid, track_infos[1].sid, "{name}");
+    }
+
+    // `p.pendingTracks[cid].queued`
+    let is_queued =
+        |p: &ParticipantImpl, cid: &str| p.pending_tracks_lock.read().pending_tracks[cid].queued;
+
+    {
+        let name = "should not queue a republish behind a track that is still closing";
+        let (p, _) = new_participant_with_pending_track(livekit::TrackType::Video);
+        let sink = fake_sink(&p);
+        let closing = publish_pending_track(&p, livekit::TrackType::Video);
+        assert!(closing.has_sdp_cid(PENDING_TRACK_CID), "{name}");
+        // the receiver closed, the track leaves publishedTracks once its subscribers flush
+        closing.media_track_receiver().set_closing(false);
+        assert!(
+            p.get_published_track_by_signal_cid(PENDING_TRACK_CID)
+                .is_none(),
+            "{name}"
+        );
+        assert!(
+            p.get_published_track_by_sdp_cid(PENDING_TRACK_CID)
+                .is_none(),
+            "{name}"
+        );
+
+        let written = sink.write_message_call_count();
+        p.add_track(&livekit::AddTrackRequest {
+            cid: PENDING_TRACK_CID.to_string(),
+            name: "track".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            ..Default::default()
+        });
+        assert_eq!(written + 1, sink.write_message_call_count(), "{name}");
+        let res = signal_response(sink.write_message_args_for_call(written));
+        assert!(
+            matches!(
+                res.message,
+                Some(livekit::signal_response::Message::TrackPublished(_))
+            ),
+            "{name}: not a TrackPublished: {res:?}"
+        );
+        assert!(!is_queued(&p, PENDING_TRACK_CID), "{name}");
+
+        // the closing track finishing its close does not answer the republish again
+        closing.close(false);
+        assert_eq!(written + 1, sink.write_message_call_count(), "{name}");
+        assert!(has_pending_track(&p, PENDING_TRACK_CID), "{name}");
+
+        // media with the same sdp cid lands on the republished track, not the closed one
+        let republished = publish_pending_track(&p, livekit::TrackType::Video);
+        assert_ne!(closing.id(), republished.id(), "{name}");
+        assert_eq!(1, p.up_track_manager.get_published_tracks().len(), "{name}");
+    }
+
+    {
+        let name = "a queued replacement waits for the open track that holds its cid, not an earlier closing one";
+        let (p, _) = new_participant_with_pending_track(livekit::TrackType::Video);
+        let sink = fake_sink(&p);
+        let first = publish_pending_track(&p, livekit::TrackType::Video);
+        first.media_track_receiver().set_closing(false);
+
+        p.add_track(&livekit::AddTrackRequest {
+            cid: PENDING_TRACK_CID.to_string(),
+            name: "track".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            ..Default::default()
+        });
+        let second = publish_pending_track(&p, livekit::TrackType::Video);
+
+        // a third publish of the cid queues behind the open second track
+        p.add_track(&livekit::AddTrackRequest {
+            cid: PENDING_TRACK_CID.to_string(),
+            name: "track".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            ..Default::default()
+        });
+        assert!(is_queued(&p, PENDING_TRACK_CID), "{name}");
+        let written = sink.write_message_call_count();
+
+        first.close(false);
+        assert_eq!(written, sink.write_message_call_count(), "{name}");
+        assert!(is_queued(&p, PENDING_TRACK_CID), "{name}");
+
+        second.close(false);
+        assert_eq!(written + 1, sink.write_message_call_count(), "{name}");
+        let res = signal_response(sink.write_message_args_for_call(written));
+        assert!(
+            matches!(
+                res.message,
+                Some(livekit::signal_response::Message::TrackPublished(_))
+            ),
+            "{name}: not a TrackPublished: {res:?}"
+        );
+        assert!(!is_queued(&p, PENDING_TRACK_CID), "{name}");
+    }
+
+    {
+        let name =
+            "a queued replacement matched only by SDP cid is released when that track closes";
+        let p = new_participant_for_test("test");
+        let sink = fake_sink(&p);
+        p.add_track(&livekit::AddTrackRequest {
+            cid: "y".to_string(),
+            name: "track".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            simulcast_codecs: vec![livekit::SimulcastCodec {
+                codec: "vp8".to_string(),
+                cid: "y".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let alias = {
+            let mut pt = p.pending_tracks_lock.write();
+            let (signal_cid, ti, _, _, _) =
+                pt.get_pending_track("y", livekit::TrackType::Video, true);
+            p.add_media_track(&mut pt, &signal_cid, &ti.unwrap())
+        };
+        alias
+            .media_track_receiver()
+            .update_codec_sdp_cid(mime::MimeType::Vp8, "x");
+        assert!(alias.has_sdp_cid("x"), "{name}");
+        assert!(!alias.has_signal_cid("x"), "{name}");
+
+        // a publish of x queues behind the track whose SDP cid is x
+        p.add_track(&livekit::AddTrackRequest {
+            cid: "x".to_string(),
+            name: "track".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            ..Default::default()
+        });
+        assert!(is_queued(&p, "x"), "{name}");
+        let written = sink.write_message_call_count();
+
+        alias.close(false);
+        assert_eq!(written + 1, sink.write_message_call_count(), "{name}");
+        assert!(!is_queued(&p, "x"), "{name}");
     }
 
     {
