@@ -30,6 +30,7 @@
 //   simulcast does it: the layer has no simulcast sender.
 // - What a stub of a fake sees is recorded and asserted on the test's thread, where the
 //   original calls `require` inside the stub (on the transport's thread).
+// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -1025,6 +1026,122 @@ async fn test_disable_publish_codec() {
     let codecs = publish_received.lock().take().unwrap();
     assert!(!codecs.is_empty());
     assert!(mime::is_mime_type_string_vp8(&codecs[0]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_add_track_ignores_server_owned_layer_fields() {
+    let participant = new_participant_for_test_with_opts(
+        "123",
+        Some(ParticipantOpts {
+            publisher: true,
+            ..Default::default()
+        }),
+    );
+    participant.swap_response_sink(
+        Some(Arc::new(FakeMessageSink::default())),
+        types::SignallingCloseReason::Unknown,
+    );
+
+    // client sets every server-owned layer field, on the primary and the backup codec
+    let forged = || {
+        vec![livekit::VideoLayer {
+            quality: livekit::VideoQuality::High as i32,
+            width: 1280,
+            height: 720,
+            spatial_layer: -2,
+            rid: "x".to_string(),
+            ssrc: 1234,
+            repair_ssrc: 5678,
+            ..Default::default()
+        }]
+    };
+    let ti = participant.add_pending_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        layers: forged(),
+        simulcast_codecs: vec![
+            livekit::SimulcastCodec {
+                cid: "cid".to_string(),
+                codec: "vp8".to_string(),
+                ..Default::default()
+            },
+            livekit::SimulcastCodec {
+                cid: "cid-backup".to_string(),
+                codec: "h264".to_string(),
+                layers: forged(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    let ti = ti.expect("track info");
+    assert!(!ti.codecs.is_empty());
+
+    let require_cleared = |layer: &livekit::VideoLayer| {
+        assert_eq!(livekit::VideoQuality::High as i32, layer.quality);
+        assert_eq!(1280, layer.width);
+        assert_eq!(0, layer.spatial_layer);
+        assert!(layer.rid.is_empty());
+        assert_eq!(0, layer.ssrc);
+        assert_eq!(0, layer.repair_ssrc);
+    };
+    for layer in &ti.layers {
+        require_cleared(layer);
+    }
+    for codec in &ti.codecs {
+        assert!(!codec.layers.is_empty());
+        for layer in &codec.layers {
+            require_cleared(layer);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_add_track_video_layer_mode() {
+    let participant = new_participant_for_test_with_opts(
+        "123",
+        Some(ParticipantOpts {
+            publisher: true,
+            ..Default::default()
+        }),
+    );
+    participant.swap_response_sink(
+        Some(Arc::new(FakeMessageSink::default())),
+        types::SignallingCloseReason::Unknown,
+    );
+
+    let ti = participant.add_pending_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        simulcast_codecs: vec![
+            // client set mode differs from server determined mode, client mode is kept
+            livekit::SimulcastCodec {
+                cid: "cid".to_string(),
+                codec: "vp8".to_string(),
+                video_layer_mode: livekit::video_layer::Mode::MultipleSpatialLayersPerStream as i32,
+                ..Default::default()
+            },
+            // client did not set mode, server determined mode is used
+            livekit::SimulcastCodec {
+                cid: "cid-backup".to_string(),
+                codec: "h264".to_string(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    let ti = ti.expect("track info");
+    assert_eq!(2, ti.codecs.len());
+    assert!(mime::is_mime_type_string_vp8(&ti.codecs[0].mime_type));
+    assert_eq!(
+        livekit::video_layer::Mode::MultipleSpatialLayersPerStream as i32,
+        ti.codecs[0].video_layer_mode
+    );
+    assert!(mime::is_mime_type_string_h264(&ti.codecs[1].mime_type));
+    assert_eq!(
+        livekit::video_layer::Mode::OneSpatialLayerPerStream as i32,
+        ti.codecs[1].video_layer_mode
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

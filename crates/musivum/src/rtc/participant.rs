@@ -86,6 +86,7 @@
 //   `webrtc::Error::ClosedPipe` (the layer returns no `io.EOF`).
 // - `PingIntervalSeconds` and `PingTimeoutSeconds` are `i32`, as `JoinResponse` has them; the
 //   transport manager converts.
+// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -3808,6 +3809,25 @@ impl ParticipantImpl {
     }
 
     fn add_pending_track(&self, req: &livekit::AddTrackRequest) -> Option<livekit::TrackInfo> {
+        // spatial layer, rid and ssrcs are set by the server from SDP/RTP, never taken from the client
+        let clear_server_owned_fields = |layers: &mut [livekit::VideoLayer]| {
+            for layer in layers {
+                (
+                    layer.spatial_layer,
+                    layer.rid,
+                    layer.ssrc,
+                    layer.repair_ssrc,
+                ) = (0, String::new(), 0, 0);
+            }
+        };
+        // the original clears them in the caller's request, which reads only its cid after this
+        let mut req = req.clone();
+        clear_server_owned_fields(&mut req.layers);
+        for codec in &mut req.simulcast_codecs {
+            clear_server_owned_fields(&mut codec.layers);
+        }
+        let req = &req;
+
         let mut pt = self.pending_tracks_lock.write();
         if !req.sid.is_empty() {
             let Some(track) = self
@@ -3969,18 +3989,27 @@ impl ParticipantImpl {
                         // select an alternative MIME type that's generally supported
                         mime_type = alt_codec;
                     }
+                    let mut server_video_layer_mode =
+                        livekit::video_layer::Mode::OneSpatialLayerPerStream as i32;
+                    if mime::is_mime_type_string_svc_capable(&mime_type) {
+                        server_video_layer_mode =
+                            livekit::video_layer::Mode::MultipleSpatialLayersPerStream as i32;
+                    } else if client_info_is_obs(&self.params.client_info) {
+                        server_video_layer_mode =
+                            livekit::video_layer::Mode::OneSpatialLayerPerStreamIncompleteRtcpSr
+                                as i32;
+                    }
                     if video_layer_mode == livekit::video_layer::Mode::Unused as i32 {
-                        if mime::is_mime_type_string_svc_capable(&mime_type) {
-                            video_layer_mode =
-                                livekit::video_layer::Mode::MultipleSpatialLayersPerStream as i32;
-                        } else if client_info_is_obs(&self.params.client_info) {
-                            video_layer_mode =
-                                livekit::video_layer::Mode::OneSpatialLayerPerStreamIncompleteRtcpSr
-                                    as i32;
-                        } else {
-                            video_layer_mode =
-                                livekit::video_layer::Mode::OneSpatialLayerPerStream as i32;
-                        }
+                        video_layer_mode = server_video_layer_mode;
+                    } else if video_layer_mode != server_video_layer_mode {
+                        warnw!(
+                            self.pub_logger,
+                            "client video layer mode differs from server determined mode, using client mode", nil,
+                            "codec" => mime_type,
+                            "clientVideoLayerMode" => video_layer_mode_string(video_layer_mode),
+                            "serverVideoLayerMode" => video_layer_mode_string(server_video_layer_mode),
+                            "trackID" => ti.sid,
+                        );
                     }
                 } else if req.r#type == livekit::TrackType::Audio as i32 {
                     if !mime::is_mime_type_string_audio(&mime_type) {
@@ -6132,6 +6161,15 @@ fn track_type_string(t: i32) -> String {
     match livekit::TrackType::try_from(t) {
         Ok(t) => t.as_str_name().to_string(),
         Err(_) => t.to_string(),
+    }
+}
+
+// `livekit.VideoLayer_Mode.String()` of a value as the request has it: the name, or the number
+// for one the enum does not know.
+fn video_layer_mode_string(m: i32) -> String {
+    match livekit::video_layer::Mode::try_from(m) {
+        Ok(m) => m.as_str_name().to_string(),
+        Err(_) => m.to_string(),
     }
 }
 

@@ -59,8 +59,8 @@
 // - `debug_info` gives the JSON object of `interfaces.rs`.
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
-// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121), e0e34aba8
-//   (livekit/livekit#5092), 1d0bae0f7 (livekit/livekit#5213).
+// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), e0e34aba8
+// (livekit/livekit#5092), 13b23fa72 (livekit/livekit#5121), 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::{Arc, Weak};
 
@@ -768,7 +768,15 @@ impl ReceiverBase {
         down_tracks
     }
 
-    pub fn set_max_expected_spatial_layer(&self, layer: i32) {
+    // the two comparisons of the original are kept as they are
+    #[allow(clippy::manual_clamp)]
+    pub fn set_max_expected_spatial_layer(&self, mut layer: i32) {
+        if layer < buffer::INVALID_LAYER_SPATIAL {
+            layer = buffer::INVALID_LAYER_SPATIAL;
+        } else if layer > buffer::DEFAULT_MAX_LAYER_SPATIAL {
+            layer = buffer::DEFAULT_MAX_LAYER_SPATIAL;
+        }
+
         let prev_max = self
             .stream_tracker_manager
             .set_max_expected_spatial_layer(layer);

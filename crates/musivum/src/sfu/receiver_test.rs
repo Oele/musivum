@@ -7,8 +7,7 @@
 // sender is dropped. `BenchmarkWriteRTP` and its helpers (the worker pool among them) are
 // left out, as benchmarks are. The tests after the two ported ones are new for musivum, each
 // marked so: they run a real `Buffer` behind a receiver. Has upstream's fixes after v1.13.11:
-// 1d0bae0f7 (livekit/livekit#5213), since which `read_rtp` takes the stream generation of the
-// packet it reads: these tests give that of the packet as a down track got it.
+// 2f7337b75 (livekit/livekit#5087), 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::mpsc;
 use std::time::Duration as StdDuration;
@@ -159,6 +158,52 @@ fn test_receiver_base_add_down_track_returns_closed_when_close_wins_race() {
     assert_eq!(Err(Error::ReceiverClosed), err);
     assert!(receiver.is_closed());
     assert!(receiver.get_down_tracks().is_empty());
+}
+
+#[test]
+fn test_receiver_base_set_max_expected_spatial_layer_clamps_out_of_range() {
+    let receiver = ReceiverBase::new(
+        ReceiverBaseParams {
+            track_id: "track".into(),
+            stream_id: "stream".to_string(),
+            kind: webrtc::RtpCodecType::Video,
+            codec: webrtc::RtpCodecParameters {
+                rtp_codec_capability: webrtc::RtpCodecCapability {
+                    mime_type: webrtc::MIME_TYPE_VP8.to_string(),
+                    clock_rate: 90000,
+                    ..Default::default()
+                },
+                payload_type: 96,
+            },
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+        &livekit::TrackInfo {
+            sid: "track".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            source: livekit::TrackSource::Camera as i32,
+            ..Default::default()
+        },
+        ReceiverCodecState::Normal,
+    );
+    // defer receiver.Close("test", false)
+    struct CloseOnDrop(Arc<ReceiverBase>);
+    impl Drop for CloseOnDrop {
+        fn drop(&mut self) {
+            self.0.close("test", false);
+        }
+    }
+    let receiver = CloseOnDrop(receiver);
+
+    // layers below InvalidLayerSpatial and above DefaultMaxLayerSpatial are clamped
+    // (`require.NotPanics`: a panic fails the test)
+    receiver.0.set_max_expected_spatial_layer(-2);
+    receiver
+        .0
+        .set_max_expected_spatial_layer(buffer::DEFAULT_MAX_LAYER_SPATIAL + 5);
+    receiver
+        .0
+        .set_max_expected_spatial_layer(buffer::INVALID_LAYER_SPATIAL);
 }
 
 // BenchmarkWriteRTP, benchmarkNoPool, benchmarkPool, benchmarkGoroutine,
