@@ -1,13 +1,22 @@
 // Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; what the tests read of a statistics object they read
-// through its lock; `BenchmarkRTPStatsReceiver_Update` is left out.
+// through its lock; `BenchmarkRTPStatsReceiver_Update` is left out. In
+// `Test_RTPStatsSender_ProcessedReceptionReportsLog` zapcore's map encoder is the `Debug` text
+// of the logger: the reports are read back from it in order. The tests upstream has before
+// these two (from livekit/livekit#5220, not taken) are not here. Has upstream's fixes after
+// v1.13.11: e55b16039 (livekit/livekit#5238).
+
+use std::cell::Cell;
 
 use bytes::Bytes;
 
+use super::rtpstats_base_lite::C_FIRST_SNAPSHOT_ID;
 use super::rtpstats_receiver::RESTART_THRESHOLD;
+use super::rtpstats_sender::{C_MAX_PROCESSED_RECEPTION_REPORTS, WrappedReceptionReportsLogger};
 use super::*;
 use crate::go::time;
+use crate::webrtc::rtcp::reception_report::ReceptionReport;
 use crate::webrtc::rtp;
 
 fn get_packet(sn: u16, ts: u32, payload_size: usize) -> rtp::Packet {
@@ -456,5 +465,124 @@ fn test_rtp_stats_sender_get_interval_stats() {
             8977, stats.packets_not_found_metadata,
             "packetsNotFoundMetadata should match lost packets"
         );
+    }
+}
+
+#[test]
+fn test_rtp_stats_sender_receiver_report_total_lost() {
+    let r = RtpStatsSender::new(RtpStatsParams::default(), 1024);
+    r.set_clock_rate(90000);
+    let snapshot_id = r.new_sender_snapshot_id();
+
+    let esn = Cell::new(1000u64);
+    let at = Cell::new(time::now().unix_nano());
+    let send = |num_packets: i64| {
+        for _ in 0..num_packets {
+            esn.set(esn.get() + 1);
+            r.update(
+                at.get(),
+                esn.get(),
+                esn.get() * 3000,
+                true,
+                12,
+                1000,
+                0,
+                false,
+            );
+            at.set(at.get() + time::MILLISECOND.nanoseconds());
+        }
+    };
+    let report = |total_lost: u32| -> RtpDeltaInfo {
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: esn.get() as u32,
+            total_lost,
+            ..Default::default()
+        });
+        let (_, receiver_view) = r.delta_info_sender(snapshot_id);
+        receiver_view.unwrap()
+    };
+
+    send(100);
+    assert_eq!(3, report(3).packets_lost);
+
+    send(100);
+    assert_eq!(7, report(10).packets_lost);
+
+    // a remote that received duplicates reports the cumulative loss as -1, that is not a loss
+    send(100);
+    assert_eq!(0, report(0xFF_FFFF).packets_lost);
+    assert_eq!(0, r.lock.read().packets_lost_from_rr);
+
+    send(100);
+    assert_eq!(4, report(4).packets_lost);
+
+    // t.Cleanup(r.Stop)
+    r.stop();
+}
+
+#[test]
+fn test_rtp_stats_sender_processed_reception_reports_log() {
+    for num_reports in [3usize, C_MAX_PROCESSED_RECEPTION_REPORTS + 6] {
+        let r = RtpStatsSender::new(RtpStatsParams::default(), 1024);
+        r.set_clock_rate(90000);
+        let snapshot_id = r.new_sender_snapshot_id();
+
+        let at = time::now().unix_nano();
+        for i in 1..=num_reports {
+            r.update(
+                at,
+                (1000 + i) as u64,
+                (i * 3000) as u64,
+                true,
+                12,
+                1000,
+                0,
+                false,
+            );
+            r.update_from_receiver_report(&ReceptionReport {
+                last_sequence_number: (1000 + i) as u32,
+                total_lost: i as u32,
+                ..Default::default()
+            });
+        }
+
+        // reports are logged oldest first
+        let logged = {
+            let inner = r.lock.read();
+            let view =
+                &inner.sender_snapshots[(snapshot_id - C_FIRST_SNAPSHOT_ID) as usize].receiver_view;
+            format!(
+                "{:?}",
+                WrappedReceptionReportsLogger {
+                    sender_snapshot_receiver_view: view,
+                }
+            )
+        };
+        // the entries in the order they are logged: the key and the report's total_lost
+        let parts: Vec<&str> = logged.split("ReceptionReport {").collect();
+        let fields: Vec<(usize, usize)> = parts
+            .windows(2)
+            .map(|w| {
+                let key = w[0].trim_end_matches(": ");
+                let key = key.rsplit(['{', ' ']).next().unwrap();
+                let total_lost = w[1].split("total_lost: ").nth(1).unwrap();
+                let total_lost = total_lost
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .unwrap();
+                (key.parse().unwrap(), total_lost.parse().unwrap())
+            })
+            .collect();
+        let num_logged = num_reports.min(C_MAX_PROCESSED_RECEPTION_REPORTS);
+        assert_eq!(num_logged, fields.len(), "{num_reports}");
+        for (i, &(key, total_lost)) in fields.iter().enumerate() {
+            assert_eq!(i, key, "{num_reports}");
+            assert_eq!(
+                num_reports - num_logged + i + 1,
+                total_lost,
+                "{num_reports}"
+            );
+        }
+        r.stop();
     }
 }

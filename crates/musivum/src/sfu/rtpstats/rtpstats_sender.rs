@@ -12,7 +12,10 @@
 // what `UpdateFromReceiverReport` defers is written after a block that holds the rest of the
 // function; a reception report is taken by reference; `getAndResetSenderSnapshotWindow` and
 // its sibling copy the view they need where the original copies the whole snapshot; an unset
-// `lastLayerLockPli` is the zero `Time` (see `rtpstats_base.rs`).
+// `lastLayerLockPli` is the zero `Time` (see `rtpstats_base.rs`). The snapshots in the delta
+// warnings are logged with `Debug`, so upstream's change to pass them by pointer, which makes
+// zap log them, has nothing to change here. Has upstream's fixes after v1.13.11: e55b16039
+// (livekit/livekit#5238).
 
 use std::fmt;
 
@@ -46,7 +49,7 @@ const SN_INFO_FLAG_PADDING: SnInfoFlag = 1 << 1;
 const SN_INFO_FLAG_OUT_OF_ORDER: SnInfoFlag = 1 << 2;
 
 // max number of receiver reports kept per sender snapshot for logging
-const C_MAX_PROCESSED_RECEPTION_REPORTS: usize = 64;
+pub(super) const C_MAX_PROCESSED_RECEPTION_REPORTS: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SnInfo {
@@ -94,17 +97,20 @@ impl IntervalStats {
 
 // -------------------------------------------------------------------
 
-struct WrappedReceptionReportsLogger<'a> {
-    sender_snapshot_receiver_view: &'a SenderSnapshotReceiverView,
+pub(super) struct WrappedReceptionReportsLogger<'a> {
+    pub(super) sender_snapshot_receiver_view: &'a SenderSnapshotReceiverView,
 }
 
 impl fmt::Debug for WrappedReceptionReportsLogger<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let w = self.sender_snapshot_receiver_view;
         let mut e = f.debug_map();
+        // head is the next slot to write, the oldest report is size slots behind it
+        let oldest = w.processed_reception_reports_head + C_MAX_PROCESSED_RECEPTION_REPORTS
+            - w.processed_reception_reports_size;
         for i in 0..w.processed_reception_reports_size {
-            let rr = &w.processed_reception_reports
-                [(w.processed_reception_reports_head + i) % C_MAX_PROCESSED_RECEPTION_REPORTS];
+            let rr =
+                &w.processed_reception_reports[(oldest + i) % C_MAX_PROCESSED_RECEPTION_REPORTS];
             e.entry(&i, rr);
         }
 
@@ -279,7 +285,7 @@ impl SenderSnapshotReceiverView {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SenderSnapshot {
     sender_view: SenderSnapshotWindow,
-    receiver_view: SenderSnapshotReceiverView,
+    pub(super) receiver_view: SenderSnapshotReceiverView,
 }
 
 impl SenderSnapshot {
@@ -1036,11 +1042,8 @@ impl RtpStatsSender {
                 }
             }
 
-            r.packets_lost_from_rr = rr.total_lost as u64;
-            let loss_delta = rr.total_lost.wrapping_sub(r.last_rr.total_lost) & ((1 << 24) - 1);
-            if loss_delta < (1 << 23) && rr.total_lost < r.last_rr.total_lost {
-                r.packets_lost_from_rr = r.packets_lost_from_rr.wrapping_add(1 << 24);
-            }
+            // cumulative loss is a signed 24-bit value, a remote that counts duplicates as received reports it negative
+            r.packets_lost_from_rr = (((rr.total_lost << 8) as i32) >> 8).max(0) as u64;
 
             if is_rtt_changed {
                 r.rtp_stats_base.rtt = rtt;
@@ -1849,7 +1852,7 @@ impl RtpStatsSenderInner {
         let mut lower_bound = 0u64;
         let n = self.sn_infos.len() as u64;
         if n != 0 && ehsn >= n - 1 {
-            lower_bound = ehsn - n + 1;
+            lower_bound = ehsn.wrapping_sub(n).wrapping_add(1);
         }
         let ext_start_inclusive_clamped = ext_start_inclusive.min(upper_bound).max(lower_bound);
         let ext_end_exclusive_clamped = ext_end_exclusive
