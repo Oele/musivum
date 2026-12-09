@@ -130,7 +130,9 @@ impl webrtc::TrackLocalWriter for FarSide {
 // newFakeTrackReceiver returns a counterfeiter FakeTrackReceiver configured just
 // enough for a DownTrack to bind and forward: it reports the given codec and fires
 // its readiness callback immediately so Bind completes.
-fn new_fake_track_receiver(codec_params: &webrtc::RtpCodecParameters) -> Arc<FakeTrackReceiver> {
+pub(super) fn new_fake_track_receiver(
+    codec_params: &webrtc::RtpCodecParameters,
+) -> Arc<FakeTrackReceiver> {
     let r = Arc::new(FakeTrackReceiver::default());
     r.track_id_returns("fake-track".into());
     r.stream_id_returns("fake-stream".into());
@@ -154,7 +156,7 @@ struct NullBwe {
     null_bwe: bwe::NullBwe,
 }
 
-fn new_null_bwe() -> Option<Arc<dyn bwe::Bwe>> {
+pub(super) fn new_null_bwe() -> Option<Arc<dyn bwe::Bwe>> {
     Some(Arc::new(NullBwe::default()))
 }
 

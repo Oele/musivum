@@ -70,7 +70,8 @@
 // - `DebugInfo` is a JSON object; the bind state is in it as its number, which is what the
 //   original's value becomes when it is written as JSON.
 // - `io.EOF` from the receiver's `ReadRTP` is `Error::Eof`.
-// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125).
+// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125), 08770220c
+//   (livekit/livekit#5179).
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
@@ -1118,6 +1119,12 @@ impl DownTrack {
         self.handle_upstream_codec_change(&r.codec().mime_type);
 
         let b = self.bind_lock.lock();
+        // a close that ran while bindLock was released may already have removed the down
+        // track from r, adding it now would leave a closed down track registered there
+        if self.is_closed() {
+            drop(b);
+            return;
+        }
         if let Some(d) = self.this.upgrade()
             && let Err(err) = r.add_down_track(d)
         {
@@ -3662,6 +3669,10 @@ impl connectionquality::ConnectionStatsSenderProvider for DownTrack {
 #[cfg(test)]
 #[path = "export_test.rs"]
 mod export_test;
+
+#[cfg(test)]
+#[path = "downtrack_test.rs"]
+mod downtrack_test;
 
 #[cfg(test)]
 #[path = "downtrack_downstream_integration_test.rs"]
