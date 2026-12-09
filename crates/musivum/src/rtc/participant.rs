@@ -87,7 +87,7 @@
 // - `PingIntervalSeconds` and `PingTimeoutSeconds` are `i32`, as `JoinResponse` has them; the
 //   transport manager converts.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
-//   (livekit/livekit#5102).
+//   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -4839,6 +4839,22 @@ impl ParticipantImpl {
         None
     }
 
+    // The move from pending to published in mediaTrackReceived happens under this lock, so holding it
+    // across both lookups keeps a moving track from being missed by both.
+    pub(super) fn get_track_info_by_sdp_cid(
+        &self,
+        sdp_cid: &str,
+        kind: livekit::TrackType,
+    ) -> Option<livekit::TrackInfo> {
+        let pt = self.pending_tracks_lock.read();
+
+        if let Some(mt) = self.get_published_track_by_sdp_cid(sdp_cid) {
+            return Some(mt.to_proto());
+        }
+        let (_, ti, _, _, _) = pt.get_pending_track(sdp_cid, kind, false);
+        ti
+    }
+
     pub fn debug_info(&self) -> sfu::DebugInfo {
         let mut info = sfu::DebugInfo::new();
         info.insert("ID".to_string(), self.id().as_str().into());
@@ -7237,3 +7253,7 @@ impl ParticipantDataBlobHandler for ParticipantImpl {
 #[cfg(test)]
 #[path = "participant_internal_test.rs"]
 mod participant_internal_test;
+
+#[cfg(test)]
+#[path = "participant_sdp_test.rs"]
+mod participant_sdp_test;

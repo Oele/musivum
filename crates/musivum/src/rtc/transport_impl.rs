@@ -2682,7 +2682,7 @@ impl PcTransport {
         }
     }
 
-    fn set_remote_offer_parsed(
+    pub(super) fn set_remote_offer_parsed(
         &self,
         sd_type: SdpType,
         parsed: Option<Arc<sdp::SessionDescription>>,

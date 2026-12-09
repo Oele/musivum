@@ -14,8 +14,9 @@
 // - `parsedAnswer.Marshal()` of the library cannot fail: its error branch has no counterpart.
 // - The library's attribute keeps its value as an `Option`: a value that is not there is
 //   taken as the empty one, as pion has it, when Opus parameters are added to it.
+// - Has upstream's fixes after v1.13.11: 0dd174b3e (livekit/livekit#5146).
 
-use super::participant::{ParticipantImpl, as_media_track, downcast_media_track, equal_fold};
+use super::participant::{ParticipantImpl, as_media_track, equal_fold};
 use super::{configure_receiver_codecs, is_red_enabled};
 use crate::protocol::codecs::mime;
 use crate::protocol::livekit;
@@ -249,14 +250,7 @@ impl ParticipantImpl {
                 continue;
             };
 
-            let ti = {
-                let pt = self.pending_tracks_lock.read();
-                match self.get_published_track_by_sdp_cid(&stream_id) {
-                    Some(mt) => Some(mt.to_proto()),
-                    None => pt.get_pending_track(&stream_id, track_type, false).1,
-                }
-            };
-
+            let ti = self.get_track_info_by_sdp_cid(&stream_id, track_type);
             let Some(ti) = ti else {
                 unprocessed.push(unmatch);
                 continue;
@@ -394,24 +388,8 @@ impl ParticipantImpl {
                             let Some(stream_id) = lksdp::extract_stream_id(om) else {
                                 continue;
                             };
-                            match self
-                                .get_published_track_by_sdp_cid(&stream_id)
-                                .and_then(downcast_media_track)
-                            {
-                                None => {
-                                    let pt = self.pending_tracks_lock.read();
-                                    ti = pt
-                                        .get_pending_track(
-                                            &stream_id,
-                                            livekit::TrackType::Audio,
-                                            false,
-                                        )
-                                        .1;
-                                }
-                                Some(track) => {
-                                    ti = Some(track.to_proto());
-                                }
-                            }
+                            ti = self
+                                .get_track_info_by_sdp_cid(&stream_id, livekit::TrackType::Audio);
                             break;
                         }
                     }

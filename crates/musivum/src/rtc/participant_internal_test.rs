@@ -1874,7 +1874,7 @@ fn new_participant_for_test_with_opts(
     p
 }
 
-fn new_participant_for_test(identity: &str) -> Arc<ParticipantImpl> {
+pub(super) fn new_participant_for_test(identity: &str) -> Arc<ParticipantImpl> {
     new_participant_for_test_with_opts(identity, None)
 }
 

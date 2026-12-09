@@ -257,7 +257,7 @@ pub struct TransportManager {
     // what `lock sync.RWMutex` guards upstream
     lock: RwLock<TransportManagerInner>,
 
-    publisher: Arc<PcTransport>,
+    pub(super) publisher: Arc<PcTransport>,
     subscriber: Option<Arc<PcTransport>>,
     signal_source_valid: atomic::Bool,
 
