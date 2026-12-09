@@ -4,6 +4,7 @@
 // loop and named in the messages of its assertions; the maps of the tables are lists of
 // pairs, in the order they are written in; a `VideoLayersRid` that the original writes with
 // fewer than three rids has the empty ones written out, through the helper `rids`.
+// Has upstream's fixes after v1.13.11: ebc71a6d1 (livekit/livekit#5102).
 
 use super::*;
 
@@ -1461,4 +1462,30 @@ fn test_normalize_video_layers_rid() {
         let normalized_rids = normalize_video_layers_rid(&test.rids);
         assert_eq!(test.normalized, normalized_rids, "{}", test.name);
     }
+}
+
+#[test]
+fn test_layer_presence_from_track_info_out_of_range_quality() {
+    let track_info = livekit::TrackInfo {
+        codecs: vec![livekit::SimulcastCodecInfo {
+            mime_type: mime::MimeType::Vp8.to_string(),
+            layers: vec![
+                livekit::VideoLayer {
+                    quality: -1,
+                    ..Default::default()
+                },
+                livekit::VideoLayer {
+                    quality: livekit::VideoQuality::Low as i32,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let lp = layer_presence_from_track_info(mime::MimeType::Vp8, Some(&track_info));
+    let lp = lp.expect("layer presence");
+    assert!(lp[livekit::VideoQuality::Low as usize]);
+    assert!(!lp[livekit::VideoQuality::Medium as usize]);
+    assert!(!lp[livekit::VideoQuality::High as usize]);
 }

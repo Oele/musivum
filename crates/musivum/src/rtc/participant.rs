@@ -86,7 +86,8 @@
 //   `webrtc::Error::ClosedPipe` (the layer returns no `io.EOF`).
 // - `PingIntervalSeconds` and `PingTimeoutSeconds` are `i32`, as `JoinResponse` has them; the
 //   transport manager converts.
-// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087).
+// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
+//   (livekit/livekit#5102).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -1757,6 +1758,16 @@ impl ParticipantImpl {
             warnw!(self.pub_logger, "unsupported track type", nil, "trackID" => req.sid, "kind" => track_type_string(req.r#type));
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::UnsupportedType as i32,
+                request: Some(livekit::request_response::Request::AddTrack(req.clone())),
+                ..Default::default()
+            });
+            return;
+        }
+
+        if !buffer::valid_video_layers(req) {
+            warnw!(self.pub_logger, "invalid video layer quality", nil, "trackID" => req.sid);
+            let _ = self.send_request_response(livekit::RequestResponse {
+                reason: livekit::request_response::Reason::InvalidRequest as i32,
                 request: Some(livekit::request_response::Request::AddTrack(req.clone())),
                 ..Default::default()
             });

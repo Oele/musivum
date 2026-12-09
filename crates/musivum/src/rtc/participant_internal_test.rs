@@ -30,7 +30,8 @@
 //   simulcast does it: the layer has no simulcast sender.
 // - What a stub of a fake sees is recorded and asserted on the test's thread, where the
 //   original calls `require` inside the stub (on the transport's thread).
-// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087).
+// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
+//   (livekit/livekit#5102).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -1141,6 +1142,61 @@ async fn test_add_track_video_layer_mode() {
     assert_eq!(
         livekit::video_layer::Mode::OneSpatialLayerPerStream as i32,
         ti.codecs[1].video_layer_mode
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_add_track_rejects_invalid_quality() {
+    let assert_rejected = |name: &str, req: &livekit::AddTrackRequest| {
+        let p = new_participant_for_test("test");
+        let sink = fake_sink(&p);
+        p.add_track(req);
+
+        assert_eq!(1, sink.write_message_call_count(), "{name}");
+        let res = signal_response(sink.write_message_args_for_call(0));
+        let Some(livekit::signal_response::Message::RequestResponse(request_response)) =
+            res.message
+        else {
+            panic!("{name}: not a RequestResponse: {res:?}");
+        };
+        assert_eq!(
+            livekit::request_response::Reason::InvalidRequest as i32,
+            request_response.reason,
+            "{name}"
+        );
+        assert_eq!(0, num_pending_tracks(&p), "{name}");
+    };
+
+    // a client can forge an out-of-range quality
+    assert_rejected(
+        "negative quality on request layers",
+        &livekit::AddTrackRequest {
+            cid: "cid".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            layers: vec![livekit::VideoLayer {
+                quality: -1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+
+    assert_rejected(
+        "negative quality on simulcast codec layers",
+        &livekit::AddTrackRequest {
+            cid: "cid".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            simulcast_codecs: vec![livekit::SimulcastCodec {
+                cid: "cid".to_string(),
+                codec: "vp8".to_string(),
+                layers: vec![livekit::VideoLayer {
+                    quality: -1,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
     );
 }
 

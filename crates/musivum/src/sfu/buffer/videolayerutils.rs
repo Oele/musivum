@@ -7,6 +7,7 @@
 // order; a quality or a layer mode that is returned as it is in the track info goes through
 // the accessor of the generated message, which gives the default (`LOW`, `MODE_UNUSED`) for
 // a number that is not a value of the enumeration, where the original returns the number.
+// Has upstream's fixes after v1.13.11: ebc71a6d1 (livekit/livekit#5102).
 
 use std::sync::LazyLock;
 
@@ -43,6 +44,29 @@ static VIDEO_LAYERS_RID_210: LazyLock<VideoLayersRid> = LazyLock::new(|| {
 pub static DEFAULT_VIDEO_LAYERS_RID: LazyLock<VideoLayersRid> =
     LazyLock::new(|| VIDEO_LAYERS_RID_QHF.clone());
 
+pub fn valid_video_layers(req: &livekit::AddTrackRequest) -> bool {
+    let valid = |layers: &[livekit::VideoLayer]| -> bool {
+        for layer in layers {
+            if layer.quality < livekit::VideoQuality::Low as i32
+                || layer.quality > livekit::VideoQuality::High as i32
+            {
+                return false;
+            }
+        }
+        true
+    };
+
+    if !valid(&req.layers) {
+        return false;
+    }
+    for codec in &req.simulcast_codecs {
+        if !valid(&codec.layers) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn layer_presence_from_track_info(
     mime_type: mime::MimeType,
     track_info: Option<&livekit::TrackInfo>,
@@ -57,7 +81,9 @@ pub fn layer_presence_from_track_info(
     let mut layer_presence = [false; livekit::VideoQuality::High as usize + 1];
     for layer in layers {
         // WARNING: comparing protobuf enum
-        if layer.quality <= livekit::VideoQuality::High as i32 {
+        if layer.quality >= livekit::VideoQuality::Low as i32
+            && layer.quality <= livekit::VideoQuality::High as i32
+        {
             layer_presence[layer.quality as usize] = true;
         } else {
             warnw!(
