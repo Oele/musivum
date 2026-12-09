@@ -3,7 +3,9 @@
 // Changes: translated from Go to Rust; the errors are in the enum of the package (`Error`, in
 // rangemap.rs), with pion's `webrtc.ErrCodecNotFound` among them; the codec that is looked
 // for and the header extension are taken by reference; the id of a header extension is an
-// `i32`, as it is in `webrtc::RtpHeaderExtensionParameter`.
+// `i32`, as it is in `webrtc::RtpHeaderExtensionParameter`; `strings.EqualFold` with "apt" is
+// `eq_ignore_ascii_case` (no other character folds to one of those three). Has upstream's
+// fixes after v1.13.11: 94edd5da7 (livekit/livekit#5135).
 
 use crate::protocol::codecs::mime;
 use crate::protocol::livekit;
@@ -43,15 +45,22 @@ pub fn codec_parameters_fuzzy_search(
     Err(Error::CodecNotFound)
 }
 
-// Given a CodecParameters find the RTX CodecParameters if one exists
+// Given a CodecParameters find the RTX CodecParameters if one exists.
+// The RTX fmtp line can carry other parameters next to apt, for example
+// "apt=96;rtx-time=3000" (RFC 4588), so only the apt value is compared.
 pub fn find_rtx_payload_type(
     needle: webrtc::PayloadType,
     haystack: &[webrtc::RtpCodecParameters],
 ) -> webrtc::PayloadType {
-    let apt_str = format!("apt={needle}");
+    let apt_str = needle.to_string();
     for c in haystack {
-        if apt_str == c.sdp_fmtp_line {
-            return c.payload_type;
+        for param in c.sdp_fmtp_line.split(';') {
+            if let Some((key, value)) = param.split_once('=')
+                && key.trim().eq_ignore_ascii_case("apt")
+                && value.trim() == apt_str
+            {
+                return c.payload_type;
+            }
         }
     }
 
@@ -167,13 +176,13 @@ mod tests {
             codec("video/rtx", "apt=96", 97),
             codec("video/H264", "profile-level-id=42e01f", 102),
             codec("video/rtx", "apt=102", 103),
-            // not the whole line: no match
+            // apt next to another parameter (upstream since 94edd5da7, livekit/livekit#5135)
             codec("video/rtx", "apt=104;rtx-time=200", 105),
         ];
 
         assert_eq!(97, find_rtx_payload_type(96, &haystack));
         assert_eq!(103, find_rtx_payload_type(102, &haystack));
-        assert_eq!(0, find_rtx_payload_type(104, &haystack));
+        assert_eq!(105, find_rtx_payload_type(104, &haystack));
         assert_eq!(0, find_rtx_payload_type(98, &haystack));
         assert_eq!(0, find_rtx_payload_type(96, &[]));
     }
@@ -274,3 +283,7 @@ mod tests {
         assert!(!is_simulcast_mode(Mode::Unused));
     }
 }
+
+#[cfg(test)]
+#[path = "helpers_test.rs"]
+mod helpers_test;
