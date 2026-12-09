@@ -10,7 +10,7 @@
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
 // Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 1d0bae0f7
-// (livekit/livekit#5213).
+// (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -1231,6 +1231,66 @@ async fn test_get_packet_for_stream() {
     );
     // t.Cleanup(func() { b.Close() }) of the other buffer
     let _ = other.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_handle_incoming_packet_stream_generation() {
+    let b = Buffer::new(123, 100, 100);
+    b.on_rtcp_feedback(|_| {});
+    assert_eq!(
+        Ok(()),
+        b.bind(
+            webrtc::RtpParameters {
+                codecs: vec![opus_codec()],
+                ..Default::default()
+            },
+            &opus_codec().rtp_codec_capability,
+            0,
+        )
+    );
+
+    let handle = |sn: u16| -> (u64, u64, Vec<u8>) {
+        let raw = rtp::Packet {
+            header: rtp::Header {
+                version: 2,
+                payload_type: 111,
+                ssrc: 123,
+                sequence_number: sn,
+                timestamp: 90000,
+                ..Default::default()
+            },
+            payload: Bytes::copy_from_slice(&[sn as u8]),
+            ..Default::default()
+        }
+        .marshal()
+        .unwrap()
+        .to_vec();
+        let (esn, generation) = b
+            .handle_incoming_packet(&raw, None, time::now().unix_nano(), false, false, &[], 0)
+            .unwrap();
+        (esn, generation, raw)
+    };
+
+    let mut buf = [0u8; 1500];
+    let (old_esn, old_generation, raw) = handle(6000);
+    assert_ne!(0, old_generation);
+    let n = b
+        .get_packet_for_stream(&mut buf, old_esn, old_generation)
+        .unwrap();
+    assert_eq!(raw[..], buf[..n]);
+
+    b.restart_stream("test");
+    let (esn, generation, raw) = handle(6000);
+    assert_ne!(old_generation, generation);
+    assert!(matches!(
+        b.get_packet_for_stream(&mut buf, old_esn, old_generation),
+        Err(Error::Bucket(bucket::Error::PacketMismatch(_)))
+    ));
+    let n = b.get_packet_for_stream(&mut buf, esn, generation).unwrap();
+    assert_eq!(raw[..], buf[..n]);
+
+    // t.Cleanup(func() { b.Close() })
+    let _ = b.close();
 }
 
 // New for musivum: the original has no test in which a read has to wait. A read waits, as a

@@ -48,8 +48,10 @@
 // - Where the original would stop on a nil pointer the port panics too, with a message:
 //   a packet handed to a buffer that is not bound (no statistics) or that was bound to a
 //   codec that is neither audio nor video (no bucket), and a restart of such a buffer.
+// - `HandleIncomingPacket` gives the extended sequence number and the stream generation, or
+//   the error: the original gives the generation with an error too, which nobody reads.
 // - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 031e7bd61
-//   (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213).
+//   (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235).
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -163,6 +165,7 @@ pub trait BufferProvider: Send + Sync {
     fn start_key_frame_seeder(&self);
     fn stop_key_frame_seeder(&self);
 
+    // (extSequenceNumber, streamGeneration), or the error
     #[allow(clippy::too_many_arguments)]
     fn handle_incoming_packet(
         &self,
@@ -173,7 +176,7 @@ pub trait BufferProvider: Send + Sync {
         is_rtx: bool,
         skipped_seqs: &[u16],
         oob_sequence_number: u16,
-    ) -> Result<u64, Error>;
+    ) -> Result<(u64, u64), Error>;
 
     fn mark_for_restart_stream(&self, reason: &str);
     fn restart_stream(&self, reason: &str);
@@ -1013,6 +1016,7 @@ impl BufferBase {
 }
 
 impl Buffer {
+    // HandleIncomingPacket returns the extended sequence number and the packet cache identity to use with GetPacketForStream.
     #[allow(clippy::too_many_arguments)]
     pub fn handle_incoming_packet(
         &self,
@@ -1023,7 +1027,7 @@ impl Buffer {
         is_rtx: bool,
         skipped_seqs: &[u16],
         oob_sequence_number: u16,
-    ) -> Result<u64, Error> {
+    ) -> Result<(u64, u64), Error> {
         let mut lock = self.lock.write();
 
         if self.buffer_base.is_closed.load() {
@@ -1040,7 +1044,9 @@ impl Buffer {
             oob_sequence_number,
         );
         lock.on_stream_restart_locked();
-        res
+        // a restart in the call above happens before the packet is cached, so this is the generation of the packet
+        let ext_sequence_number = res?;
+        Ok((ext_sequence_number, lock.buffer_base.stream_generation))
     }
 }
 

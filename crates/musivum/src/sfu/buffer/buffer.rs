@@ -29,7 +29,8 @@
 //   as the original does; RTCP feedback is handed over as a list of boxed packets, as the
 //   transport-wide feedback responder does it; the counts of `cbFECRecovery` are `usize`.
 // - `fecRecoveryDelta.invoke` takes the callback as an `Option`.
-// - Has upstream's fixes after v1.13.11: 031e7bd61 (livekit/livekit#5192).
+// - Has upstream's fixes after v1.13.11: 031e7bd61 (livekit/livekit#5192), de817c7d5
+//   (livekit/livekit#5235).
 
 use std::sync::{Arc, Weak};
 
@@ -1127,7 +1128,7 @@ impl BufferProvider for Buffer {
         is_rtx: bool,
         skipped_seqs: &[u16],
         oob_sequence_number: u16,
-    ) -> Result<u64, Error> {
+    ) -> Result<(u64, u64), Error> {
         Buffer::handle_incoming_packet(
             self,
             raw_pkt,
