@@ -59,7 +59,8 @@
 // - `debug_info` gives the JSON object of `interfaces.rs`.
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
-// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121).
+// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121), e0e34aba8
+//   (livekit/livekit#5092).
 
 use std::sync::{Arc, Weak};
 
@@ -905,6 +906,17 @@ impl ReceiverBase {
     }
 
     pub fn get_or_create_buffer(&self, layer: i32) -> Option<Arc<dyn buffer::BufferProvider>> {
+        // fast path under read lock, the buffer exists on every call after the first (e.g. each subscriber PLI)
+        {
+            let b = self.buffer_mu.read();
+            if self.is_closed() {
+                return None;
+            }
+            if let (Some(buff), _) = self.get_buffer_locked(&b, layer) {
+                return Some(buff);
+            }
+        }
+
         let mut b = self.buffer_mu.write();
 
         if self.is_closed() {
