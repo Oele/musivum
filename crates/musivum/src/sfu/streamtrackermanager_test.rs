@@ -1107,6 +1107,10 @@ async fn bitrates_are_measured_by_the_trackers_and_reported_every_second() {
     s.set_listener(r.listener());
     s_dd.set_listener(r_dd.listener());
     s_audio.set_listener(r_audio.listener());
+    // the reporters start when the receiver has its connection statistics (13b23fa72)
+    s.start();
+    s_dd.start();
+    s_audio.start();
 
     // 875 bytes in 700 ms are 10 kbps
     t0.observe(0, 875, 100, false, 0, None);
@@ -1547,9 +1551,19 @@ async fn a_manager_is_held_by_its_reporter_only_and_does_not_hold_its_listener()
     t0.set_paused(true);
     assert_eq!(t0.status(), StreamStatus::Stopped);
 
-    // a video track's reporter holds the manager until it is closed, as the goroutine does
+    // a video track's reporter starts with `start` (upstream since 13b23fa72,
+    // livekit/livekit#5121): before that, nothing reports and the manager goes with its last
+    // holder
     let ti = video_track_info("video/vp8", unused, &[0, 1, 2], false);
     let s = StreamTrackerManager::new(logger::get_logger(), &ti, mime::MimeType::Vp8, 90000, &cfg);
+    s.add_tracker(0).unwrap();
+    let manager = Arc::downgrade(&s);
+    drop(s);
+    gone(&manager, "the manager that is not started").await;
+
+    // a video track's reporter holds the manager until it is closed, as the goroutine does
+    let s = StreamTrackerManager::new(logger::get_logger(), &ti, mime::MimeType::Vp8, 90000, &cfg);
+    s.start();
     s.add_tracker(0).unwrap();
     let manager = Arc::downgrade(&s);
     drop(s);

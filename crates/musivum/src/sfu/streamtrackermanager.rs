@@ -14,9 +14,10 @@
 // info that may be nil is an `Option`; everything `lock` guards is in an inner struct, and
 // the functions the original calls with the lock held take it; the bitrate reporter is a
 // task whose ticker is a tokio interval and which holds the manager as the goroutine does (a
-// manager of a video track lives until `close`), `closed` is a `CancellationToken`, and
-// `go listener.OnMaxPublishedLayerChanged(layer)` is a task too. The tests are new: the
-// original has none.
+// manager of a video track that is started lives until `close`), `closed` is a
+// `CancellationToken`, and `go listener.OnMaxPublishedLayerChanged(layer)` is a task too. The
+// tests are new: the original has none. Has upstream's fixes after v1.13.11: 13b23fa72
+// (livekit/livekit#5121).
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Weak};
@@ -200,11 +201,19 @@ impl StreamTrackerManager {
         });
 
         s.max_expected_layer_from_track_info(true);
-
-        if track_info.r#type() == livekit::TrackType::Video {
-            time::spawn(s.clone().bitrate_reporter());
-        }
         s
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        let is_video = self
+            .inner
+            .read()
+            .track_info
+            .as_ref()
+            .is_some_and(|ti| ti.r#type() == livekit::TrackType::Video);
+        if is_video {
+            time::spawn(self.clone().bitrate_reporter());
+        }
     }
 
     pub fn close(&self) {

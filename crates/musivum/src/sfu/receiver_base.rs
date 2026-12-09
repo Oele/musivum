@@ -59,6 +59,7 @@
 // - `debug_info` gives the JSON object of `interfaces.rs`.
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
+// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121).
 
 use std::sync::{Arc, Weak};
 
@@ -402,6 +403,10 @@ impl ReceiverBase {
         self.this
             .upgrade()
             .expect("a receiver that is called is held by somebody")
+    }
+
+    pub fn start(&self) {
+        self.stream_tracker_manager.start();
     }
 
     pub fn close(&self, reason: &str, clear_buffers: bool) {

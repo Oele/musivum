@@ -26,6 +26,7 @@
 // - `get_delta_stats` gives the map by value, and `get_last_sender_report_time` the zero
 //   `Time` where the original gives a zero `time.Time`, as the provider's trait has them.
 // - `notify_max_expected_layer`: a track info is never nil here.
+// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -206,6 +207,10 @@ impl WebRtcReceiver {
                     .to_lowercase()
                     .contains("useinbandfec=1"),
         );
+
+        // start this after setting up `connectionStats` as `streamTrackerManager` could send callbacks with bitrate report
+        // which needs to flow into `connectionStats` module
+        w.receiver_base.start();
 
         w.update_track_info(track_info);
 
