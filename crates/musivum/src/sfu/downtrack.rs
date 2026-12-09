@@ -71,7 +71,7 @@
 //   original's value becomes when it is written as JSON.
 // - `io.EOF` from the receiver's `ReadRTP` is `Error::Eof`.
 // - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125), 08770220c
-//   (livekit/livekit#5179).
+//   (livekit/livekit#5179), 9ceb00633 (livekit/livekit#5182).
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
@@ -766,12 +766,10 @@ impl DownTrack {
             return;
         }
 
-        let mut is_fec_enabled = false;
+        let is_fec_enabled = utils::is_fec_enabled(&matched_upstream_codec, &self.upstream_codecs);
         if mime::is_mime_type_string_red(&matched_upstream_codec.mime_type) {
             self.is_red.store(true);
             for c in &self.upstream_codecs {
-                is_fec_enabled = c.sdp_fmtp_line.to_lowercase().contains("useinbandfec=1");
-
                 // assume upstream primary codec is opus since we only support it for audio now
                 if mime::is_mime_type_string_opus(&c.mime_type) {
                     self.upstream_primary_pt.store(c.payload_type as u32);
@@ -797,11 +795,6 @@ impl DownTrack {
                 );
             }
             self.primary_pt.store(primary_pt as u8 as u32);
-        } else if mime::is_mime_type_string_audio(&matched_upstream_codec.mime_type) {
-            is_fec_enabled = matched_upstream_codec
-                .sdp_fmtp_line
-                .to_lowercase()
-                .contains("fec");
         }
 
         self.ssrc.store(t.ssrc());
@@ -962,6 +955,7 @@ impl DownTrack {
         );
 
         let mut codec = webrtc::RtpCodecParameters::default();
+        let mut matched_upstream_codec = webrtc::RtpCodecParameters::default();
         for c in &self.upstream_codecs {
             if !mime::is_mime_type_string_equal(&c.mime_type, mime_type) {
                 continue;
@@ -971,6 +965,7 @@ impl DownTrack {
                 utils::codec_parameters_fuzzy_search(c, &b.negotiated_codec_parameters)
             {
                 codec = match_codec;
+                matched_upstream_codec = c.clone();
                 break;
             }
         }
@@ -999,7 +994,8 @@ impl DownTrack {
         self.rtp_stats_rtx
             .set_clock_rate(codec.rtp_codec_capability.clock_rate);
 
-        let is_fec_enabled = codec.sdp_fmtp_line.to_lowercase().contains("fec");
+        // FEC is what the publisher encodes, so check the upstream codec, not the negotiated one
+        let is_fec_enabled = utils::is_fec_enabled(&matched_upstream_codec, &self.upstream_codecs);
         drop(b);
 
         infow!(
@@ -1008,6 +1004,7 @@ impl DownTrack {
             "oldPT" => old_pt, "newPT" => self.payload_type.load(),
             "oldRTXPT" => old_rtx_pt, "newRTXPT" => self.payload_type_rtx.load(),
             "oldCodec" => old_codec, "newCodec" => codec.rtp_codec_capability,
+            "isFECEnabled" => is_fec_enabled,
         );
 
         let receiver = self.receiver();

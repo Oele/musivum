@@ -4,8 +4,10 @@
 // rangemap.rs), with pion's `webrtc.ErrCodecNotFound` among them; the codec that is looked
 // for and the header extension are taken by reference; the id of a header extension is an
 // `i32`, as it is in `webrtc::RtpHeaderExtensionParameter`; `strings.EqualFold` with "apt" is
-// `eq_ignore_ascii_case` (no other character folds to one of those three). Has upstream's
-// fixes after v1.13.11: 94edd5da7 (livekit/livekit#5135).
+// `eq_ignore_ascii_case` (no other character folds to one of those three). `fecEnabledRegex`
+// is written out as `fec_enabled_regex_match_string`: musivum has no regular expressions. The
+// `switch` of `is_fec_enabled` is a chain of `if`s. Has upstream's fixes after v1.13.11:
+// 94edd5da7 (livekit/livekit#5135), 9ceb00633 (livekit/livekit#5182).
 
 use crate::protocol::codecs::mime;
 use crate::protocol::livekit;
@@ -65,6 +67,53 @@ pub fn find_rtx_payload_type(
     }
 
     0
+}
+
+// matches useinbandfec=1 as one fmtp parameter, ignoring case and spaces around the parameter and the "="
+//
+// `(?i)(^|;)\s*useinbandfec\s*=\s*1\s*(;|$)`, written out: a parameter between semicolons
+// that is the key, an "=" and 1, with Go's `\s` (tab, newline, form feed, carriage return,
+// space) around each. Go's case folding makes the `s` take the long s as well.
+fn fec_enabled_regex_match_string(fmtp: &str) -> bool {
+    fn is_space(c: char) -> bool {
+        matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ')
+    }
+    fn equal_fold(s: &str, lower: &str) -> bool {
+        s.chars()
+            .map(|c| {
+                if c == '\u{17F}' {
+                    's'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .eq(lower.chars())
+    }
+    fmtp.split(';').any(|param| {
+        param.split_once('=').is_some_and(|(key, value)| {
+            equal_fold(key.trim_matches(is_space), "useinbandfec")
+                && value.trim_matches(is_space) == "1"
+        })
+    })
+}
+
+// IsFECEnabled reports whether codec carries opus in-band FEC. For RED, it checks the opus codec in codecs.
+pub fn is_fec_enabled(
+    codec: &webrtc::RtpCodecParameters,
+    codecs: &[webrtc::RtpCodecParameters],
+) -> bool {
+    if mime::is_mime_type_string_red(&codec.mime_type) {
+        for c in codecs {
+            if mime::is_mime_type_string_opus(&c.mime_type) {
+                return fec_enabled_regex_match_string(&c.sdp_fmtp_line);
+            }
+        }
+        false
+    } else if mime::is_mime_type_string_audio(&codec.mime_type) {
+        fec_enabled_regex_match_string(&codec.sdp_fmtp_line)
+    } else {
+        false
+    }
 }
 
 // GetHeaderExtensionID returns the ID of a header extension, or 0 if not found
