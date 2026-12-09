@@ -16,7 +16,7 @@
 // branch for a `*MediaTrack`, which asks the track for its own debug info, is not here
 // yet: `mediatrack.go` is not ported, so every track is described by its ID, kind and mute
 // state. `ErrSubscriptionPermissionNeedsId` is `Error::SubscriptionPermissionNeedsId` in
-// `errors.rs`.
+// `errors.rs`. Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208).
 // Who holds whom: the manager holds its published tracks. The callback it gives a track
 // (`add_on_close`) holds the manager and the track weakly, since the track keeps the
 // callback. The manager keeps the callbacks of `on_up_track_manager_close` and
@@ -214,7 +214,11 @@ impl UpTrackManager {
             u.subscription_permission_version.update(timed_version);
         } else {
             // for requests coming from the current node, use local versions
-            let next = self.params.version_generator.next();
+            // Advance past remote versions even when the local clock is behind.
+            let next = std::cmp::max(
+                self.params.version_generator.next(),
+                u.subscription_permission_version.next(),
+            );
             u.subscription_permission_version.update(next);
         }
 

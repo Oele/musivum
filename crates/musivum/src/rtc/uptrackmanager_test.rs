@@ -3,6 +3,7 @@
 // Changes: translated from Go to Rust; the subtests are blocks; `defaultUptrackManagerParams`
 // is a function, as the params are not copied; what the tests read and write of the
 // manager's fields is behind its lock, which `has_permission_locked` is called with as well.
+// Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208).
 
 use super::*;
 
@@ -263,6 +264,45 @@ fn test_update_subscription_permission() {
             um.lock.read().subscription_permission_version.after(v2),
             "zero version in updates should use next local version"
         );
+    }
+
+    // t.Run("local updates advance past a remote clock")
+    {
+        let um = UpTrackManager::new(default_uptrack_manager_params());
+        let remote_version =
+            utils::timed_version_from_time(crate::go::time::now().add(crate::go::time::HOUR));
+        let allow = livekit::SubscriptionPermission {
+            all_participants: true,
+            ..Default::default()
+        };
+        let deny = livekit::SubscriptionPermission::default();
+
+        assert_eq!(
+            Ok(()),
+            um.update_subscription_permission(Some(&allow), remote_version, None)
+        );
+        assert_eq!(
+            Ok(()),
+            um.update_subscription_permission(Some(&deny), utils::TimedVersion(0), None)
+        );
+        let (_, local_version) = um.subscription_permission();
+        assert!(local_version.after(remote_version));
+        assert!(!um.has_permission(&"video".into(), &"subscriber".into()));
+
+        // This update was sent before the local change, with the next remote tick.
+        assert_eq!(
+            Ok(()),
+            um.update_subscription_permission(Some(&allow), remote_version.next(), None)
+        );
+        assert!(!um.has_permission(&"video".into(), &"subscriber".into()));
+
+        assert_eq!(
+            Ok(()),
+            um.update_subscription_permission(Some(&allow), utils::TimedVersion(0), None)
+        );
+        let (_, next_local_version) = um.subscription_permission();
+        assert!(next_local_version.after(local_version));
+        assert!(um.has_permission(&"video".into(), &"subscriber".into()));
     }
 }
 
