@@ -60,7 +60,7 @@
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), e0e34aba8
-// (livekit/livekit#5092), 13b23fa72 (livekit/livekit#5121), 1d0bae0f7 (livekit/livekit#5213).
+//   (livekit/livekit#5092), 13b23fa72 (livekit/livekit#5121), 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::{Arc, Weak};
 
