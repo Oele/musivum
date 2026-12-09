@@ -59,7 +59,8 @@
 //   that are logged when ICE may have failed are those `rtc` has: no time stamps of the
 //   first and last requests and responses.
 // - `CreateDataChannelIfEmpty` gives the id 0 where the original dereferences a nil id.
-// - Has upstream's fixes after v1.13.11: 0ad326e7f (livekit/livekit#5186).
+// - Has upstream's fixes after v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0
+//   (livekit/livekit#5276).
 //
 // Who holds whom: the transport holds its connection (the only handle), its sink, stream
 // allocator, estimator, pacer, the writers of its data channels and, in its parameters, its
@@ -69,7 +70,7 @@
 // handler strongly, as the parameters do: a handler that holds its transport strongly makes
 // a cycle that its owner breaks when it lets go of the transport.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::{Arc, Weak};
@@ -3986,6 +3987,19 @@ pub fn configure_receiver_codecs(
         if complies_with_codec_order_in_sdp_answer {
             reordered_codecs.extend(left_codecs);
         } else {
+            // keep the RTX of each preferred codec, so retransmissions stay on their own stream
+            // (`reordered_codecs` holds only the preferred codecs so far)
+            let mut preferred_apts = HashSet::with_capacity(reordered_codecs.len());
+            for c in &reordered_codecs {
+                preferred_apts.insert(format!("apt={}", c.payload_type));
+            }
+            for c in &left_codecs {
+                if mime::is_mime_type_string_rtx(&c.rtp_codec_capability.mime_type)
+                    && preferred_apts.contains(&c.rtp_codec_capability.sdp_fmtp_line)
+                {
+                    reordered_codecs.push(c.clone());
+                }
+            }
             // flexfec applies to whichever video codec is negotiated, retain
             // it even when trimming to the preferred codec
             for c in left_codecs {

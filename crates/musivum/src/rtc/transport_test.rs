@@ -15,7 +15,7 @@
 // an assertion more than the original, that an Opus codec was looked at, without which it
 // would pass without testing anything. `TestRestartOfferAnsweredWhileGathering` has no STUN
 // server, which the layer would not gather from (said at the test). Has upstream's fixes after
-// v1.13.11: 0ad326e7f (livekit/livekit#5186).
+// v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -27,8 +27,8 @@ use parking_lot::Mutex;
 use super::*;
 use crate::rtc::transport::FakeHandler;
 use crate::testutils::{CONNECT_TIMEOUT, eventually, eventually_async};
-use crate::webrtc::peerconnection::{DtlsRole, NodeConfig, SignalingState};
-use crate::webrtc::{MIME_TYPE_H264, MIME_TYPE_OPUS, MIME_TYPE_VP8};
+use crate::webrtc::peerconnection::{DtlsRole, NodeConfig, SignalingState, register_codec};
+use crate::webrtc::{MIME_TYPE_H264, MIME_TYPE_OPUS, MIME_TYPE_RTX, MIME_TYPE_VP8};
 
 const SECOND: StdDuration = StdDuration::from_secs(1);
 const TEN_MS: StdDuration = StdDuration::from_millis(10);
@@ -1205,6 +1205,184 @@ async fn test_configure_audio_transceiver() {
         );
         let _ = pc.close();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_configure_receiver_codecs_keeps_preferred_rtx() {
+    for comply in [true, false] {
+        let name = format!("complies={comply}");
+        let me = register_codecs(
+            &[
+                codec(MIME_TYPE_VP8),
+                codec(MIME_TYPE_H264),
+                codec(MIME_TYPE_RTX),
+            ],
+            RtcpFeedbackConfig::default(),
+        );
+        let pc = new_peer_connection_with(me);
+        let tr = pc
+            .add_transceiver_from_kind(
+                RtpCodecType::Video,
+                Some(RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::Recvonly,
+                }),
+            )
+            .unwrap();
+
+        configure_receiver_codecs(&tr, MIME_TYPE_VP8, comply);
+
+        let mut vp8_pt: PayloadType = 0;
+        let (mut has_h264, mut has_vp8_rtx) = (false, false);
+        for c in tr.receiver().unwrap().get_parameters().codecs {
+            if mime::is_mime_type_string_vp8(&c.rtp_codec_capability.mime_type) {
+                vp8_pt = c.payload_type;
+            } else if mime::is_mime_type_string_h264(&c.rtp_codec_capability.mime_type) {
+                has_h264 = true;
+            }
+        }
+        for c in tr.receiver().unwrap().get_parameters().codecs {
+            if mime::is_mime_type_string_rtx(&c.rtp_codec_capability.mime_type)
+                && c.rtp_codec_capability.sdp_fmtp_line == format!("apt={vp8_pt}")
+            {
+                has_vp8_rtx = true;
+            }
+        }
+        assert_ne!(0, vp8_pt, "{name}");
+        assert!(has_vp8_rtx, "{name}: RTX of the preferred codec");
+        assert_eq!(
+            comply, has_h264,
+            "{name}: other codecs only when the client follows the answer order"
+        );
+        let _ = pc.close();
+    }
+}
+
+// the trimmed answer must keep the RTX of the preferred codec at the payload types the client offered
+#[tokio::test(flavor = "multi_thread")]
+async fn test_trimmed_publisher_answer_keeps_offered_rtx() {
+    let publish_codecs = vec![
+        codec(MIME_TYPE_VP8),
+        codec(MIME_TYPE_H264),
+        codec(MIME_TYPE_RTX),
+    ];
+
+    let handler = Arc::new(FakeHandler::default());
+    let mut params = transport_params(&handler);
+    let mut config = (*web_rtc_config()).clone();
+    config.buffer_factory =
+        Some(buffer::FactoryOfBufferFactory::new(500, 200).create_buffer_factory());
+    params.config = Arc::new(config);
+    params.enabled_publish_codecs = publish_codecs;
+    let server = PcTransport::new(params).unwrap();
+
+    // client payload types differ from the server's registration
+    let mut client_me = MediaEngine::default();
+    for (pt, mime_type, fmtp) in [
+        (120, MIME_TYPE_VP8, ""),
+        (124, MIME_TYPE_RTX, "apt=120"),
+        (
+            126,
+            MIME_TYPE_H264,
+            "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+        ),
+        (127, MIME_TYPE_RTX, "apt=126"),
+    ] {
+        register_codec(
+            &mut client_me,
+            &RtpCodecParameters {
+                rtp_codec_capability: webrtc::RtpCodecCapability {
+                    mime_type: mime_type.to_string(),
+                    clock_rate: 90000,
+                    sdp_fmtp_line: fmtp.to_string(),
+                    ..Default::default()
+                },
+                payload_type: pt,
+            },
+            RtpCodecType::Video,
+        )
+        .unwrap();
+    }
+    let client = new_peer_connection_with(client_me);
+
+    client
+        .add_transceiver_from_kind(
+            RtpCodecType::Video,
+            Some(RtpTransceiverInit {
+                direction: RtpTransceiverDirection::Sendonly,
+            }),
+        )
+        .unwrap();
+    let offer = client.create_offer(None).unwrap();
+    client.set_local_description(offer).unwrap();
+
+    // as the publisher does on the remote offer, for a client that does not follow the answer's codec order
+    handler.on_set_remote_description_offer_calls({
+        let server = Arc::downgrade(&server);
+        move || {
+            let Some(server) = server.upgrade() else {
+                return;
+            };
+            for tr in server.pc.get_transceivers() {
+                if tr.kind() == RtpCodecType::Video {
+                    configure_receiver_codecs(&tr, MIME_TYPE_VP8, false);
+                }
+            }
+        }
+    });
+    let answer = Arc::new(Mutex::new(None));
+    handler.on_answer_calls({
+        let answer = answer.clone();
+        move |sd, _, _| {
+            *answer.lock() = Some(sd);
+            Ok(())
+        }
+    });
+    server
+        .handle_remote_description(client.local_description().unwrap(), 1)
+        .unwrap();
+
+    // "server did not produce answer"
+    eventually_async(|| answer.lock().is_some(), 5 * SECOND, TEN_MS).await;
+
+    let parsed = answer.lock().clone().unwrap().unmarshal().unwrap();
+
+    let (mut payloads, mut rtpmaps, mut fmtps) = (Vec::new(), Vec::new(), Vec::new());
+    for m in &parsed.media_descriptions {
+        if m.media_name.media != "video" {
+            continue;
+        }
+        payloads.extend(m.media_name.formats.iter().cloned());
+        for a in &m.attributes {
+            match a.key.as_str() {
+                "rtpmap" => rtpmaps.push(a.value.clone().unwrap_or_default()),
+                "fmtp" => fmtps.push(a.value.clone().unwrap_or_default()),
+                _ => {}
+            }
+        }
+    }
+    // `require.ElementsMatch`: the same elements in any order
+    payloads.sort();
+    assert_eq!(
+        vec!["120", "124"],
+        payloads,
+        "video m-line must list only VP8 and its RTX"
+    );
+    assert!(rtpmaps.iter().any(|r| r == "120 VP8/90000"), "{rtpmaps:?}");
+    assert!(rtpmaps.iter().any(|r| r == "124 rtx/90000"), "{rtpmaps:?}");
+    assert!(fmtps.iter().any(|f| f == "124 apt=120"), "{fmtps:?}");
+    for r in &rtpmaps {
+        assert!(
+            !r.contains("H264/"),
+            "answer must be trimmed to the preferred codec: {r}"
+        );
+    }
+    assert!(
+        !fmtps.iter().any(|f| f == "127 apt=126"),
+        "RTX of a dropped codec must not stay: {fmtps:?}"
+    );
+
+    server.close();
+    let _ = client.close();
 }
 
 // When answering a subscriber offer, the sender's audio payload type must echo
