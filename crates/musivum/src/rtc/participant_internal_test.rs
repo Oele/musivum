@@ -31,7 +31,8 @@
 // - What a stub of a fake sees is recorded and asserted on the test's thread, where the
 //   original calls `require` inside the stub (on the transport's thread).
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
-//   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106).
+//   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
+//   (livekit/livekit#5115).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -1214,6 +1215,80 @@ async fn test_add_track_rejects_invalid_quality() {
             ..Default::default()
         },
     );
+
+    // a repeated quality maps a fourth layer to OFF in GetQualityForDimension
+    let layer = |quality: livekit::VideoQuality, width: u32, height: u32| livekit::VideoLayer {
+        quality: quality as i32,
+        width,
+        height,
+        ..Default::default()
+    };
+    let repeated_quality_layers = vec![
+        layer(livekit::VideoQuality::Low, 320, 180),
+        layer(livekit::VideoQuality::Low, 640, 360),
+        layer(livekit::VideoQuality::Medium, 1280, 720),
+        layer(livekit::VideoQuality::High, 1920, 1080),
+    ];
+    assert_rejected(
+        "repeated quality on request layers",
+        &livekit::AddTrackRequest {
+            cid: "cid".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            layers: repeated_quality_layers.clone(),
+            ..Default::default()
+        },
+    );
+
+    assert_rejected(
+        "repeated quality on simulcast codec layers",
+        &livekit::AddTrackRequest {
+            cid: "cid".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            simulcast_codecs: vec![livekit::SimulcastCodec {
+                cid: "cid".to_string(),
+                codec: "vp8".to_string(),
+                layers: repeated_quality_layers.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+
+    // qualities are unique per layer list, the same qualities on the request and a codec are expected
+    {
+        let name = "same qualities on request and simulcast codec layers";
+        let p = new_participant_for_test("test");
+        let sink = fake_sink(&p);
+        let layers = vec![
+            layer(livekit::VideoQuality::Low, 320, 180),
+            layer(livekit::VideoQuality::Medium, 640, 360),
+            layer(livekit::VideoQuality::High, 1280, 720),
+        ];
+        p.add_track(&livekit::AddTrackRequest {
+            cid: "cid".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            layers: layers.clone(),
+            simulcast_codecs: vec![livekit::SimulcastCodec {
+                cid: "cid".to_string(),
+                codec: "vp8".to_string(),
+                layers,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        for i in 0..sink.write_message_call_count() {
+            let res = signal_response(sink.write_message_args_for_call(i));
+            assert!(
+                matches!(
+                    res.message,
+                    Some(livekit::signal_response::Message::TrackPublished(_))
+                ),
+                "{name}: not a TrackPublished: {res:?}"
+            );
+        }
+        assert_eq!(1, num_pending_tracks(&p), "{name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

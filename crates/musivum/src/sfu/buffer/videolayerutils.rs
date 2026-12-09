@@ -8,7 +8,7 @@
 // the accessor of the generated message, which gives the default (`LOW`, `MODE_UNUSED`) for
 // a number that is not a value of the enumeration, where the original returns the number.
 // Has upstream's fixes after v1.13.11: ebc71a6d1 (livekit/livekit#5102), 996b5bfb9
-// (livekit/livekit#5106).
+// (livekit/livekit#5106), b7af480c2 (livekit/livekit#5115).
 
 use std::sync::LazyLock;
 
@@ -47,12 +47,18 @@ pub static DEFAULT_VIDEO_LAYERS_RID: LazyLock<VideoLayersRid> =
 
 pub fn valid_video_layers(req: &livekit::AddTrackRequest) -> bool {
     let valid = |layers: &[livekit::VideoLayer]| -> bool {
+        let mut seen = [false; livekit::VideoQuality::High as usize + 1];
         for layer in layers {
             if layer.quality < livekit::VideoQuality::Low as i32
                 || layer.quality > livekit::VideoQuality::High as i32
             {
                 return false;
             }
+            // layers are indexed by quality, a repeated quality pushes a layer past HIGH
+            if seen[layer.quality as usize] {
+                return false;
+            }
+            seen[layer.quality as usize] = true;
         }
         true
     };
