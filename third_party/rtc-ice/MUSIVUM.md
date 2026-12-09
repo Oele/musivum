@@ -2,7 +2,7 @@
 
 This directory is the crate `rtc-ice` 0.21.3 of webrtc-rs (https://github.com/webrtc-rs/rtc,
 MIT or Apache-2.0: the two licence files here are that repository's) as published on
-crates.io, with two changes, `MUSIVUM.patch`. Of the published crate `src`, `examples` (which
+crates.io, with three changes, `MUSIVUM.patch`. Of the published crate `src`, `examples` (which
 its unchanged `Cargo.toml` names, so that `cargo test` runs here), the licences and the README
 are here.
 
@@ -56,6 +56,23 @@ check from that address found the peer-reflexive pair. Test:
 at most `MAX_REMOTE_CANDIDATES` remote candidates; a candidate that takes a peer-reflexive
 one's place adds none, so the limit applies only to one that is added (merged by hand when
 the copy moved from 0.21.1 to 0.21.2).
+
+The third change is LiveKit's nomination follower (`pkg/rtc/nominationfollower.go`, in
+livekit/livekit since 05318853f, livekit/livekit#5333, after the release musivum is ported
+from), in the controlled selector: a full agent follows a nomination of a valid pair of lower
+priority, which the first change's rule (pion's) ignores, once the selected pair has had no
+STUN request or response for 3 s (`should_follow_nomination` in `src/agent/agent_selector.rs`).
+For that a pair records when it last received a request and a success response
+(`last_request_received_at`, `last_response_received_at` in `src/candidate/candidate_pair.rs`,
+pion's; `on_request_received` and `on_response_received` take the time). Why: when a
+client's UDP path dies, Chrome nominates its ICE-TCP pair, of lower priority; the agent kept
+the dead pair and the connection failed some 16 s later. LiveKit installs the follower on
+pion's agent as a binding request handler, with a map of pairs by address and a switch to
+turn it off (`DisableNominationFollower`, which nothing sets); `rtc` has no such handler, and
+here the agent has the pairs itself, so the follower is a rule of the selector, always on for
+a full controlled agent. A lite agent follows every nomination anyway. Test:
+`a_full_agent_follows_a_nomination_away_from_an_idle_selected_pair`, which fails without the
+change.
 
 From 0.21.2 to 0.21.3 the crate added its own handling of a nomination to a lite agent (it
 puts the pair into the valid list and follows the latest nomination, as this change did),

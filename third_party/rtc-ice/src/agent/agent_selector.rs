@@ -1,7 +1,7 @@
 use crate::agent::Agent;
-use log::{debug, error, trace, warn};
+use log::{debug, error, info, trace, warn};
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use stun::attributes::*;
 use stun::fingerprint::*;
 use stun::integrity::*;
@@ -10,6 +10,11 @@ use stun::textattrs::*;
 
 use crate::attributes::{control::*, priority::*, use_candidate::*};
 use crate::candidate::{candidate_pair::*, *};
+
+/// musivum: a selected pair with no STUN request or response for this long is treated as
+/// dead (LiveKit's `nominationFollowStaleAfter`). Above the 2 s keepalive interval and
+/// libwebrtc's 2.5 s ping interval on a stable pair.
+const NOMINATION_FOLLOW_STALE_AFTER: Duration = Duration::from_secs(3);
 
 trait ControllingSelector {
     fn start(&mut self, now: Instant);
@@ -325,7 +330,7 @@ impl ControllingSelector for Agent {
 
                 // Calculate RTT and track response received
                 let rtt = now.duration_since(pending_request.timestamp);
-                p.on_response_received(rtt);
+                p.on_response_received(now, rtt);
 
                 trace!(
                     "Found valid candidate pair: {} (local_addr {} <-> remote_addr {}), p.state: {}, isUseCandidate: {}, {}, rtt: {:.3}ms",
@@ -366,7 +371,7 @@ impl ControllingSelector for Agent {
 
         if let Some(pair_index) = self.find_pair(local_index, remote_index) {
             // Track request received on the candidate pair
-            self.candidate_pairs[pair_index].on_request_received();
+            self.candidate_pairs[pair_index].on_request_received(now);
 
             // RFC 8445 §7.3.1.4: a Binding request on a pair that is not yet Succeeded
             // triggers a check on it, including a pair that had been marked Failed.
@@ -420,7 +425,7 @@ impl ControllingSelector for Agent {
             self.add_pair(local_index, remote_index);
             // Track request received on newly created pair
             if let Some(pair_index) = self.find_pair(local_index, remote_index) {
-                self.candidate_pairs[pair_index].on_request_received();
+                self.candidate_pairs[pair_index].on_request_received(now);
             }
         }
     }
@@ -513,7 +518,7 @@ impl ControlledSelector for Agent {
 
                 // Calculate RTT and track response received
                 let rtt = now.duration_since(pending_request.timestamp);
-                p.on_response_received(rtt);
+                p.on_response_received(now, rtt);
 
                 trace!(
                     "Found valid candidate pair: {} (local_addr {} <-> remote_addr {}), rtt: {:.3}ms",
@@ -563,7 +568,7 @@ impl ControlledSelector for Agent {
 
         if let Some(pair_index) = self.find_pair(local_index, remote_index) {
             // Track request received on the candidate pair
-            self.candidate_pairs[pair_index].on_request_received();
+            self.candidate_pairs[pair_index].on_request_received(now);
 
             let use_candidate = m.contains(ATTR_USE_CANDIDATE);
             if use_candidate && self.lite {
@@ -597,7 +602,9 @@ impl ControlledSelector for Agent {
                     // another pair than the selected one of a higher priority (pion's
                     // controlled selector); before, the first nominated pair stayed
                     // selected, and media went on to an address the other side had left.
-                    if self.should_switch_selected_pair(pair_index, false) {
+                    if self.should_switch_selected_pair(pair_index, false)
+                        || self.should_follow_nomination(now, pair_index)
+                    {
                         self.set_selected_pair(Some(now), Some(pair_index));
                     } else if self.get_selected_pair() != Some(pair_index) {
                         trace!(
@@ -650,6 +657,37 @@ impl Agent {
                 old < new || (or_equal && old == new)
             }
         }
+    }
+
+    /// musivum: LiveKit's nomination follower (`pkg/rtc/nominationfollower.go`, since
+    /// livekit/livekit#5333, which installs it on pion's agent as a binding request handler):
+    /// a full controlled agent follows a nomination of a pair of lower priority once the
+    /// selected pair has gone quiet. pion, and the rule above, ignore such a nomination, so a
+    /// client whose UDP path dies cannot move to its ICE-TCP pair: Chrome nominates that
+    /// pair, the agent keeps the dead one, and the connection fails some 16 s later. Called
+    /// for a nomination of a valid pair that the rule above does not select; the follower's
+    /// map of pairs by address is not needed here, where the agent has the pairs itself.
+    fn should_follow_nomination(&self, now: Instant, pair_index: usize) -> bool {
+        let Some(selected) = self.get_selected_pair() else {
+            return false;
+        };
+        if selected == pair_index || self.candidate_pairs[pair_index].responses_received == 0 {
+            return false;
+        }
+
+        // STUN only: pion credits received media to the selected pair whatever path it came on
+        let idle = self.candidate_pairs[selected]
+            .last_stun_received_at()
+            .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
+        if idle < NOMINATION_FOLLOW_STALE_AFTER {
+            return false;
+        }
+
+        info!(
+            "following nomination away from idle selected pair: selectedPair {}, nominatedPair {}, selectedIdle {:?}",
+            self.candidate_pairs[selected], self.candidate_pairs[pair_index], idle
+        );
+        true
     }
 
     /// Every request is answered, a nomination of a pair not checked yet too (pion; the

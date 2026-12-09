@@ -1,7 +1,7 @@
 diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_musivum_test.rs
 --- a/src/agent/agent_selector_musivum_test.rs
 +++ b/src/agent/agent_selector_musivum_test.rs
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,351 @@
 +// musivum: the controlled agent's handling of nominations (see MUSIVUM.md), against the
 +// rules of pion's controlled selector: a nomination is answered, one on a pair not yet
 +// checked takes effect when the check succeeds, and a later nomination moves the selected
@@ -12,7 +12,7 @@ diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_
 +
 +use std::net::SocketAddr;
 +use std::str::FromStr;
-+use std::time::Instant;
++use std::time::{Duration, Instant};
 +use stun::message::*;
 +use stun::textattrs::Username;
 +
@@ -139,8 +139,13 @@ diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_
 +/// The controlling side nominates the pair of `from` with a check; when the agent checks
 +/// back, the check is answered from `from`. Gives what the agent sent.
 +fn nominate(a: &mut Agent, from: SocketAddr) -> Vec<(SocketAddr, Message)> {
++    nominate_at(a, from, Instant::now())
++}
++
++/// `nominate`, at `now`.
++fn nominate_at(a: &mut Agent, from: SocketAddr, now: Instant) -> Vec<(SocketAddr, Message)> {
 +    let mut m = check(a, true);
-+    a.handle_inbound(Instant::now(), &mut m, 0, from).unwrap();
++    a.handle_inbound(now, &mut m, 0, from).unwrap();
 +    let out = sent(a);
 +    let provider = provider();
 +    for (to, request) in out.iter().filter(|(_, m)| m.typ.class == CLASS_REQUEST) {
@@ -156,7 +161,7 @@ diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_
 +                Box::new(FINGERPRINT),
 +            ])
 +            .unwrap();
-+        a.handle_inbound(Instant::now(), &mut answer, 0, *to).unwrap();
++        a.handle_inbound(now, &mut answer, 0, *to).unwrap();
 +    }
 +    out
 +}
@@ -269,6 +274,50 @@ diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_
 +    assert_eq!(Some(first), selected_remote(&a));
 +}
 +
++// musivum: LiveKit's nomination follower (livekit/livekit#5333). A full agent keeps a pair
++// of higher priority against a nomination of a lower one only while that pair is alive: once
++// it has had no STUN request or response for 3 s, the nomination is followed, as when a
++// client's UDP path dies and it nominates its ICE-TCP pair.
++#[test]
++fn a_full_agent_follows_a_nomination_away_from_an_idle_selected_pair() {
++    let mut a = controlled(false);
++    let t0 = Instant::now();
++    let first = addr("10.0.0.5:5000");
++    a.add_remote_candidate(host("10.0.0.5", 5000)).unwrap();
++    a.write_outs.clear();
++    nominate_at(&mut a, first, t0);
++    assert_eq!(Some(first), selected_remote(&a));
++
++    let lower = addr("198.51.100.20:3478");
++    a.add_remote_candidate(relay("198.51.100.20", 3478)).unwrap();
++    a.write_outs.clear();
++    nominate_at(&mut a, lower, t0 + Duration::from_secs(1));
++    nominate_at(&mut a, lower, t0 + Duration::from_secs(2));
++    assert_eq!(
++        Some(first),
++        selected_remote(&a),
++        "the selected pair had STUN 2 s ago"
++    );
++
++    // A check on the selected pair keeps it alive.
++    let mut m = check(&a, false);
++    a.handle_inbound(t0 + Duration::from_millis(3500), &mut m, 0, first)
++        .unwrap();
++    nominate_at(&mut a, lower, t0 + Duration::from_millis(4500));
++    assert_eq!(
++        Some(first),
++        selected_remote(&a),
++        "the selected pair had STUN 1 s ago"
++    );
++
++    nominate_at(&mut a, lower, t0 + Duration::from_millis(6600));
++    assert_eq!(
++        Some(lower),
++        selected_remote(&a),
++        "no STUN on the selected pair for 3.1 s: the nomination is followed"
++    );
++}
++
 +// musivum: RFC 8838 Section 11.4 (pion's replaceRedundantPeerReflexiveCandidates): a
 +// candidate signalled at the address of a peer-reflexive one takes its place, keeping the
 +// pair, its priority and the selection.
@@ -307,7 +356,65 @@ diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_
 diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
 --- a/src/agent/agent_selector.rs
 +++ b/src/agent/agent_selector.rs
-@@ -522,6 +522,20 @@
+@@ -1,7 +1,7 @@
+ use crate::agent::Agent;
+-use log::{debug, error, trace, warn};
++use log::{debug, error, info, trace, warn};
+ use std::net::SocketAddr;
+-use std::time::Instant;
++use std::time::{Duration, Instant};
+ use stun::attributes::*;
+ use stun::fingerprint::*;
+ use stun::integrity::*;
+@@ -11,6 +11,11 @@
+ use crate::attributes::{control::*, priority::*, use_candidate::*};
+ use crate::candidate::{candidate_pair::*, *};
+ 
++/// musivum: a selected pair with no STUN request or response for this long is treated as
++/// dead (LiveKit's `nominationFollowStaleAfter`). Above the 2 s keepalive interval and
++/// libwebrtc's 2.5 s ping interval on a stable pair.
++const NOMINATION_FOLLOW_STALE_AFTER: Duration = Duration::from_secs(3);
++
+ trait ControllingSelector {
+     fn start(&mut self, now: Instant);
+     fn contact_candidates(&mut self, now: Instant);
+@@ -325,7 +330,7 @@
+ 
+                 // Calculate RTT and track response received
+                 let rtt = now.duration_since(pending_request.timestamp);
+-                p.on_response_received(rtt);
++                p.on_response_received(now, rtt);
+ 
+                 trace!(
+                     "Found valid candidate pair: {} (local_addr {} <-> remote_addr {}), p.state: {}, isUseCandidate: {}, {}, rtt: {:.3}ms",
+@@ -366,7 +371,7 @@
+ 
+         if let Some(pair_index) = self.find_pair(local_index, remote_index) {
+             // Track request received on the candidate pair
+-            self.candidate_pairs[pair_index].on_request_received();
++            self.candidate_pairs[pair_index].on_request_received(now);
+ 
+             // RFC 8445 §7.3.1.4: a Binding request on a pair that is not yet Succeeded
+             // triggers a check on it, including a pair that had been marked Failed.
+@@ -420,7 +425,7 @@
+             self.add_pair(local_index, remote_index);
+             // Track request received on newly created pair
+             if let Some(pair_index) = self.find_pair(local_index, remote_index) {
+-                self.candidate_pairs[pair_index].on_request_received();
++                self.candidate_pairs[pair_index].on_request_received(now);
+             }
+         }
+     }
+@@ -513,7 +518,7 @@
+ 
+                 // Calculate RTT and track response received
+                 let rtt = now.duration_since(pending_request.timestamp);
+-                p.on_response_received(rtt);
++                p.on_response_received(now, rtt);
+ 
+                 trace!(
+                     "Found valid candidate pair: {} (local_addr {} <-> remote_addr {}), rtt: {:.3}ms",
+@@ -522,6 +527,20 @@
                      self.remote_candidates[p.remote_index].addr(),
                      rtt.as_millis()
                  );
@@ -328,7 +435,16 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
              } else {
                  // This shouldn't happen
                  error!("Success response from invalid candidate pair");
-@@ -578,10 +592,20 @@
+@@ -549,7 +568,7 @@
+ 
+         if let Some(pair_index) = self.find_pair(local_index, remote_index) {
+             // Track request received on the candidate pair
+-            self.candidate_pairs[pair_index].on_request_received();
++            self.candidate_pairs[pair_index].on_request_received(now);
+ 
+             let use_candidate = m.contains(ATTR_USE_CANDIDATE);
+             if use_candidate && self.lite {
+@@ -578,10 +597,22 @@
                      // previously sent by this pair produced a successful response and
                      // generated a valid pair (Section 7.2.5.3.2).  The agent sets the
                      // nominated flag value of the valid pair to true.
@@ -338,7 +454,9 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
 +                    // another pair than the selected one of a higher priority (pion's
 +                    // controlled selector); before, the first nominated pair stayed
 +                    // selected, and media went on to an address the other side had left.
-+                    if self.should_switch_selected_pair(pair_index, false) {
++                    if self.should_switch_selected_pair(pair_index, false)
++                        || self.should_follow_nomination(now, pair_index)
++                    {
                          self.set_selected_pair(Some(now), Some(pair_index));
 +                    } else if self.get_selected_pair() != Some(pair_index) {
 +                        trace!(
@@ -351,7 +469,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
                  } else {
                      // If the received Binding request triggered a new check to be
                      // enqueued in the triggered-check queue (Section 7.3.1.4), once the
-@@ -591,12 +615,63 @@
+@@ -591,12 +622,94 @@
                      // MUST remove the candidate pair from the valid list, set the
                      // candidate pair state to Failed, and set the checklist state to
                      // Failed.
@@ -394,6 +512,37 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
              }
          }
      }
++
++    /// musivum: LiveKit's nomination follower (`pkg/rtc/nominationfollower.go`, since
++    /// livekit/livekit#5333, which installs it on pion's agent as a binding request handler):
++    /// a full controlled agent follows a nomination of a pair of lower priority once the
++    /// selected pair has gone quiet. pion, and the rule above, ignore such a nomination, so a
++    /// client whose UDP path dies cannot move to its ICE-TCP pair: Chrome nominates that
++    /// pair, the agent keeps the dead one, and the connection fails some 16 s later. Called
++    /// for a nomination of a valid pair that the rule above does not select; the follower's
++    /// map of pairs by address is not needed here, where the agent has the pairs itself.
++    fn should_follow_nomination(&self, now: Instant, pair_index: usize) -> bool {
++        let Some(selected) = self.get_selected_pair() else {
++            return false;
++        };
++        if selected == pair_index || self.candidate_pairs[pair_index].responses_received == 0 {
++            return false;
++        }
++
++        // STUN only: pion credits received media to the selected pair whatever path it came on
++        let idle = self.candidate_pairs[selected]
++            .last_stun_received_at()
++            .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
++        if idle < NOMINATION_FOLLOW_STALE_AFTER {
++            return false;
++        }
++
++        info!(
++            "following nomination away from idle selected pair: selectedPair {}, nominatedPair {}, selectedIdle {:?}",
++            self.candidate_pairs[selected], self.candidate_pairs[pair_index], idle
++        );
++        true
++    }
 +
 +    /// Every request is answered, a nomination of a pair not checked yet too (pion; the
 +    /// crate left it unanswered), and a full agent checks the pair back only while it is not
@@ -524,6 +673,15 @@ diff -ruN a/src/agent/mod.rs b/src/agent/mod.rs
 diff -ruN a/src/candidate/candidate_pair.rs b/src/candidate/candidate_pair.rs
 --- a/src/candidate/candidate_pair.rs
 +++ b/src/candidate/candidate_pair.rs
+@@ -9,7 +9,7 @@
+ //! media.
+ use serde::{Deserialize, Serialize};
+ use std::fmt;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ /// Represent the ICE candidate pair state.
+ #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 @@ -79,6 +79,9 @@
      pub(crate) binding_request_count: u16,
      pub(crate) state: CandidatePairState,
@@ -534,7 +692,18 @@ diff -ruN a/src/candidate/candidate_pair.rs b/src/candidate/candidate_pair.rs
  
      // STUN transaction stats
      /// Total number of STUN connectivity check requests sent (not including retransmissions).
-@@ -154,6 +157,7 @@
+@@ -91,6 +94,10 @@
+     pub(crate) responses_received: u64,
+     /// Total number of consent freshness requests sent.
+     pub(crate) consent_requests_sent: u64,
++    /// musivum: when a STUN binding request and a success response were last received on
++    /// the pair (pion's `lastRequestReceivedAt` and `lastResponseReceivedAt`).
++    pub(crate) last_request_received_at: Option<Instant>,
++    pub(crate) last_response_received_at: Option<Instant>,
+ 
+     // RTT tracking
+     /// Sum of all round trip time measurements.
+@@ -154,12 +161,15 @@
              state: CandidatePairState::Waiting,
              binding_request_count: 0,
              nominated: false,
@@ -542,3 +711,43 @@ diff -ruN a/src/candidate/candidate_pair.rs b/src/candidate/candidate_pair.rs
              // STUN transaction stats
              requests_sent: 0,
              requests_received: 0,
+             responses_sent: 0,
+             responses_received: 0,
+             consent_requests_sent: 0,
++            last_request_received_at: None,
++            last_response_received_at: None,
+             // RTT tracking
+             total_round_trip_time: Duration::ZERO,
+             current_round_trip_time: Duration::ZERO,
+@@ -191,8 +201,9 @@
+     }
+ 
+     /// Called when a STUN binding request is received.
+-    pub fn on_request_received(&mut self) {
++    pub fn on_request_received(&mut self, now: Instant) {
+         self.requests_received += 1;
++        self.last_request_received_at = Some(now);
+     }
+ 
+     /// Called when a STUN binding success response is sent.
+@@ -202,12 +213,19 @@
+ 
+     /// Called when a STUN binding success response is received.
+     /// Also updates RTT measurements.
+-    pub fn on_response_received(&mut self, rtt: Duration) {
++    pub fn on_response_received(&mut self, now: Instant, rtt: Duration) {
+         self.responses_received += 1;
++        self.last_response_received_at = Some(now);
+         self.current_round_trip_time = rtt;
+         self.total_round_trip_time += rtt;
+     }
+ 
++    /// musivum: when a STUN request or response was last received on the pair, whichever
++    /// came later (LiveKit's `lastSTUNReceivedAt`, `pkg/rtc/nominationfollower.go`).
++    pub(crate) fn last_stun_received_at(&self) -> Option<Instant> {
++        std::cmp::max(self.last_request_received_at, self.last_response_received_at)
++    }
++
+     /// Called when a consent freshness request is sent (keepalive).
+     pub fn on_consent_request_sent(&mut self) {
+         self.consent_requests_sent += 1;

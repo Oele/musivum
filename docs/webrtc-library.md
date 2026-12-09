@@ -140,7 +140,11 @@ hard-coded.
    peer-reflexive candidate by one signalled at its address (RFC 8838, 11.4), which `rtc`
    did not do either. Since 0.21.3 `rtc-ice` itself has a lite agent follow the latest
    nomination; for a full agent it keeps the first one on purpose (RFC 8445, 8.1.1), where
-   musivum follows pion.
+   musivum follows pion. pion's rule in turn keeps a selected pair that has died against a
+   nomination of a pair of lower priority (a client whose UDP path died, moving to ICE-TCP);
+   LiveKit since livekit/livekit#5333 follows such a nomination once the selected pair has
+   had no STUN for 3 s (its nomination follower, a binding request handler on pion's agent),
+   and so does the copy's controlled selector, as a third change.
 7. **Its DTLS handshake waits a second before it sends a flight again.** `rtc` builds its
    DTLS configuration with the dtls crate's default (1 s, seven times at most) and has no
    setting for it; LiveKit sets pion's to 100 ms. With 30% loss while two browsers joined

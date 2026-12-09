@@ -9,7 +9,7 @@
 //! media.
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Represent the ICE candidate pair state.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +94,10 @@ pub struct CandidatePair {
     pub(crate) responses_received: u64,
     /// Total number of consent freshness requests sent.
     pub(crate) consent_requests_sent: u64,
+    /// musivum: when a STUN binding request and a success response were last received on
+    /// the pair (pion's `lastRequestReceivedAt` and `lastResponseReceivedAt`).
+    pub(crate) last_request_received_at: Option<Instant>,
+    pub(crate) last_response_received_at: Option<Instant>,
 
     // RTT tracking
     /// Sum of all round trip time measurements.
@@ -164,6 +168,8 @@ impl CandidatePair {
             responses_sent: 0,
             responses_received: 0,
             consent_requests_sent: 0,
+            last_request_received_at: None,
+            last_response_received_at: None,
             // RTT tracking
             total_round_trip_time: Duration::ZERO,
             current_round_trip_time: Duration::ZERO,
@@ -195,8 +201,9 @@ impl CandidatePair {
     }
 
     /// Called when a STUN binding request is received.
-    pub fn on_request_received(&mut self) {
+    pub fn on_request_received(&mut self, now: Instant) {
         self.requests_received += 1;
+        self.last_request_received_at = Some(now);
     }
 
     /// Called when a STUN binding success response is sent.
@@ -206,10 +213,17 @@ impl CandidatePair {
 
     /// Called when a STUN binding success response is received.
     /// Also updates RTT measurements.
-    pub fn on_response_received(&mut self, rtt: Duration) {
+    pub fn on_response_received(&mut self, now: Instant, rtt: Duration) {
         self.responses_received += 1;
+        self.last_response_received_at = Some(now);
         self.current_round_trip_time = rtt;
         self.total_round_trip_time += rtt;
+    }
+
+    /// musivum: when a STUN request or response was last received on the pair, whichever
+    /// came later (LiveKit's `lastSTUNReceivedAt`, `pkg/rtc/nominationfollower.go`).
+    pub(crate) fn last_stun_received_at(&self) -> Option<Instant> {
+        std::cmp::max(self.last_request_received_at, self.last_response_received_at)
     }
 
     /// Called when a consent freshness request is sent (keepalive).

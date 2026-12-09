@@ -8,7 +8,7 @@
 
 use std::net::SocketAddr;
 use std::str::FromStr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use stun::message::*;
 use stun::textattrs::Username;
 
@@ -135,8 +135,13 @@ fn of_class(sent: &[(SocketAddr, Message)], class: MessageClass) -> Vec<SocketAd
 /// The controlling side nominates the pair of `from` with a check; when the agent checks
 /// back, the check is answered from `from`. Gives what the agent sent.
 fn nominate(a: &mut Agent, from: SocketAddr) -> Vec<(SocketAddr, Message)> {
+    nominate_at(a, from, Instant::now())
+}
+
+/// `nominate`, at `now`.
+fn nominate_at(a: &mut Agent, from: SocketAddr, now: Instant) -> Vec<(SocketAddr, Message)> {
     let mut m = check(a, true);
-    a.handle_inbound(Instant::now(), &mut m, 0, from).unwrap();
+    a.handle_inbound(now, &mut m, 0, from).unwrap();
     let out = sent(a);
     let provider = provider();
     for (to, request) in out.iter().filter(|(_, m)| m.typ.class == CLASS_REQUEST) {
@@ -152,7 +157,7 @@ fn nominate(a: &mut Agent, from: SocketAddr) -> Vec<(SocketAddr, Message)> {
                 Box::new(FINGERPRINT),
             ])
             .unwrap();
-        a.handle_inbound(Instant::now(), &mut answer, 0, *to).unwrap();
+        a.handle_inbound(now, &mut answer, 0, *to).unwrap();
     }
     out
 }
@@ -263,6 +268,50 @@ fn a_check_without_nomination_leaves_the_selected_pair() {
         of_class(&sent(&mut a), CLASS_SUCCESS_RESPONSE)
     );
     assert_eq!(Some(first), selected_remote(&a));
+}
+
+// musivum: LiveKit's nomination follower (livekit/livekit#5333). A full agent keeps a pair
+// of higher priority against a nomination of a lower one only while that pair is alive: once
+// it has had no STUN request or response for 3 s, the nomination is followed, as when a
+// client's UDP path dies and it nominates its ICE-TCP pair.
+#[test]
+fn a_full_agent_follows_a_nomination_away_from_an_idle_selected_pair() {
+    let mut a = controlled(false);
+    let t0 = Instant::now();
+    let first = addr("10.0.0.5:5000");
+    a.add_remote_candidate(host("10.0.0.5", 5000)).unwrap();
+    a.write_outs.clear();
+    nominate_at(&mut a, first, t0);
+    assert_eq!(Some(first), selected_remote(&a));
+
+    let lower = addr("198.51.100.20:3478");
+    a.add_remote_candidate(relay("198.51.100.20", 3478)).unwrap();
+    a.write_outs.clear();
+    nominate_at(&mut a, lower, t0 + Duration::from_secs(1));
+    nominate_at(&mut a, lower, t0 + Duration::from_secs(2));
+    assert_eq!(
+        Some(first),
+        selected_remote(&a),
+        "the selected pair had STUN 2 s ago"
+    );
+
+    // A check on the selected pair keeps it alive.
+    let mut m = check(&a, false);
+    a.handle_inbound(t0 + Duration::from_millis(3500), &mut m, 0, first)
+        .unwrap();
+    nominate_at(&mut a, lower, t0 + Duration::from_millis(4500));
+    assert_eq!(
+        Some(first),
+        selected_remote(&a),
+        "the selected pair had STUN 1 s ago"
+    );
+
+    nominate_at(&mut a, lower, t0 + Duration::from_millis(6600));
+    assert_eq!(
+        Some(lower),
+        selected_remote(&a),
+        "no STUN on the selected pair for 3.1 s: the nomination is followed"
+    );
 }
 
 // musivum: RFC 8838 Section 11.4 (pion's replaceRedundantPeerReflexiveCandidates): a

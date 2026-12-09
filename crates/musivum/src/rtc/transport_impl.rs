@@ -59,8 +59,15 @@
 //   that are logged when ICE may have failed are those `rtc` has: no time stamps of the
 //   first and last requests and responses.
 // - `CreateDataChannelIfEmpty` gives the id 0 where the original dereferences a nil id.
+// - Upstream's nomination follower (`nominationfollower.go`, since 05318853f, after
+//   v1.13.11), which `newPeerConnection` installs on an answerer's pion agent as a binding
+//   request handler, is not a file here: `rtc` has no such handler, and the follower is a
+//   rule of the controlled selector of musivum's copy of `rtc-ice` (third_party/rtc-ice,
+//   MUSIVUM.md), always on for a full agent. Its switch `DisableNominationFollower` (in
+//   these parameters, the manager's and the participant's) has nothing to turn off there
+//   and is not carried; nothing upstream sets it (at 05318853f).
 // - Has upstream's fixes after v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0
-//   (livekit/livekit#5276).
+//   (livekit/livekit#5276), 05318853f (livekit/livekit#5333).
 //
 // Who holds whom: the transport holds its connection (the only handle), its sink, stream
 // allocator, estimator, pacer, the writers of its data channels and, in its parameters, its
