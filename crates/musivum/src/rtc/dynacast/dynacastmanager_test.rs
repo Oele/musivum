@@ -7,6 +7,7 @@
 // are the types themselves, not the interface, so the test that sets a field needs no type
 // assertion. The wait and the tick of the `require.Eventually` calls that all have the same
 // are two constants.
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -632,6 +633,36 @@ async fn test_codec_regression() {
         )
         .await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_codec_regression_without_target() {
+    let listener: Arc<dyn DynacastManagerListener> = Arc::new(TestDynacastManagerListener {
+        on_subscribed_max_quality_change: Some(Box::new(|_| {})),
+        ..Default::default()
+    });
+    let dm = DynacastManagerVideo::new(DynacastManagerVideoParams {
+        listener: Some(Arc::downgrade(&listener)),
+        ..Default::default()
+    });
+    dm.add_codec(MimeType::Av1);
+
+    // require.NotPanics: a panic fails the test
+    dm.handle_codec_regression(MimeType::Av1, MimeType::Unknown);
+
+    // a regression from an unknown codec does not create the target quality
+    dm.handle_codec_regression(MimeType::Unknown, MimeType::Vp8);
+    assert!(
+        !dm.dynacast_manager_base
+            .lock
+            .read()
+            .dynacast_quality
+            .contains_key(&MimeType::Vp8)
+    );
+
+    dm.close();
+    // require.NotPanics: a panic fails the test
+    dm.handle_codec_regression(MimeType::Av1, MimeType::Vp8);
 }
 
 #[tokio::test(flavor = "multi_thread")]

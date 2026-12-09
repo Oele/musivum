@@ -5,6 +5,7 @@
 // `SelectRoomNode` does what is left of it on one node (see there). Named room
 // configurations are not taken (see `apply_named_room_configuration`). `CreateRoom` returns
 // a copy of the request where the original returns the request itself.
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::sync::Arc;
 
@@ -84,10 +85,16 @@ impl RoomAllocator for StandardRoomAllocator {
                 };
                 let mut internal = livekit::RoomInternal::default();
                 apply_default_room_config(&mut rm, &mut internal, &self.config.room);
-                (rm, Some(internal))
+                (rm, internal)
             }
             Err(err) => return Err(err),
-            Ok(found) => found,
+            Ok((rm, Some(internal))) => (rm, internal),
+            Ok((rm, None)) => {
+                // a stored room can lack its internal record, for example after a delete races a store
+                let mut internal = livekit::RoomInternal::default();
+                apply_default_room_internal_config(&mut internal, &self.config.room);
+                (rm, internal)
+            }
         };
 
         let req = self.apply_named_room_configuration(req)?;
@@ -104,34 +111,32 @@ impl RoomAllocator for StandardRoomAllocator {
         if !req.metadata.is_empty() {
             rm.metadata = req.metadata.clone();
         }
-        // Where the original writes to a room's internal settings that were stored as nil
-        // (which it would not survive), new ones are made here.
         if let Some(egress) = &req.egress {
             if let Some(participant) = &egress.participant {
-                internal.get_or_insert_default().participant_egress = Some(participant.clone());
+                internal.participant_egress = Some(participant.clone());
             }
             if let Some(tracks) = &egress.tracks {
-                internal.get_or_insert_default().track_egress = Some(tracks.clone());
+                internal.track_egress = Some(tracks.clone());
             }
         }
         // `req.Agents != nil`: a list that is there but empty is no list in protobuf
         if !req.agents.is_empty() {
-            internal.get_or_insert_default().agent_dispatches = req.agents.clone();
+            internal.agent_dispatches = req.agents.clone();
         }
         if req.min_playout_delay > 0 || req.max_playout_delay > 0 {
-            internal.get_or_insert_default().playout_delay = Some(livekit::PlayoutDelay {
+            internal.playout_delay = Some(livekit::PlayoutDelay {
                 enabled: true,
                 min: req.min_playout_delay,
                 max: req.max_playout_delay,
             });
         }
         if req.sync_streams {
-            internal.get_or_insert_default().sync_streams = true;
+            internal.sync_streams = true;
         }
 
-        self.room_store.store_room(&rm, internal.as_ref())?;
+        self.room_store.store_room(&rm, Some(&internal))?;
 
-        Ok((rm, internal, req, created))
+        Ok((rm, Some(internal), req, created))
     }
 
     fn select_room_node(
@@ -177,6 +182,10 @@ pub(super) fn apply_default_room_config(
             fmtp_line: codec.fmtp_line.clone(),
         });
     }
+    apply_default_room_internal_config(internal, conf);
+}
+
+fn apply_default_room_internal_config(internal: &mut livekit::RoomInternal, conf: &RoomConfig) {
     internal.playout_delay = Some(livekit::PlayoutDelay {
         enabled: conf.playout_delay.enabled,
         min: conf.playout_delay.min as u32,

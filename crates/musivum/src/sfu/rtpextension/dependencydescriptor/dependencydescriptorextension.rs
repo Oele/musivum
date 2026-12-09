@@ -19,6 +19,7 @@
 // - `String()` is `Display`, with the text Go's fmt gives.
 // - Of Go's `int`s the counts and indexes are `usize`, the identifiers, differences and
 //   dimensions `i64`.
+// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::fmt;
 use std::sync::Arc;
@@ -98,6 +99,8 @@ pub enum Error {
     },
     #[error("invalid next_layer_idc {0}")]
     InvalidNextLayerIdc(i64),
+    #[error("no chain diff for chain {chain}, chain diffs: {chain_diffs}")]
+    NoChainDiff { chain: usize, chain_diffs: usize },
 }
 
 fn format_bitmask(b: Option<u32>) -> String {

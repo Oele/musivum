@@ -10,6 +10,7 @@
 // - `calculate_match`: a `Vec` is never nil. Frame diffs are always taken as given; decode
 //   target indications that are empty are taken as not given. See there.
 // - The errors are variants of the package's `Error`.
+// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use super::{
     BitStreamWriter, DependencyDescriptor, Error, FrameDependencyStructure,
@@ -448,8 +449,12 @@ impl DependencyDescriptorWriter<'_> {
         for i in 0..self.structure().num_chains {
             let mut chain_diff = 0;
             if self.active_chains & 1u32.go_shl(i as i64) != 0 {
-                // As in the original, a panic if the descriptor has fewer chain diffs than
-                // the structure has chains.
+                if i >= self.frame_dependencies().chain_diffs.len() {
+                    return Err(Error::NoChainDiff {
+                        chain: i,
+                        chain_diffs: self.frame_dependencies().chain_diffs.len(),
+                    });
+                }
                 chain_diff = self.frame_dependencies().chain_diffs[i];
             }
             self.write_bits(chain_diff as u64, 8)?;

@@ -3,6 +3,7 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Where the original compares pointers (`require.Same`,
 // `require.NotSame`) the `Arc`s are compared.
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::sync::Arc;
 
@@ -112,6 +113,30 @@ fn test_dependency_descriptor_unmarshal_into_storage() {
     for template in &structure.unwrap().templates {
         assert!(!Arc::ptr_eq(template, &fd));
     }
+}
+
+#[test]
+fn test_dependency_descriptor_marshal_missing_chain_diffs() {
+    let structure = new_dependency_descriptor_marshal_fixture()
+        .structure
+        .unwrap();
+    assert!(structure.num_chains > 0);
+
+    // chain diffs parsed against a structure with fewer chains
+    let mut custom = (*structure.templates[0]).clone();
+    custom.chain_diffs.truncate(structure.num_chains - 1);
+
+    // require.NotPanics: a panic fails the test
+    let result = DependencyDescriptorExtension {
+        descriptor: DependencyDescriptor {
+            frame_number: 7,
+            frame_dependencies: Some(Arc::new(custom)),
+            ..Default::default()
+        },
+        structure: Some(structure),
+    }
+    .marshal();
+    assert!(result.is_err());
 }
 
 // a caller may hand Unmarshal a descriptor that still points at one of the structure's templates,

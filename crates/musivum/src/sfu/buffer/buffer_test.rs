@@ -9,6 +9,7 @@
 // out, and so is the assertion on allocations of `TestIngestNoAlloc`, whose one input buffer
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -314,6 +315,37 @@ async fn test_nack_on_rtx() {
     buff.write_rtx(&rtx_pkt, time::now().unix_nano());
 
     assert_eq!(vec![1u16], *nacked.lock());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_vp9_empty_frame_payload() {
+    let vp9_codec = webrtc::RtpCodecParameters {
+        rtp_codec_capability: webrtc::RtpCodecCapability {
+            mime_type: "video/vp9".to_string(),
+            clock_rate: 90000,
+            ..Default::default()
+        },
+        payload_type: 98,
+    };
+    let buff = Buffer::new(123, 1, 1);
+    set_codec_type(&buff, webrtc::RtpCodecType::Video);
+    assert_eq!(
+        Ok(()),
+        buff.bind(
+            webrtc::RtpParameters {
+                codecs: vec![vp9_codec.clone()],
+                ..Default::default()
+            },
+            &vp9_codec.rtp_codec_capability,
+            0,
+        )
+    );
+
+    // B bit set and no VP9 frame bytes, which parses to an empty VP9 payload
+    let pkt = packet(98, 1, 1, &[0x08]);
+    let b = pkt.marshal().unwrap();
+    // require.NotPanics: a panic fails the test
+    let _ = buff.write(Bytes::from(b));
 }
 
 #[tokio::test(flavor = "multi_thread")]

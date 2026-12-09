@@ -8,7 +8,8 @@
 // - The `switch` of `forward` is a chain of `if`s. `new_from_other` and `seed_state` take an
 //   `Option<&..>` where the original takes a pointer that may be nil, `get_state` gives an
 //   `Option`.
-// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094).
+// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), 9a2693259
+//   (livekit/livekit#5114).
 
 use std::sync::Arc;
 
@@ -143,7 +144,15 @@ impl DdForwarder {
         if has_structure {
             self.structure = descriptor.attached_structure.clone();
         }
-        if self.structure.is_none() {
+        let Some(structure) = &self.structure else {
+            return false;
+        };
+        // the publisher can switch to a structure with other chains on a packet this forwarder dropped
+        if descriptor
+            .frame_dependencies
+            .as_ref()
+            .is_some_and(|fd| fd.chain_diffs.len() != structure.num_chains)
+        {
             return false;
         }
 

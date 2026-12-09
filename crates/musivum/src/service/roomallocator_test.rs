@@ -6,12 +6,14 @@
 // `apply_named_room_configuration`), and `require.Same` is equality, since the request comes
 // back as a copy. `SelectRoomNode(t)` of the original is not a test (its name does not start
 // with `Test`, so Go never runs it); it needs node statistics, which musivum does not
-// collect, and is not ported.
+// collect, and is not ported. The node of "update a stored room without an internal record"
+// is not made either: the allocator takes no router.
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::sync::Arc;
 
 use super::*;
-use crate::config::Config;
+use crate::config::{Config, PlayoutDelayConfig};
 use crate::protocol::livekit;
 use crate::service::{FakeObjectStore, ObjectStore, RoomAllocator};
 
@@ -53,6 +55,46 @@ fn test_create_room() {
 
         // with a preset, a copy with the preset applied is returned, leaving both the
         // request and the preset unchanged: not ported, there are no presets
+    }
+
+    {
+        // update a stored room without an internal record
+        let mut conf = Config::new("", true).unwrap();
+        conf.room.playout_delay = PlayoutDelayConfig {
+            enabled: true,
+            min: 100,
+            max: 200,
+        };
+        let conf = Arc::new(conf);
+
+        let store = Arc::new(FakeObjectStore::default());
+        store.load_room_returns(Ok((
+            livekit::Room {
+                sid: "RM_existing".into(),
+                name: "myroom".into(),
+                empty_timeout: 77,
+                ..Default::default()
+            },
+            None,
+        )));
+        let ra = new_room_allocator(conf, store as Arc<dyn ObjectStore>);
+
+        let (room, internal, _, created) = ra
+            .create_room(
+                &livekit::CreateRoomRequest {
+                    name: "myroom".into(),
+                    sync_streams: true,
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert!(!created);
+        let internal = internal.unwrap_or_default();
+        assert!(internal.sync_streams);
+        // the internal defaults are restored, the stored room keeps its own settings
+        assert_eq!(100u32, internal.playout_delay.unwrap_or_default().min);
+        assert_eq!(77u32, room.empty_timeout);
     }
 }
 

@@ -10,8 +10,8 @@
 // manager owns the base and the base keeps nothing alive. The two "null" types the original
 // embeds are fields, to which a manager passes on the calls it does not define; the base
 // itself does not implement `DynacastManager`. `regressed_codec`, a map to `struct{}`, is a
-// set. Where the original hands `RegressTo` a nil interface and panics in it (the manager
-// was closed in between, or `to_mime` is unknown), `regress_to` gets `None`.
+// set. `regress_to` takes an `Option` (see the qualities), and is handed `Some` here.
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -49,7 +49,7 @@ pub(super) struct DynacastManagerBase<M> {
 // What `lock` guards.
 pub(super) struct DynacastManagerBaseInner<M> {
     pub(super) regressed_codec: HashSet<MimeType>,
-    dynacast_quality: HashMap<MimeType, Arc<dyn DynacastQuality>>,
+    pub(super) dynacast_quality: HashMap<MimeType, Arc<dyn DynacastQuality>>,
 
     is_closed: bool,
 
@@ -89,6 +89,11 @@ impl<M: Default> DynacastManagerBase<M> {
 
     pub(super) fn handle_codec_regression(&self, from_mime: MimeType, to_mime: MimeType) {
         let from_dq = self.get_or_create_dynacast_quality(from_mime);
+        let mut to_dq = None;
+        if from_dq.is_some() {
+            // a target quality starts a timer that notifies the publisher, create it only for a valid regression
+            to_dq = self.get_or_create_dynacast_quality(to_mime);
+        }
 
         let mut inner = self.lock.write();
         if inner.is_closed {
@@ -106,6 +111,17 @@ impl<M: Default> DynacastManagerBase<M> {
             );
             return;
         };
+        let Some(to_dq) = to_dq else {
+            // the manager closed between the lookups, or the target codec is unknown
+            warnw!(
+                self.params.logger,
+                "regression to codec not found",
+                nil,
+                "mime" => from_mime,
+                "toMime" => to_mime,
+            );
+            return;
+        };
         inner.regressed_codec.insert(from_mime);
         (self.params.on_regress_codec)(&mut inner.manager, from_mime, to_mime);
         drop(inner);
@@ -113,7 +129,7 @@ impl<M: Default> DynacastManagerBase<M> {
         (self.params.on_update_needed)(false);
 
         from_dq.stop();
-        from_dq.regress_to(self.get_or_create_dynacast_quality(to_mime));
+        from_dq.regress_to(Some(to_dq));
     }
 
     pub(super) fn restart(&self) {

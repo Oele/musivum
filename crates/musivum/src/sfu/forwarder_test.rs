@@ -17,6 +17,7 @@
 //   400 starts and durations of Go's `rand.New(rand.NewSource(1))` are written out, taken
 //   from a run of a Go program that draws them as the test does.
 // - The subtests are blocks or loops that name themselves in their assertions.
+// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use super::*;
 use crate::mediatransportutil;
@@ -94,6 +95,10 @@ fn test_forwarder_layers_audio() {
 
     assert_eq!(buffer::INVALID_LAYER, f.max_layer());
 }
+
+// `TestForwarderSetRefSenderReportNil` (upstream since 9a2693259, livekit/livekit#5114) is not
+// ported: `set_ref_sender_report` takes the report by reference, which cannot be nil, and the
+// receiver hands on nothing when its buffer has no report (`receiver_base.rs`).
 
 #[test]
 fn test_forwarder_layers_video() {

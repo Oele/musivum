@@ -8,7 +8,8 @@
 //   is in the original.
 // - `TestDDForwarderAllocations`: the assertion on allocations per call is left out, see
 //   there. The calls are made as often as `testing.AllocsPerRun` makes them.
-// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094).
+// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), 9a2693259
+//   (livekit/livekit#5114).
 
 use super::super::dependencydescriptor::dependencydescriptor_test::{
     DEPENDENCY_DESCRIPTOR_FIXTURE, hex_decode_string,
@@ -164,6 +165,30 @@ fn test_dd_forwarder() {
     assert_eq!(1006u16, out.frame_number);
     let out = d.forward(&mut f, &d.packet(2, 6, false, 1), 0).unwrap();
     assert_eq!(1007u16, out.frame_number);
+}
+
+#[test]
+fn test_dd_forwarder_chain_mismatch() {
+    let d = DdForwarderTest::new();
+    let mut f = DdForwarder::new(logger::get_logger());
+    assert!(d.forward(&mut f, &d.packet(1, 1000, true, 0), 0).is_some());
+
+    // parsed with a structure that has fewer chains, attached to a packet this forwarder dropped
+    let mut ext_pkt = d.packet(1, 1001, false, 0);
+    let descriptor = ext_pkt
+        .dependency_descriptor
+        .as_mut()
+        .unwrap()
+        .descriptor
+        .as_mut()
+        .unwrap();
+    let mut fd = (**descriptor.frame_dependencies.as_ref().unwrap()).clone();
+    fd.chain_diffs
+        .truncate(d.structure.as_ref().unwrap().num_chains - 1);
+    descriptor.frame_dependencies = Some(Arc::new(fd));
+
+    // require.NotPanics: a panic fails the test
+    assert!(d.forward(&mut f, &ext_pkt, 0).is_none());
 }
 
 #[test]
