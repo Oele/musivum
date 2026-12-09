@@ -1,7 +1,8 @@
 // Ported from LiveKit, pkg/rtc/clientinfo_test.go at v1.13.11.
 // Copyright 2022 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the version that the original sets through the
-// embedded pointer is set through `Arc::make_mut`. The two tests at the end are new.
+// embedded pointer is set through `Arc::make_mut`. The two tests at the end are new. Has
+// upstream's fixes after v1.13.11: 2d4bd8af5 (livekit/livekit#5133).
 
 use super::*;
 
@@ -44,6 +45,113 @@ fn test_client_info_supports_ice_tcp() {
         Arc::make_mut(c.client_info.as_mut().unwrap()).version = "1.0.5".into();
         assert!(c.supports_ice_tcp(), "{name}");
     }
+}
+
+#[test]
+fn test_client_info_web_kit_features() {
+    // Browser / Os values are what the server's user agent parser sets for JS clients
+    struct TestCase {
+        name: &'static str,
+        sdk: Sdk,
+        browser: &'static str,
+        os: &'static str,
+        transceiver_reuse: bool,
+        audio_red: bool,
+    }
+    let tc = |name, sdk, browser, os, transceiver_reuse, audio_red| TestCase {
+        name,
+        sdk,
+        browser,
+        os,
+        transceiver_reuse,
+        audio_red,
+    };
+    let test_cases = [
+        tc("macOS Safari", Sdk::Js, "Safari", "Mac OS X", false, false),
+        tc(
+            "iPadOS Safari (desktop UA)",
+            Sdk::Js,
+            "Safari",
+            "Mac OS X",
+            false,
+            false,
+        ),
+        tc("iOS Safari", Sdk::Js, "Mobile Safari", "iOS", false, false),
+        tc(
+            "iOS WKWebView",
+            Sdk::Js,
+            "Mobile Safari UI/WKWebView",
+            "iOS",
+            false,
+            false,
+        ),
+        tc(
+            "iOS Chrome",
+            Sdk::Js,
+            "Chrome Mobile iOS",
+            "iOS",
+            false,
+            false,
+        ),
+        tc("iOS Firefox", Sdk::Js, "Firefox iOS", "iOS", false, false),
+        tc("iOS Edge", Sdk::Js, "Edge Mobile", "iOS", false, false),
+        tc(
+            "iOS in-app browser",
+            Sdk::Js,
+            "Instagram",
+            "iOS",
+            false,
+            false,
+        ),
+        tc("desktop Chrome", Sdk::Js, "Chrome", "Mac OS X", true, true),
+        tc(
+            "desktop Firefox",
+            Sdk::Js,
+            "Firefox",
+            "Windows",
+            true,
+            false,
+        ),
+        tc(
+            "Android Chrome",
+            Sdk::Js,
+            "Chrome Mobile",
+            "Android",
+            true,
+            true,
+        ),
+        tc(
+            "React Native iOS",
+            Sdk::ReactNative,
+            "LiveKitExample",
+            "ios",
+            true,
+            true,
+        ),
+        tc("Swift", Sdk::Swift, "", "ios", true, true),
+        tc("Flutter iOS", Sdk::Flutter, "Dart", "ios", true, true),
+    ];
+
+    for tc in test_cases {
+        let c = ClientInfo {
+            client_info: Some(Arc::new(livekit::ClientInfo {
+                sdk: tc.sdk as i32,
+                browser: tc.browser.into(),
+                os: tc.os.into(),
+                ..Default::default()
+            })),
+        };
+        assert_eq!(
+            tc.transceiver_reuse,
+            c.supports_transceiver_reuse(),
+            "{}",
+            tc.name
+        );
+        assert_eq!(tc.audio_red, c.supports_audio_red(), "{}", tc.name);
+    }
+
+    assert!(ClientInfo::default().supports_transceiver_reuse());
+    assert!(ClientInfo::default().supports_audio_red());
 }
 
 // New for musivum: versions the original's test does not have, among them ones that are not

@@ -5,7 +5,8 @@
 // through that field, not through the wrapper. The SDK and the capabilities are compared as
 // the numbers they are in the message, as the original does, so that a value this version of
 // the protocol does not name is not taken for `UNKNOWN`. `strings.EqualFold` is the function
-// `equal_fold` at the end, `strconv.Atoi` with its error dropped the function `atoi`.
+// `equal_fold` at the end, `strconv.Atoi` with its error dropped the function `atoi`. Has
+// upstream's fixes after v1.13.11: 2d4bd8af5 (livekit/livekit#5133).
 
 use std::num::IntErrorKind;
 use std::sync::Arc;
@@ -29,6 +30,15 @@ impl ClientInfo {
         self.client_info
             .as_ref()
             .is_some_and(|c| equal_fold(&c.browser, "safari"))
+    }
+
+    fn is_web_kit(&self) -> bool {
+        if self.is_safari() {
+            return true;
+        }
+        self.client_info
+            .as_ref()
+            .is_some_and(|c| c.sdk == Sdk::Js as i32 && equal_fold(&c.os, "ios"))
     }
 
     fn is_go(&self) -> bool {
@@ -57,7 +67,7 @@ impl ClientInfo {
     }
 
     pub fn supports_audio_red(&self) -> bool {
-        !self.is_firefox() && !self.is_safari()
+        !self.is_firefox() && !self.is_web_kit()
     }
 
     pub fn supports_prflx_over_relay(&self) -> bool {
@@ -130,7 +140,7 @@ impl ClientInfo {
     }
 
     pub fn supports_transceiver_reuse(&self) -> bool {
-        !self.is_safari()
+        !self.is_web_kit()
     }
 
     pub fn has_capability(&self, cap: Capability) -> bool {
