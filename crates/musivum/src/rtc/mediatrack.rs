@@ -60,6 +60,7 @@
 //   subscribers took 144us where LiveKit takes 426us, for a quarter more CPU of the server
 //   and 10 to 25% more of a load generator that is all the subscribers (`docs/port-status.md`,
 //   "Under load"). At 300 it takes 440us.
+// - Has upstream's fixes after v1.13.11: 5713a57a6 (livekit/livekit#5275).
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -575,33 +576,17 @@ impl MediaTrack {
         );
         let mut wr = self.media_track_receiver.receiver(mime_type);
         if wr.is_none() {
-            let mut priority: i64 = -1;
-            for (idx, c) in ti.codecs.iter().enumerate() {
-                if mime::is_mime_type_string_equal(&track.codec().mime_type, &c.mime_type) {
-                    priority = idx as i64;
-                    break;
-                }
+            if ti.codecs.is_empty() {
+                // audio track
+                warnw!(
+                    self.params.logger,
+                    "unexpected 0 codecs in track info",
+                    nil,
+                    "mime" => mime_type,
+                    "track" => ti,
+                );
             }
-            if priority < 0 {
-                match ti.codecs.len() {
-                    0 => {
-                        // audio track
-                        warnw!(
-                            self.params.logger,
-                            "unexpected 0 codecs in track info",
-                            nil,
-                            "mime" => mime_type,
-                            "track" => ti,
-                        );
-                        priority = 0;
-                    }
-                    // older clients or non simulcast-codec, mime type only set later
-                    1 if ti.codecs[0].mime_type.is_empty() => {
-                        priority = 0;
-                    }
-                    _ => {}
-                }
-            }
+            let priority = codec_priority(&ti, &track.codec().mime_type);
             if priority < 0 {
                 warnw!(
                     self.params.logger,
@@ -1064,6 +1049,23 @@ impl MediaTrack {
     pub fn published(&self) -> bool {
         self.published.load()
     }
+}
+
+// codecPriority returns the index of mimeType in the codecs of the track, or -1 when the track does not list it
+pub(super) fn codec_priority(ti: &livekit::TrackInfo, mime_type: &str) -> i64 {
+    for (idx, c) in ti.codecs.iter().enumerate() {
+        if mime::is_mime_type_string_equal(mime_type, &c.mime_type) {
+            return idx as i64;
+        }
+    }
+    match ti.codecs.len() {
+        // audio track
+        0 => return 0,
+        // older clients or non simulcast-codec, mime type only set later
+        1 if ti.codecs[0].mime_type.is_empty() => return 0,
+        _ => {}
+    }
+    -1
 }
 
 // -----------------------------------------------------------

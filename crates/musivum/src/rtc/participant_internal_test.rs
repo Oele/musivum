@@ -34,7 +34,8 @@
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
 //   (livekit/livekit#5154), 2ff5c83ec (livekit/livekit#5158), fc8104b41
-//   (livekit/livekit#5166), 8af97efcf (livekit/livekit#5180).
+//   (livekit/livekit#5166), 8af97efcf (livekit/livekit#5180), 5713a57a6
+//   (livekit/livekit#5275).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -567,7 +568,11 @@ async fn test_track_publishing() {
 
         {
             let mut pt = p.pending_tracks_lock.write();
-            p.release_pending_track_locked(&mut pt, &livekit::TrackId::from(released.sid.as_str()));
+            p.release_pending_track_locked(
+                &mut pt,
+                &livekit::TrackId::from(released.sid.as_str()),
+                &[],
+            );
         }
 
         let other = p.add_pending_track(&add_track_request("cidB", "b"));
@@ -2495,6 +2500,167 @@ async fn test_leave_join_session() {
     p.join_session(None);
     assert_eq!(2, tl.on_track_unpublished_call_count());
     assert_eq!(2, tl.on_track_published_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_release_pending_track_on_unknown_codec() {
+    let p = new_participant_for_test_with_opts(
+        "test",
+        Some(ParticipantOpts {
+            protocol_version: types::ProtocolVersion(7),
+            ..Default::default()
+        }),
+    );
+    let sink = fake_sink(&p);
+
+    let camera = p.add_pending_track(&livekit::AddTrackRequest {
+        cid: "camera".to_string(),
+        name: "camera".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        ..Default::default()
+    });
+    let camera = camera.expect("camera");
+    p.pending_tracks_lock
+        .write()
+        .pending_tracks
+        .get_mut("camera")
+        .unwrap()
+        .track_infos[0]
+        .codecs = vec![
+        livekit::SimulcastCodecInfo {
+            mime_type: mime::MimeType::H264.to_string(),
+            cid: "camera".to_string(),
+            ..Default::default()
+        },
+        livekit::SimulcastCodecInfo {
+            mime_type: mime::MimeType::Vp8.to_string(),
+            cid: "camera-backup".to_string(),
+            ..Default::default()
+        },
+    ];
+
+    // the webrtc track id differs from the signal cid, the camera is the only pending video track to match by type
+    let (_, ti, _, _, _) = p.pending_tracks_lock.write().get_pending_track(
+        "webrtc-camera",
+        livekit::TrackType::Video,
+        true,
+    );
+    let ti = ti.expect("track info");
+    assert_eq!(camera.sid, ti.sid);
+
+    let screen = p.add_pending_track(&livekit::AddTrackRequest {
+        cid: "screen".to_string(),
+        name: "screen".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        ..Default::default()
+    });
+    assert!(screen.is_some());
+
+    {
+        let mut pt = p.pending_tracks_lock.write();
+        // a codec the track lists keeps it pending
+        assert!(!p.release_pending_track_on_unknown_codec_locked(
+            &mut pt,
+            "camera",
+            &ti,
+            "webrtc-camera",
+            &mime::MimeType::Vp8.to_string(),
+        ));
+        assert!(pt.pending_tracks.contains_key("camera"));
+
+        // a codec the track does not list releases it and tells the client
+        let written = sink.write_message_call_count();
+        assert!(p.release_pending_track_on_unknown_codec_locked(
+            &mut pt,
+            "camera",
+            &ti,
+            "webrtc-camera",
+            &mime::MimeType::H265.to_string(),
+        ));
+        assert!(!pt.pending_tracks.contains_key("camera"));
+        assert_eq!(written + 1, sink.write_message_call_count());
+        let res = signal_response(sink.write_message_args_for_call(written));
+        let Some(livekit::signal_response::Message::TrackUnpublished(unpublished)) = res.message
+        else {
+            panic!("not a TrackUnpublished: {res:?}");
+        };
+        assert_eq!(camera.sid, unpublished.track_sid);
+
+        // a later layer of the same webrtc track does not claim the screen share
+        let (_, ti, _, _, _) =
+            pt.get_pending_track("webrtc-camera", livekit::TrackType::Video, true);
+        assert!(ti.is_none());
+        assert!(pt.pending_tracks.contains_key("screen"));
+    }
+
+    // a corrected publish of the camera clears the webrtc track id too, so its media on the reused transceiver matches it
+    let republished = p.add_pending_track(&livekit::AddTrackRequest {
+        cid: "camera".to_string(),
+        name: "camera".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        ..Default::default()
+    });
+    assert!(republished.is_some());
+    let (_, ti, _, _, _) = p.pending_tracks_lock.write().get_pending_track(
+        "webrtc-camera",
+        livekit::TrackType::Video,
+        true,
+    );
+    // a released id returns nil before any matching, so a match shows the id was cleared
+    assert!(ti.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_keep_pending_track_with_queued_replacement_on_unknown_codec() {
+    let p = new_participant_for_test_with_opts(
+        "test",
+        Some(ParticipantOpts {
+            protocol_version: types::ProtocolVersion(7),
+            ..Default::default()
+        }),
+    );
+
+    let camera = p.add_pending_track(&livekit::AddTrackRequest {
+        cid: "camera".to_string(),
+        name: "camera".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        ..Default::default()
+    });
+    assert!(camera.is_some());
+    p.pending_tracks_lock
+        .write()
+        .pending_tracks
+        .get_mut("camera")
+        .unwrap()
+        .track_infos[0]
+        .codecs = vec![livekit::SimulcastCodecInfo {
+        mime_type: mime::MimeType::H264.to_string(),
+        cid: "camera".to_string(),
+        ..Default::default()
+    }];
+    // a second request for the same cid is queued behind the pending one
+    assert!(
+        p.add_pending_track(&livekit::AddTrackRequest {
+            cid: "camera".to_string(),
+            name: "camera".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            ..Default::default()
+        })
+        .is_none()
+    );
+    assert_eq!(2, pending_track_infos(&p, "camera").len());
+
+    let mut pt = p.pending_tracks_lock.write();
+    let ti = pt.pending_tracks["camera"].track_infos[0].clone();
+    assert!(!p.release_pending_track_on_unknown_codec_locked(
+        &mut pt,
+        "camera",
+        &ti,
+        "webrtc-camera",
+        &mime::MimeType::H265.to_string(),
+    ));
+    assert_eq!(2, pt.pending_tracks["camera"].track_infos.len());
+    assert!(!pt.is_released_track_cid_locked("webrtc-camera"));
 }
 
 const PENDING_TRACK_CID: &str = "C";

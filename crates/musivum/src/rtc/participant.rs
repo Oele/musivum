@@ -87,7 +87,8 @@
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146), beee7b0ea
 //   (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154), 2ff5c83ec
-//   (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166).
+//   (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166), 5713a57a6
+//   (livekit/livekit#5275).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -112,9 +113,9 @@ use super::{
     ParticipantDataBlobParams, RtcpFeedbackConfig, SubscribePacer, SubscriptionManager,
     SubscriptionManagerParams, TransportManager, TransportManagerParams, UpDataTrackManager,
     UpDataTrackManagerParams, UpTrackManager, UpTrackManagerParams, WebRtcConfig,
-    bytes_track_id_for_participant_id, is_codec_enabled, logger_with_track, recover_async,
-    select_alternative_audio_codec, select_alternative_video_codec, stream_from_track_source,
-    to_proto_track_kind,
+    bytes_track_id_for_participant_id, codec_priority, is_codec_enabled, logger_with_track,
+    recover_async, select_alternative_audio_codec, select_alternative_video_codec,
+    stream_from_track_source, to_proto_track_kind,
 };
 use crate::config;
 use crate::go::atomic;
@@ -3777,9 +3778,10 @@ impl ParticipantImpl {
         &self,
         pt: &mut PendingTracks,
         track_id: &livekit::TrackId,
+        extra_cids: &[&str],
     ) {
         let mut released: Option<livekit::TrackInfo> = None;
-        let mut released_cids: Vec<String> = Vec::new();
+        let mut released_cids: Vec<String> = extra_cids.iter().map(|c| c.to_string()).collect();
         pt.pending_tracks.retain(|cid, pti| {
             let mut remaining = Vec::with_capacity(pti.track_infos.len());
             for ti in pti.track_infos.drain(..) {
@@ -3817,6 +3819,51 @@ impl ParticipantImpl {
         } else {
             self.send_track_muted(track_id, true);
         }
+    }
+
+    // releasePendingTrackOnUnknownCodecLocked releases a pending track whose media arrived in a codec that
+    // its track info does not list, as it could never be forwarded. Must be called with pendingTracksLock held.
+    pub(super) fn release_pending_track_on_unknown_codec_locked(
+        &self,
+        pt: &mut PendingTracks,
+        signal_cid: &str,
+        ti: &livekit::TrackInfo,
+        webrtc_track_id: &str,
+        mime_type: &str,
+    ) -> bool {
+        if codec_priority(ti, mime_type) >= 0 {
+            return false;
+        }
+        // a replacement queued on the cid shares the track id, releasing would drop it too
+        if let Some(pti) = pt.pending_tracks.get(signal_cid)
+            && pti.track_infos.len() > 1
+        {
+            warnw!(
+                self.pub_logger,
+                "not releasing pending track with a queued replacement, received codec is not in track info", nil,
+                "trackID" => ti.sid,
+                "mime" => mime_type,
+                "trackInfo" => ti,
+            );
+            return false;
+        }
+
+        warnw!(
+            self.pub_logger,
+            "releasing pending track, received codec is not in track info", nil,
+            "trackID" => ti.sid,
+            "webrtcTrackID" => webrtc_track_id,
+            "mime" => mime_type,
+            "trackInfo" => ti,
+        );
+        // later layers of this webrtc track must not claim another pending track, a new request
+        // for the track clears the webrtc track id along with its other cids
+        self.release_pending_track_locked(
+            pt,
+            &livekit::TrackId::from(ti.sid.as_str()),
+            &[webrtc_track_id],
+        );
+        true
     }
 
     fn add_pending_track(&self, req: &livekit::AddTrackRequest) -> Option<livekit::TrackInfo> {
@@ -3865,7 +3912,7 @@ impl ParticipantImpl {
             // a client can abandon a publish without any signal the server acts on,
             // so before rejecting, release pending tracks the supervisor reports as timed out
             for track_id in supervisor.timed_out_publications() {
-                self.release_pending_track_locked(&mut pt, &track_id);
+                self.release_pending_track_locked(&mut pt, &track_id, &[]);
             }
         }
 
@@ -4392,6 +4439,19 @@ impl ParticipantImpl {
                         );
                         return (None, false, false, rids_from_sdp);
                     }
+                }
+
+                if !is_migrated
+                    && self.release_pending_track_on_unknown_codec_locked(
+                        &mut pt,
+                        &signal_cid,
+                        &ti,
+                        &track.id(),
+                        &track.codec().mime_type,
+                    )
+                {
+                    drop(pt);
+                    return (None, false, false, rids_from_sdp);
                 }
 
                 ti.mime_type = track.codec().mime_type.clone();
