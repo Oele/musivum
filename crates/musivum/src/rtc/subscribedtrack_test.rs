@@ -1,4 +1,6 @@
-// New for musivum: upstream has no test of subscribedtrack.go.
+// New for musivum: upstream has no test of subscribedtrack.go at v1.13.11. The last test of
+// this file is upstream's own, from the subscribedtrack_test.go it added after v1.13.11
+// (7da670eef, livekit/livekit#5126).
 //
 // The steps of these tests were also run against the Go original (see the top of
 // wrappedreceiver_test.rs, which also has the helpers used here). Where a test says "the
@@ -605,4 +607,54 @@ async fn subscribed_track_chooses_its_first_settings_when_it_is_bound() {
         "bound=false is-muted=false binds=[track not bound] muted=false pubmuted=false max=-1/3",
         line(&e, &binds)
     );
+}
+
+// Upstream's `TestSubscribedTrackConcurrentSettings`, from the subscribedtrack_test.go it
+// added after v1.13.11 (7da670eef, livekit/livekit#5126; copyright 2026 LiveKit, Inc.,
+// Apache License 2.0), translated from Go to Rust. The original makes the struct by hand
+// around a VP8 down track, with a debouncer that runs at once; here it is the video
+// subscription of `new_sub`, and the settings are applied at once (`isImmediate`) as there.
+// The goroutines are blocking tasks. What the original guards against is a data race that
+// `go test -race` reports; `apply_settings` here has always computed from a copy taken under
+// the lock, so this test cannot fail on it: it shows that concurrent updates end unmuted.
+//
+// applySettings computes video layers from the settings outside settingsLock,
+// so it must not read t.settings while UpdateSubscriberSettings replaces it.
+// The data race this guards against is reported by `go test -race`.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscribed_track_concurrent_settings() {
+    let m = new_sub(livekit::TrackType::Video, false, false, false);
+    let st = m.st.clone();
+
+    let mut wg = Vec::new();
+    for i in 0..4u32 {
+        wg.push(tokio::task::spawn_blocking({
+            let st = st.clone();
+            move || {
+                for j in 0..200u32 {
+                    st.update_subscriber_settings(
+                        &settings(|s| {
+                            s.width = 100 + i * 200 + j;
+                            s.height = 100 + j;
+                            s.fps = 1 + j % 30;
+                        }),
+                        true,
+                    );
+                }
+            }
+        }));
+        wg.push(tokio::task::spawn_blocking({
+            let st = st.clone();
+            move || {
+                for _ in 0..200 {
+                    st.update_video_layer();
+                }
+            }
+        }));
+    }
+    for g in wg {
+        g.await.unwrap();
+    }
+
+    assert!(!st.is_muted());
 }

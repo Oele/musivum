@@ -23,9 +23,9 @@
 //   `OnceLock`, set before `new` returns.
 // - `for _, c := range codecs { c.RTCPFeedback = rtcpFeedback }` of the original writes to
 //   a copy of each codec and changes nothing; it is a comment here.
-// - `applySettings` reads the settings without the lock between its two locked parts
-//   upstream. Here it takes a copy of them in the first part, computes the layers from the
-//   copy, and reads `disabled` again in the second.
+// - `applySettings` takes a copy of the settings in its first locked part, computes the
+//   layers from the copy, and reads `disabled` again in the second. v1.13.11 read the
+//   settings without the lock between the two parts; upstream does as here since 7da670eef.
 // - `onClose` and `onSubscribeStreamStarted` (`atomic.Value` upstream) are behind a lock
 //   each. `on_close(None)` takes the callback away; upstream a nil function would be stored
 //   and called.
@@ -33,7 +33,8 @@
 //   after the call on the telemetry listener, which only feeds it.
 // - A callback that is given an identifier gets it by reference; one that is shared with
 //   the media track's subscriptions is an `Arc`.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 7da670eef
+//   (livekit/livekit#5126).
 
 use std::sync::{Arc, OnceLock, Weak};
 
