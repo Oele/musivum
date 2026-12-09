@@ -4,19 +4,24 @@
 // messages of their assertions. Upstream added this file after v1.13.11, with the fix it
 // tests. `p.params.EnableDataTracks = true`, set after the participant is made upstream, is
 // an option of `new_participant_for_test_with_opts` (participant_internal_test.rs), which
-// makes the participant of `newParticipantForTest` here.
-// Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163).
+// makes the participant of `newParticipantForTest` here. The room of a test is that of
+// room_test.rs.
+// Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163), 6c88c9860
+// (livekit/livekit#5246).
 
 use super::*;
 use crate::rtc::participant::participant_internal_test::{
     ParticipantOpts, fake_sink, new_participant_for_test_with_opts, signal_response,
 };
 use crate::rtc::participant_data_blob_handler::participant_data_blob_handler_test::last_request_response;
+use crate::rtc::room::room_test::{TestRoomOpts, ice_servers_for_room, new_room_with_participants};
+use crate::rtc::{ParticipantOptions, Room};
+use crate::testutils::eventually_async;
 
-// newParticipantForTest("test") with p.params.EnableDataTracks = true
-fn new_data_track_participant_for_test() -> Arc<ParticipantImpl> {
+// newParticipantForTest(identity) with p.params.EnableDataTracks = true
+fn new_data_track_participant_for_test(identity: &str) -> Arc<ParticipantImpl> {
     new_participant_for_test_with_opts(
-        "test",
+        identity,
         Some(ParticipantOpts {
             enable_data_tracks: true,
             ..Default::default()
@@ -32,7 +37,7 @@ async fn test_unpublish_data_track_rejects_invalid_handle() {
         ("first out-of-range handle", 65536),
         ("maximum uint32 handle", !0u32),
     ] {
-        let p = new_data_track_participant_for_test();
+        let p = new_data_track_participant_for_test("test");
         let sink = fake_sink(&p);
 
         p.handle_publish_data_track_request(&livekit::PublishDataTrackRequest {
@@ -80,7 +85,7 @@ async fn test_unpublish_data_track_rejects_invalid_handle() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_publish_data_track_rejects_invalid_handle() {
     for handle in [0, 65536, 65537, !0u32] {
-        let p = new_data_track_participant_for_test();
+        let p = new_data_track_participant_for_test("test");
         let sink = fake_sink(&p);
 
         p.handle_publish_data_track_request(&livekit::PublishDataTrackRequest {
@@ -108,7 +113,7 @@ async fn test_publish_data_track_rejects_invalid_handle() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_data_track_valid_handles() {
     for handle in [1, 32768, 65535u32] {
-        let p = new_data_track_participant_for_test();
+        let p = new_data_track_participant_for_test("test");
         let sink = fake_sink(&p);
 
         p.handle_publish_data_track_request(&livekit::PublishDataTrackRequest {
@@ -152,5 +157,87 @@ async fn test_data_track_valid_handles() {
             ),
             "{handle}"
         );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_track_removed_from_room_when_publisher_closes() {
+    type Close = fn(&Room, &Arc<ParticipantImpl>);
+    let tests: [(&str, Close); 2] = [
+        ("room removes participant", |rm, p| {
+            rm.remove_participant(
+                &p.identity(),
+                &p.id(),
+                types::ParticipantCloseReason::ServiceRequestRemoveParticipant,
+            );
+        }),
+        // as on a peer connection disconnect timeout or a full reconnect, the room removes
+        // the participant after it is closed
+        ("participant closes itself", |_rm, p| {
+            let _ = p.close(
+                true,
+                types::ParticipantCloseReason::PeerConnectionDisconnected,
+                false,
+            );
+        }),
+    ];
+    for (name, close) in tests {
+        let rm = new_room_with_participants(TestRoomOpts {
+            num: 0,
+            ..Default::default()
+        });
+        let p = new_data_track_participant_for_test("pub");
+        p.set_listener(Some(rm.local_participant_listener()));
+        assert_eq!(
+            Ok(()),
+            rm.join(
+                p.clone(),
+                None,
+                Some(ParticipantOptions::default()),
+                &ice_servers_for_room()
+            ),
+            "{name}"
+        );
+
+        p.handle_publish_data_track_request(&livekit::PublishDataTrackRequest {
+            pub_handle: 1,
+            name: "test-track".to_string(),
+            ..Default::default()
+        });
+        let dt = p.up_data_track_manager.get_published_data_track(1);
+        assert!(dt.is_some(), "{name}");
+        let dt = dt.unwrap();
+        assert!(
+            rm.track_manager.get_data_track_info(&dt.id()).is_some(),
+            "{name}"
+        );
+
+        // subscribers learn of the removal through this notifier
+        let removed = Arc::new(crate::go::atomic::Bool::default());
+        rm.track_manager
+            .get_or_create_track_remove_notifier(&dt.id())
+            .add_observer("sub", {
+                let removed = removed.clone();
+                move || removed.store(true)
+            });
+
+        close(&rm, &p);
+
+        eventually_async(
+            || rm.get_participant(&"pub".into()).is_none(),
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(10),
+        )
+        .await;
+        assert!(
+            rm.track_manager.get_data_track_info(&dt.id()).is_none(),
+            "{name}: data track left in the room"
+        );
+        eventually_async(
+            || removed.load(),
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(10),
+        )
+        .await; // subscribers not notified of the removal
     }
 }

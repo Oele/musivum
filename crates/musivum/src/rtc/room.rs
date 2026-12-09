@@ -160,7 +160,7 @@ pub struct Room {
     server_info: livekit::ServerInfo,
     telemetry: Arc<dyn telemetry::TelemetryService>,
     // Not here: `egressLauncher`, egress is not ported.
-    track_manager: RoomTrackManager,
+    pub(super) track_manager: RoomTrackManager,
     // Not here: `agentDispatches`, `agentClient` and `agentStore`, agents are not ported.
     buffer_factory: buffer::FactoryOfBufferFactory,
 
@@ -2904,4 +2904,4 @@ fn to_participants(lps: Vec<Arc<dyn types::LocalParticipant>>) -> Vec<Arc<dyn ty
 
 #[cfg(test)]
 #[path = "room_test.rs"]
-mod room_test;
+pub(super) mod room_test;

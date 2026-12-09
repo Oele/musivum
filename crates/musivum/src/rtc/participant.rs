@@ -681,7 +681,7 @@ impl ParticipantImpl {
             .expect("a participant whose method is called is held")
     }
 
-    fn set_listener(&self, listener: Option<Arc<dyn types::LocalParticipantListener>>) {
+    pub(super) fn set_listener(&self, listener: Option<Arc<dyn types::LocalParticipantListener>>) {
         *self.participant_listener.write() = listener;
     }
 

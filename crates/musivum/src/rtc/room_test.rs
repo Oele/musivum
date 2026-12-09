@@ -39,7 +39,7 @@ const NUM_PARTICIPANTS: usize = 3;
 const DEFAULT_DELAY: StdDuration = StdDuration::from_millis(10);
 const AUDIO_UPDATE_INTERVAL: u32 = 25;
 
-fn ice_servers_for_room() -> Vec<livekit::IceServer> {
+pub(in crate::rtc) fn ice_servers_for_room() -> Vec<livekit::IceServer> {
     vec![livekit::IceServer {
         urls: vec!["stun:stun.l.google.com:19302".to_string()],
         ..Default::default()
@@ -1151,15 +1151,15 @@ async fn test_room_update() {
 }
 
 #[derive(Default)]
-struct TestRoomOpts {
-    num: usize,
-    num_hidden: usize,
-    protocol: i32,
-    audio_smooth_intervals: u32,
+pub(in crate::rtc) struct TestRoomOpts {
+    pub(in crate::rtc) num: usize,
+    pub(in crate::rtc) num_hidden: usize,
+    pub(in crate::rtc) protocol: i32,
+    pub(in crate::rtc) audio_smooth_intervals: u32,
 }
 
 // The room of a test, closed when the test is done with it: `t.Cleanup(rm.Close)`.
-struct TestRoom(Arc<Room>);
+pub(in crate::rtc) struct TestRoom(Arc<Room>);
 
 impl Deref for TestRoom {
     type Target = Arc<Room>;
@@ -1193,7 +1193,7 @@ fn web_rtc_config() -> WebRtcConfig {
     CONFIG.clone()
 }
 
-fn new_room_with_participants(opts: TestRoomOpts) -> TestRoom {
+pub(in crate::rtc) fn new_room_with_participants(opts: TestRoomOpts) -> TestRoom {
     // Not here: the fake key provider and the webhook notifier, which upstream builds the
     // telemetry service from: see the header.
     let rm = TestRoom(Room::new(
