@@ -54,7 +54,8 @@
 //   subscribed).
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
-//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196).
+//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 788c418d0
+//   (livekit/livekit#5249).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -1554,23 +1555,35 @@ impl SubscriptionManager {
                 return Err(err);
             }
         };
+        // the `defer` of the original, written out at each return from here on
+        let mut deferred_on_close = None;
         // subTrack could be nil if already subscribed
         if let Some(data_down_track) = data_down_track {
-            if let Some(m) = self.this.upgrade() {
+            // Install the close callback after both the downtrack and publisher mark.
+            // OnClose also delivers an earlier close synchronously, so it must run
+            // after installation even when a permission recheck returns an error.
+            let on_close = {
+                let data_down_track = data_down_track.clone();
+                let m = self.this.upgrade();
                 let sub = sub.clone();
                 // held until the track has closed, see the header
                 let participant = participant.clone();
-                data_down_track.on_close(Some(Box::new(move || {
-                    let _participant = &participant;
-                    m.handle_data_down_track_close(&sub);
-                })));
-            }
+                move || {
+                    if let Some(m) = m {
+                        data_down_track.on_close(Some(Box::new(move || {
+                            let _participant = &participant;
+                            m.handle_data_down_track_close(&sub);
+                        })));
+                    }
+                }
+            };
             sub.set_data_down_track(Some(data_down_track));
 
             // a canSubscribe revoke only removes recorded subscriptions, so one that landed while
             // this subscribe was in flight missed it; now that it is recorded, check again
             if !participant.can_subscribe() {
                 data_track.remove_subscriber(&participant.id());
+                on_close();
                 return Err(Error::NoSubscribePermission);
             }
             // same for the publisher revoking this track's permission, which only removes
@@ -1583,12 +1596,17 @@ impl SubscriptionManager {
                 && !res.has_permission
             {
                 data_track.remove_subscriber(&participant.id());
+                on_close();
                 return Err(Error::NoTrackPermission);
             }
             debugw!(sub.logger, "subscribed to data track");
+            deferred_on_close = Some(on_close);
         }
 
         self.mark_subscribed_to(&sub.get_publisher_id(), track_id);
+        if let Some(on_close) = deferred_on_close {
+            on_close();
+        }
         Ok(())
     }
 

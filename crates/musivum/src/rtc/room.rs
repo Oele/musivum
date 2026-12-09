@@ -2905,3 +2905,7 @@ fn to_participants(lps: Vec<Arc<dyn types::LocalParticipant>>) -> Vec<Arc<dyn ty
 #[cfg(test)]
 #[path = "room_test.rs"]
 pub(super) mod room_test;
+
+#[cfg(test)]
+#[path = "room_datatrack_test.rs"]
+mod room_datatrack_test;
