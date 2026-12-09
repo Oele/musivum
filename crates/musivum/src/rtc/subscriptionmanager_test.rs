@@ -26,7 +26,7 @@
 //   call.
 // - The goroutines of `TestConcurrentFirstSubscribe` are tasks that start together.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
-//   (livekit/livekit#5177).
+//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196).
 
 use std::sync::LazyLock;
 
@@ -1382,6 +1382,76 @@ async fn test_subscribe_revoked_in_flight() {
         assert!(s.is_desired(), "{name}");
         assert!(s.needs_subscribe(), "{name}");
         assert_eq!(1, track.add_subscriber_call_count(), "{name}");
+    }
+
+    // the publisher revoking the data track's permission only removes subscribers already
+    // recorded on the track, the same blind spot as a canSubscribe revoke
+    {
+        let name = "data track permission";
+        let sm = new_test_subscription_manager();
+
+        let resolver = new_test_data_track_resolver(true, true, "pub", "pubID");
+        sm.set_data_track_resolver({
+            let resolver = resolver.clone();
+            move |sub, track_id| resolver.resolve(sub, track_id)
+        });
+        // `addSubscriber := resolver.dataTrack.AddSubscriberStub`: a fake has no getter for its
+        // stub, so what the test resolver's stub does is written out again here; it keeps the
+        // data down track it makes (weakly: the data track keeps the stub, and the data down
+        // track holds the data track), which the original gets back from the result
+        let ddt: Arc<Mutex<Weak<FakeDataDownTrack>>> = Arc::default();
+        resolver.data_track.add_subscriber_calls({
+            // the fake keeps its stubs, and a stub that held the resolver would keep it alive
+            let resolver = Arc::downgrade(&resolver);
+            let ddt = ddt.clone();
+            move |_sub| {
+                let resolver = resolver.upgrade().unwrap();
+                // revoked once the subscribe is past its permission check
+                resolver.set_has_permission(false);
+                let dt = new_fake_data_down_track();
+                dt.publish_data_track_returns(Some(
+                    resolver.data_track.clone() as Arc<dyn DataTrack>
+                ));
+                *ddt.lock() = Arc::downgrade(&dt);
+                Ok(Some(dt as Arc<dyn DataDownTrack>))
+            }
+        });
+
+        sm.subscribe_to_data_track(&"track".into());
+        eventually_async(
+            || resolver.data_track.remove_subscriber_call_count() == 1,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // the subscriber should be removed
+
+        assert_eq!(
+            sm.participant.id(),
+            resolver.data_track.remove_subscriber_args_for_call(0),
+            "{name}"
+        );
+        assert!(sm.get_subscribed_participants().is_empty(), "{name}");
+
+        // the real RemoveSubscriber closes the data down track; the reconcile that follows
+        // records the denial, tells the client and keeps waiting without adding it again
+        let on_close = data_down_track_on_close_args_for_call(&ddt.lock().upgrade().unwrap(), 0);
+        on_close.unwrap()();
+        // granted by the first subscribe, denied by this one
+        let p = &sm.participant;
+        eventually_async(
+            || p.send_subscription_permission_update_call_count() == 2,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // the client should be told about the denial
+        let (_, _, allowed) = p.send_subscription_permission_update_args_for_call(1);
+        assert!(!allowed, "{name}");
+
+        let s = sm.data_track_subscription("track");
+        assert!(!s.get_has_permission(), "{name}");
+        assert!(s.is_desired(), "{name}");
+        assert!(s.needs_subscribe(), "{name}");
+        assert_eq!(1, resolver.data_track.add_subscriber_call_count(), "{name}");
     }
 }
 

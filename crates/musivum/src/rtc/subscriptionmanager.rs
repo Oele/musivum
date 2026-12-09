@@ -54,7 +54,7 @@
 //   subscribed).
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
-//   (livekit/livekit#5177).
+//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -1572,6 +1572,18 @@ impl SubscriptionManager {
             if !participant.can_subscribe() {
                 data_track.remove_subscriber(&participant.id());
                 return Err(Error::NoSubscribePermission);
+            }
+            // same for the publisher revoking this track's permission, which only removes
+            // subscribers already recorded on the track
+            let res = (self.params.data_track_resolver)(participant.clone(), track_id);
+            if res
+                .data_track
+                .as_ref()
+                .is_some_and(|t| Arc::ptr_eq(t, &data_track))
+                && !res.has_permission
+            {
+                data_track.remove_subscriber(&participant.id());
+                return Err(Error::NoTrackPermission);
             }
             debugw!(sub.logger, "subscribed to data track");
         }
