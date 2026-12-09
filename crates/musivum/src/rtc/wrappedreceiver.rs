@@ -28,7 +28,7 @@
 //   receiver are held by it until the upgrade hands them on or they are deleted, as a real
 //   receiver holds its down tracks.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 1d0bae0f7
-// (livekit/livekit#5213).
+// (livekit/livekit#5213), baf98cc56 (livekit/livekit#5218).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
@@ -394,11 +394,14 @@ impl DummyReceiver {
     }
 
     pub fn upgrade(&self, receiver: Arc<dyn sfu::TrackReceiver>) {
+        // publish the receiver under downTrackLock: a DeleteDownTrack that saw it before the
+        // pending down tracks moved would delete from the receiver, not the pending map, and
+        // the move below would then register the deleted down track on the receiver
+        let mut down_tracks = self.down_track_lock.lock();
         if self.receiver.set(receiver.clone()).is_err() {
             return;
         }
 
-        let mut down_tracks = self.down_track_lock.lock();
         for t in down_tracks.down_tracks.values() {
             let _ = receiver.add_down_track(t.clone());
         }
@@ -712,9 +715,11 @@ impl DummyRedReceiver {
         } else {
             receiver.get_primary_receiver_for_red()
         };
+        // same as DummyReceiver.Upgrade, publish under downTrackLock so that a concurrent
+        // DeleteDownTrack can't miss a down track that is about to move
+        let mut down_tracks = self.down_track_lock.lock();
         self.red_receiver.store(red_receiver.clone());
 
-        let mut down_tracks = self.down_track_lock.lock();
         for t in down_tracks.values() {
             let _ = red_receiver.add_down_track(t.clone());
         }

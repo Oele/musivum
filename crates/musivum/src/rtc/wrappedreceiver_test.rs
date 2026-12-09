@@ -1,6 +1,7 @@
-// New for musivum: upstream has no test of wrappedreceiver.go at v1.13.11. The last test of
-// this file is upstream's own, from the wrappedreceiver_test.go it added after v1.13.11
-// (8eb162f10, livekit/livekit#5117; copyright 2026 LiveKit, Inc., Apache License 2.0).
+// New for musivum: upstream has no test of wrappedreceiver.go at v1.13.11. The tests from
+// `test_wrapped_receiver_bindable_codecs` on are upstream's own, from the
+// wrappedreceiver_test.go it added after v1.13.11 (copyright 2026 LiveKit, Inc., Apache
+// License 2.0), with 8eb162f10 (livekit/livekit#5117) and baf98cc56 (livekit/livekit#5218).
 //
 // The steps of these tests were also run against the Go original (a test laid over
 // `pkg/rtc`, with upstream's `typesfakes` and `sfufakes`), which printed a line after each
@@ -990,4 +991,193 @@ fn test_wrapped_receiver_bindable_codecs() {
         }
         assert_eq!(c.want, got, "{}", c.name);
     }
+}
+
+fn down_track_for(subscriber_id: &str) -> Arc<FakeTrackSender> {
+    let down_track = Arc::new(FakeTrackSender::default());
+    down_track.subscriber_id_returns(subscriber_id.into());
+    down_track
+}
+
+type DownTracksFn = Box<dyn Fn() -> Vec<livekit::ParticipantId> + Send + Sync>;
+
+// downTrackRecorder is a receiver that keeps the down tracks added to it and not deleted.
+fn down_track_recorder() -> (Arc<FakeTrackReceiver>, DownTracksFn) {
+    let down_tracks = Arc::new(Mutex::new(HashMap::<livekit::ParticipantId, bool>::new()));
+    let r = Arc::new(FakeTrackReceiver::default());
+    r.add_down_track_stub({
+        let down_tracks = down_tracks.clone();
+        move |t: Arc<dyn sfu::TrackSender>| {
+            down_tracks.lock().insert(t.subscriber_id(), true);
+            Ok(())
+        }
+    });
+    r.delete_down_track_stub({
+        let down_tracks = down_tracks.clone();
+        move |subscriber_id: &livekit::ParticipantId| {
+            down_tracks.lock().remove(subscriber_id);
+        }
+    });
+    (
+        r,
+        Box::new(move || {
+            let mut keys: Vec<_> = down_tracks.lock().keys().cloned().collect();
+            keys.sort();
+            keys
+        }),
+    )
+}
+
+// Upgrade hands everything the dummy receiver collected to the real receiver, and a
+// second Upgrade changes nothing and leaves the dummy receiver usable.
+//
+// Upstream's `TestDummyReceiverUpgrade`, from wrappedreceiver_test.go after v1.13.11
+// (baf98cc56, livekit/livekit#5218), translated from Go to Rust. The goroutine that must not
+// block is a thread, waited for up to the same five seconds.
+#[test]
+fn test_dummy_receiver_upgrade() {
+    let vp8 = webrtc::RtpCodecParameters {
+        rtp_codec_capability: webrtc::RtpCodecCapability {
+            mime_type: mime::MimeType::Vp8.to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let d = DummyReceiver::new(
+        Arc::new(livekit::TrackInfo {
+            sid: "TR_dummy".to_string(),
+            ..Default::default()
+        }),
+        "stream",
+        vp8,
+        &[],
+    );
+    let (primary_for_red, red) = (d.get_primary_receiver_for_red(), d.get_red_receiver());
+
+    assert_eq!(Ok(()), d.add_down_track(down_track_for("PA_a")));
+    assert_eq!(Ok(()), d.add_down_track(down_track_for("PA_gone")));
+    d.delete_down_track(&"PA_gone".into());
+    assert_eq!(Ok(()), red.add_down_track(down_track_for("PA_red")));
+    assert_eq!(
+        Ok(()),
+        primary_for_red.add_down_track(down_track_for("PA_primary"))
+    );
+    d.add_on_ready(Box::new(|| {}));
+    d.add_on_codec_state_change(Box::new(|_, _| {}));
+    d.set_max_expected_spatial_layer(1);
+
+    let (receiver, down_tracks) = down_track_recorder();
+    let (red_receiver, red_down_tracks) = down_track_recorder();
+    let (primary_receiver, primary_down_tracks) = down_track_recorder();
+    receiver.get_red_receiver_returns(red_receiver);
+    receiver.get_primary_receiver_for_red_returns(primary_receiver);
+    d.upgrade(receiver.clone());
+
+    assert!(same_receiver(&d.receiver().unwrap(), &receiver));
+    assert_eq!(vec![livekit::ParticipantId::from("PA_a")], down_tracks());
+    assert_eq!(
+        vec![livekit::ParticipantId::from("PA_red")],
+        red_down_tracks()
+    );
+    assert_eq!(
+        vec![livekit::ParticipantId::from("PA_primary")],
+        primary_down_tracks()
+    );
+    assert_eq!(1, receiver.add_on_ready_call_count());
+    assert_eq!(1, receiver.add_on_codec_state_change_call_count());
+    assert_eq!(1, receiver.set_max_expected_spatial_layer_call_count());
+    assert_eq!(1, receiver.set_max_expected_spatial_layer_args_for_call(0));
+
+    let (other, other_down_tracks) = down_track_recorder();
+    d.upgrade(other.clone());
+    assert!(same_receiver(&d.receiver().unwrap(), &receiver));
+
+    let (done_tx, done) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn({
+        let d = d.clone();
+        move || {
+            // defer close(done)
+            let _done = done_tx;
+            let _ = d.add_down_track(down_track_for("PA_b"));
+            d.delete_down_track(&"PA_a".into());
+            let _ = d.get_down_tracks();
+        }
+    });
+    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+        done.recv_timeout(StdDuration::from_secs(5))
+    {
+        panic!("dummy receiver blocked after a second Upgrade")
+    }
+    assert_eq!(vec![livekit::ParticipantId::from("PA_b")], down_tracks());
+    assert!(other_down_tracks().is_empty());
+    assert_eq!(0, other.add_on_ready_call_count());
+}
+
+// A down track deleted while the dummy receiver is upgraded must not end up on the
+// real receiver. The race window is short, so it is run many times.
+//
+// Upstream's `TestDummyReceiverUpgradeRacingDeleteDownTrack`, from wrappedreceiver_test.go
+// after v1.13.11 (baf98cc56, livekit/livekit#5218), translated from Go to Rust. The two
+// goroutines are scoped threads that a barrier starts together with the test's own thread,
+// where the original closes a channel they wait on.
+#[test]
+fn test_dummy_receiver_upgrade_racing_delete_down_track() {
+    let subscriber_id = livekit::ParticipantId::from("PA_sub");
+    let vp8 = webrtc::RtpCodecParameters {
+        rtp_codec_capability: webrtc::RtpCodecCapability {
+            mime_type: mime::MimeType::Vp8.to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let run = |name: &str, red: bool| {
+        for i in 0..20000 {
+            let d = DummyReceiver::new(
+                Arc::new(livekit::TrackInfo {
+                    sid: "TR_dummy".to_string(),
+                    ..Default::default()
+                }),
+                "stream",
+                vp8.clone(),
+                &[],
+            );
+            let mut pending: Arc<dyn TrackReceiver> = d.clone();
+            if red {
+                pending = d.get_red_receiver();
+            }
+            assert_eq!(
+                Ok(()),
+                pending.add_down_track(down_track_for(subscriber_id.as_str()))
+            );
+
+            let (receiver, mut down_tracks) = down_track_recorder();
+            if red {
+                let (red_receiver, red_down_tracks) = down_track_recorder();
+                receiver.get_red_receiver_returns(red_receiver);
+                down_tracks = red_down_tracks;
+            }
+
+            let start = std::sync::Barrier::new(3);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    start.wait();
+                    d.upgrade(receiver.clone());
+                });
+                s.spawn(|| {
+                    start.wait();
+                    pending.delete_down_track(&subscriber_id);
+                });
+                start.wait();
+            });
+
+            assert!(
+                down_tracks().is_empty(),
+                "{name}: deleted down track registered on the receiver, iteration {i}"
+            );
+        }
+    };
+
+    run("receiver", false);
+    run("red", true);
 }
