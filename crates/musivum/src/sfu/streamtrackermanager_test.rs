@@ -1,7 +1,9 @@
 // New for musivum: the original has no test of this file. What is expected in these tests is
 // what the original does at the same steps: a Go test that takes them, laid over `pkg/sfu` at
 // the pin with `go test -overlay`, printed the events and the states, and its lines are the
-// texts here (which is why they are written the way Go writes slices).
+// texts here (which is why they are written the way Go writes slices). The steps of
+// `layers_of_a_simulcast_track_come_and_go` from "track info with layer 0" to "muted" are
+// upstream's after 7352c1d67 (livekit/livekit#5191), worked out from that change.
 
 use std::fmt::Display;
 
@@ -683,34 +685,35 @@ async fn layers_of_a_simulcast_track_come_and_go() {
     );
 
     // the track info's layers lower what is expected, and do not raise it; and a track info
-    // that is not muted resets every tracker
+    // that is not muted leaves trackers that are not paused as they are (upstream since
+    // 7352c1d67, livekit/livekit#5191: at v1.13.11 it reset every tracker)
     s.update_track_info(Some(&video_track_info("video/vp8", unused, &[0], false)));
     step(
         "track info with layer 0",
         &r,
-        &["available [1]", "available []", "max-available -1"],
-        "available [] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [stopped stopped stopped] maxPublished 2 maxExpected 0 maxTemporalSeen -1 distance 0",
+        &[],
+        "available [0 1] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [active active stopped] maxPublished 2 maxExpected 0 maxTemporalSeen -1 distance 0",
     );
     s.update_track_info(Some(&ti));
     step(
         "track info with three layers",
         &r,
         &[],
-        "available [] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [stopped stopped stopped] maxPublished 2 maxExpected 0 maxTemporalSeen -1 distance 0",
+        "available [0 1] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [active active stopped] maxPublished 2 maxExpected 0 maxTemporalSeen -1 distance 0",
     );
     s.update_track_info(None);
     step(
         "no track info",
         &r,
         &[],
-        "available [] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [stopped stopped stopped] maxPublished 2 maxExpected -1 maxTemporalSeen -1 distance 0",
+        "available [0 1] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [active active stopped] maxPublished 2 maxExpected -1 maxTemporalSeen -1 distance 0",
     );
     s.update_track_info(Some(&ti));
     step(
         "track info with three layers",
         &r,
         &[],
-        "available [] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [stopped stopped stopped] maxPublished 2 maxExpected -1 maxTemporalSeen -1 distance 0",
+        "available [0 1] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [active active stopped] maxPublished 2 maxExpected -1 maxTemporalSeen -1 distance 0",
     );
 
     // muted
@@ -719,7 +722,7 @@ async fn layers_of_a_simulcast_track_come_and_go() {
     step(
         "muted",
         &r,
-        &[],
+        &["available [1]", "available []", "max-available -1"],
         "available [] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [stopped stopped stopped] maxPublished 2 maxExpected -1 maxTemporalSeen -1 distance 0",
     );
     packet(&t0);

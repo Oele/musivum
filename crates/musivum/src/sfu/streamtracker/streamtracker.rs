@@ -11,7 +11,8 @@
 // use, as the original does on the nil interface; the two callbacks, fields that the
 // original writes without the lock, have a lock of their own; `bitrate_temporal_cumulative`
 // returns a `Vec`. The tests at the end are new: the original tests this file only through
-// `streamtracker_packet_test.go`.
+// `streamtracker_packet_test.go`. Has upstream's fixes after v1.13.11: 7352c1d67
+// (livekit/livekit#5191).
 
 use std::fmt;
 use std::sync::{Arc, Weak};
@@ -207,6 +208,9 @@ impl StreamTracker {
     pub fn set_paused(&self, paused: bool) {
         {
             let mut inner = self.inner.write();
+            if inner.paused == paused {
+                return;
+            }
             inner.paused = paused;
             if !paused {
                 self.reset_locked(&mut inner);

@@ -2,7 +2,8 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks of the one test, which runs
 // on the runtime as the trackers start worker tasks; `setStatusLocked`, which the original
-// calls without the lock, is called with it.
+// calls without the lock, is called with it. Has upstream's fixes after v1.13.11: 7352c1d67
+// (livekit/livekit#5191).
 
 use std::sync::Arc;
 
@@ -174,6 +175,67 @@ async fn test_stream_tracker() {
         tracker.set_paused(true);
         tracker.update_status();
         assert_eq!(StreamStatus::Stopped, tracker.status(), "{name}");
+
+        tracker.stop();
+    }
+
+    {
+        let name = "stays active when unpaused while not paused";
+        let callback_called = Arc::new(atomic::Uint32::new(0));
+        let tracker = new_stream_tracker_packet(5, 60, 500 * time::MILLISECOND);
+        tracker.start();
+        tracker.on_status_changed({
+            let callback_called = callback_called.clone();
+            move |_status| {
+                callback_called.inc();
+            }
+        });
+        tracker.observe(0, 20, 10, false, 0, None);
+        testutils::with_timeout_async(
+            || {
+                if tracker.status() == StreamStatus::Active {
+                    return String::new();
+                }
+
+                "first packet did not activate stream".to_string()
+            },
+            None,
+        )
+        .await;
+        assert_eq!(1u32, callback_called.load(), "{name}");
+
+        tracker.set_paused(false);
+        assert_eq!(
+            StreamStatus::Active,
+            tracker.status(),
+            "{name}: unpausing a tracker that is not paused must not reset it"
+        );
+        assert_eq!(1u32, callback_called.load(), "{name}");
+
+        tracker.stop();
+    }
+
+    {
+        let name = "resets when unpaused after pause";
+        let tracker = new_stream_tracker_packet(5, 60, 500 * time::MILLISECOND);
+        tracker.start();
+        tracker.set_paused(true);
+        tracker.observe(0, 20, 10, false, 0, None);
+        assert_eq!(StreamStatus::Stopped, tracker.status(), "{name}");
+
+        tracker.set_paused(false);
+        tracker.observe(0, 20, 10, false, 0, None);
+        testutils::with_timeout_async(
+            || {
+                if tracker.status() == StreamStatus::Active {
+                    return String::new();
+                }
+
+                "first packet after unpause did not activate stream".to_string()
+            },
+            None,
+        )
+        .await;
 
         tracker.stop();
     }
