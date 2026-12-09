@@ -8,7 +8,9 @@
 //! on the loopback interface), for five descriptions made up to reach what those two do not,
 //! and for fragments read from text. `testdata/reference_output_test.go` printed it, and says
 //! how it is run. The test here asks the port the same, in the same order, and expects the
-//! same lines.
+//! same lines. sdp.rs has `ExtractICECredential` as livekit/protocol has it since d88359424
+//! (livekit/protocol#2028), after the pin; the output was printed with that commit's change
+//! to sdp.go applied, which changes two of its lines ("conflicts" and "password").
 //!
 //! A description is parsed by pion there and by the WebRTC library here, and where a fragment
 //! is patched into a description, the result is marshalled by each: the lines agree on that

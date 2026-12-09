@@ -136,7 +136,7 @@ REF properties fragment: err=could not get bundle mid
 REF conflicts marshal_gives_the_text_back: true
 REF conflicts fingerprint: "" "" err=SetRemoteDescription called with multiple conflicting fingerprint
 REF conflicts dtls_role: server
-REF conflicts ice_credential: "" "" err=SetRemoteDescription called with multiple conflicting ice-ufrag values
+REF conflicts ice_credential: "a" "b" err=nil
 REF conflicts ip: "127.0.0.1"
 REF conflicts bundle_mid: "" false
 REF conflicts media 0 mid: "0"
@@ -157,7 +157,7 @@ REF conflicts fragment: err=could not get bundle mid
 REF password marshal_gives_the_text_back: true
 REF password fingerprint: "" "" err=SetRemoteDescription called with an invalid fingerprint
 REF password dtls_role: client
-REF password ice_credential: "" "" err=SetRemoteDescription called with multiple conflicting ice-pwd values
+REF password ice_credential: "a" "b" err=nil
 REF password ip: "::1"
 REF password bundle_mid: "1" true
 REF password media 0 mid: "0"

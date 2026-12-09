@@ -5,9 +5,10 @@
 // reference_output.txt, the expected values of ../reference_test.rs, which asks the port the
 // same.
 //
-// It runs inside a copy of livekit/protocol at the pin. From the root of the repository, or
-// of a git worktree of it (`reference` is in the main checkout), with the cap on memory and
-// time that docs/porting-guide.md asks for:
+// It runs inside a copy of livekit/protocol at the pin, with the change of d883594245dd
+// (livekit/protocol#2028, after the pin) to sdp/sdp.go applied to the copy before the run, as
+// sdp.rs has it. From the root of the repository, or of a git worktree of it (`reference` is
+// in the main checkout), with the cap on memory and time that docs/porting-guide.md asks for:
 //
 //	d=$PWD/crates/musivum/src/protocol/sdp/testdata
 //	m=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference/gomod

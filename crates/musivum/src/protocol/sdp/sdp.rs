@@ -12,7 +12,8 @@
 // description around it; the pointers of the fragments are `Option`s, and one that the
 // original dereferences without looking is made when it is not there; the fragments are
 // built as strings, not as bytes; a condition inside a case of a switch is the guard of
-// the match's arm where clippy asks for it.
+// the match's arm where clippy asks for it. Has upstream's fixes after
+// v1.53.1-0.20261023175527-46332a036e25: d88359424 (livekit/protocol#2028).
 
 use crate::webrtc::peerconnection::DtlsRole;
 use crate::webrtc::sdp;
@@ -166,45 +167,39 @@ pub fn extract_dtls_role(desc: &sdp::SessionDescription) -> DtlsRole {
     DtlsRole::Client
 }
 
+// ExtractICECredential returns the ICE credentials that pion applies: the session-level ones, else the ones of the
+// BUNDLE-tagged section, else of the first section. Other sections can carry other credentials, for example a
+// rejected section in an ICE restart offer.
 pub fn extract_ice_credential(desc: &sdp::SessionDescription) -> Result<(String, String), Error> {
-    let mut pwds: Vec<&str> = Vec::new();
-    let mut ufrags: Vec<&str> = Vec::new();
+    let mut ufrag = sdp::attribute(&desc.attributes, "ice-ufrag").unwrap_or("");
+    let mut pwd = sdp::attribute(&desc.attributes, "ice-pwd").unwrap_or("");
 
-    if let Some(ufrag) = sdp::attribute(&desc.attributes, "ice-ufrag") {
-        ufrags.push(ufrag);
-    }
-    if let Some(pwd) = sdp::attribute(&desc.attributes, "ice-pwd") {
-        pwds.push(pwd);
-    }
-
-    for m in &desc.media_descriptions {
-        if let Some(ufrag) = sdp::attribute(&m.attributes, "ice-ufrag") {
-            ufrags.push(ufrag);
-        }
-        if let Some(pwd) = sdp::attribute(&m.attributes, "ice-pwd") {
-            pwds.push(pwd);
+    if ufrag.is_empty()
+        && let Some(media) = ice_credential_media(desc)
+    {
+        let media_ufrag = sdp::attribute(&media.attributes, "ice-ufrag").unwrap_or("");
+        if !media_ufrag.is_empty() {
+            ufrag = media_ufrag;
+            pwd = sdp::attribute(&media.attributes, "ice-pwd").unwrap_or("");
         }
     }
 
-    if ufrags.is_empty() {
+    if ufrag.is_empty() {
         return Err(Error::SessionDescriptionMissingIceUfrag);
-    } else if pwds.is_empty() {
+    } else if pwd.is_empty() {
         return Err(Error::SessionDescriptionMissingIcePwd);
     }
 
-    for m in &ufrags {
-        if *m != ufrags[0] {
-            return Err(Error::SessionDescriptionConflictingIceUfrag);
-        }
-    }
+    Ok((ufrag.to_string(), pwd.to_string()))
+}
 
-    for m in &pwds {
-        if *m != pwds[0] {
-            return Err(Error::SessionDescriptionConflictingIcePwd);
-        }
-    }
-
-    Ok((ufrags[0].to_string(), pwds[0].to_string()))
+fn ice_credential_media(desc: &sdp::SessionDescription) -> Option<&sdp::MediaDescription> {
+    let bundle_mid = get_bundle_mid(desc);
+    desc.media_descriptions.iter().find(|media| {
+        bundle_mid
+            .as_deref()
+            .is_none_or(|bundle_mid| get_mid_value(media) == bundle_mid)
+    })
 }
 
 pub fn extract_stream_id(media: &sdp::MediaDescription) -> Option<String> {

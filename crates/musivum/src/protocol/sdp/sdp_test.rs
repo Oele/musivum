@@ -1,7 +1,8 @@
 // Ported from LiveKit's protocol, sdp/sdp_test.go at v1.53.1-0.20261023175527-46332a036e25.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the fuzz test runs its seeds, as `go test` does when
-// it is not asked to fuzz.
+// it is not asked to fuzz. Has upstream's fixes after v1.53.1-0.20261023175527-46332a036e25:
+// d88359424 (livekit/protocol#2028).
 
 use super::*;
 use crate::webrtc::peerconnection::{SdpType, SessionDescription};
@@ -56,6 +57,99 @@ fn test_sdp_util_functions() {
 
     let bundle_mid = get_bundle_mid(&parsed);
     assert_eq!(Some("0".to_string()), bundle_mid);
+}
+
+#[test]
+fn test_extract_ice_credential() {
+    const HEADER: &str = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+    let section = |port: &str, mid: &str, ufrag: &str, pwd: &str| -> String {
+        format!(
+            "m=audio {port} UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n\
+             a=ice-ufrag:{ufrag}\r\na=ice-pwd:{pwd}\r\na=mid:{mid}\r\na=rtpmap:111 opus/48000/2\r\n"
+        )
+    };
+
+    struct TestCase {
+        name: &'static str,
+        sdp: String,
+        expected_ufrag: &'static str,
+        expected_pwd: &'static str,
+        expected_err: Option<Error>,
+    }
+    let tests = [
+        TestCase {
+            // a browser gives a rejected section its own credentials in an ICE restart offer
+            name: "rejected section outside the bundle",
+            sdp: format!(
+                "{HEADER}a=group:BUNDLE 0 2\r\n{}{}{}",
+                section("9", "0", "new0", "newpwd0"),
+                section("0", "1", "rej1", "rejpwd1"),
+                section("9", "2", "new0", "newpwd0")
+            ),
+            expected_ufrag: "new0",
+            expected_pwd: "newpwd0",
+            expected_err: None,
+        },
+        TestCase {
+            name: "bundle-tagged section is not the first",
+            sdp: format!(
+                "{HEADER}a=group:BUNDLE 1 0\r\n{}{}",
+                section("9", "0", "other", "otherpwd"),
+                section("9", "1", "tagged", "taggedpwd")
+            ),
+            expected_ufrag: "tagged",
+            expected_pwd: "taggedpwd",
+            expected_err: None,
+        },
+        TestCase {
+            name: "session-level credentials",
+            sdp: format!(
+                "{HEADER}a=group:BUNDLE 0\r\na=ice-ufrag:session\r\na=ice-pwd:sessionpwd\r\n{}",
+                section("9", "0", "media", "mediapwd")
+            ),
+            expected_ufrag: "session",
+            expected_pwd: "sessionpwd",
+            expected_err: None,
+        },
+        TestCase {
+            name: "first section without bundle",
+            sdp: format!(
+                "{HEADER}{}{}",
+                section("9", "0", "first", "firstpwd"),
+                section("9", "1", "second", "secondpwd")
+            ),
+            expected_ufrag: "first",
+            expected_pwd: "firstpwd",
+            expected_err: None,
+        },
+        TestCase {
+            name: "bundle-tagged section without credentials",
+            sdp: format!(
+                "{HEADER}a=group:BUNDLE 1 0\r\n{}\
+                 m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=rtpmap:111 opus/48000/2\r\n",
+                section("9", "0", "other", "otherpwd")
+            ),
+            expected_ufrag: "",
+            expected_pwd: "",
+            expected_err: Some(Error::SessionDescriptionMissingIceUfrag),
+        },
+    ];
+
+    for tc in tests {
+        let parsed = SessionDescription {
+            r#type: SdpType::Offer,
+            sdp: tc.sdp,
+        }
+        .unmarshal()
+        .unwrap();
+
+        let result = extract_ice_credential(&parsed);
+        // the two strings Go returns next to an error are empty
+        let (ufrag, pwd) = result.clone().unwrap_or_default();
+        assert_eq!(tc.expected_err, result.err(), "{}", tc.name);
+        assert_eq!(tc.expected_ufrag, ufrag, "{}", tc.name);
+        assert_eq!(tc.expected_pwd, pwd, "{}", tc.name);
+    }
 }
 
 #[test]
