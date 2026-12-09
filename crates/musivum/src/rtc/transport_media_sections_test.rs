@@ -3,7 +3,10 @@
 // Changes: translated from Go to Rust. The client is a connection of musivum's layer on a
 // node of its own; `webrtc.NewTrackLocalStaticRTP` is `StaticTrack` here, a local track that
 // binds to the first codec of its MIME type it is offered, as pion's does. `t.Cleanup` is the
-// harness's `Drop`. The waits of the harness are on the runtime.
+// harness's `Drop`. The waits of the harness are on the runtime. `multiCodecTrack` embeds the
+// static track and hands its methods on to it; its `BindableCodecs` is the method of
+// `webrtc::TrackLocal` that stands for it (see `webrtc/track.rs`).
+// Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -34,7 +37,6 @@ struct HarnessState {
 
 struct MediaSectionsHarness {
     server: Arc<PcTransport>,
-    #[allow(dead_code)]
     handler: Arc<FakeHandler>,
     client: PeerConnection,
 
@@ -236,8 +238,13 @@ impl webrtc::TrackLocal for StaticTrack {
         self.stream_id.clone()
     }
 
+    // pion's: by the prefix of the MIME type
     fn kind(&self) -> RtpCodecType {
-        RtpCodecType::Video
+        if self.capability.mime_type.starts_with("audio/") {
+            RtpCodecType::Audio
+        } else {
+            RtpCodecType::Video
+        }
     }
 }
 
@@ -451,5 +458,174 @@ async fn test_media_sections_answer_echoes_offered_video_payload_types() {
             offered.get(pt),
             "answer payload type {pt} ({codec}) is not what the client offered"
         );
+    }
+}
+
+// multiCodecTrack exposes several upstream codecs, like a DownTrack before Bind.
+struct MultiCodecTrack {
+    track_local_static_rtp: Arc<StaticTrack>,
+    codecs: Vec<RtpCodecParameters>,
+}
+
+impl webrtc::TrackLocal for MultiCodecTrack {
+    // the methods of the embedded track
+
+    fn bind(&self, t: Arc<dyn TrackLocalContext>) -> Result<RtpCodecParameters, webrtc::Error> {
+        self.track_local_static_rtp.bind(t)
+    }
+
+    fn unbind(&self, t: Arc<dyn TrackLocalContext>) -> Result<(), webrtc::Error> {
+        self.track_local_static_rtp.unbind(t)
+    }
+
+    fn id(&self) -> String {
+        self.track_local_static_rtp.id()
+    }
+
+    fn rid(&self) -> String {
+        self.track_local_static_rtp.rid()
+    }
+
+    fn stream_id(&self) -> String {
+        self.track_local_static_rtp.stream_id()
+    }
+
+    fn kind(&self) -> RtpCodecType {
+        self.track_local_static_rtp.kind()
+    }
+
+    fn bindable_codecs(&self) -> Option<Vec<RtpCodecParameters>> {
+        Some(self.codecs.clone())
+    }
+}
+
+// A subscribed track is kept out of the answer only when the client offers none of
+// its upstream codecs. A later upstream codec that the client offers keeps it.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_suppress_codec_mismatched_sender() {
+    let server_codecs = vec![
+        codec(&mime::MimeType::Opus.to_string()),
+        codec(&mime::MimeType::Red.to_string()),
+        codec(&mime::MimeType::Vp8.to_string()),
+        codec(&mime::MimeType::H264.to_string()),
+    ];
+    let client_codecs = vec![
+        codec(&mime::MimeType::Opus.to_string()),
+        codec(&mime::MimeType::Vp8.to_string()),
+    ];
+    let codec = |m: mime::MimeType, clock_rate: u32| RtpCodecParameters {
+        rtp_codec_capability: RtpCodecCapability {
+            mime_type: m.to_string(),
+            clock_rate,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (opus, red) = (
+        codec(mime::MimeType::Opus, 48000),
+        codec(mime::MimeType::Red, 48000),
+    );
+    let (vp8, h264) = (
+        codec(mime::MimeType::Vp8, 90000),
+        codec(mime::MimeType::H264, 90000),
+    );
+
+    struct Case {
+        name: &'static str,
+        bind_codec: RtpCodecParameters,
+        upstream: Vec<RtpCodecParameters>,
+        suppressed: bool,
+    }
+    let cases = vec![
+        Case {
+            name: "no offered codec",
+            bind_codec: h264.clone(),
+            upstream: vec![h264.clone()],
+            suppressed: true,
+        },
+        Case {
+            name: "RED first, Opus offered",
+            bind_codec: opus.clone(),
+            upstream: vec![red.clone(), opus.clone()],
+            suppressed: false,
+        },
+        Case {
+            name: "H264 first, VP8 offered",
+            bind_codec: vp8.clone(),
+            upstream: vec![h264.clone(), vp8.clone()],
+            suppressed: false,
+        },
+    ];
+    for c in cases {
+        let name = c.name;
+        let client_me = register_codecs(&client_codecs, RtcpFeedbackConfig::default());
+        let h = new_media_sections_harness_with_client(server_codecs.clone(), client_me);
+
+        h.client
+            .add_transceiver_from_kind(RtpCodecType::Audio, sendonly())
+            .unwrap();
+        h.negotiate(None).await;
+
+        let r#static = StaticTrack::new(
+            c.bind_codec.rtp_codec_capability.clone(),
+            "subtrack",
+            "subtrack",
+        );
+        let mut enabled = Vec::with_capacity(c.upstream.len());
+        for u in &c.upstream {
+            enabled.push(livekit::Codec {
+                mime: u.mime_type.clone(),
+                ..Default::default()
+            });
+        }
+        let (sender, _) = h
+            .server
+            .add_track(
+                Arc::new(MultiCodecTrack {
+                    track_local_static_rtp: r#static,
+                    codecs: c.upstream.clone(),
+                }),
+                types::AddTrackParams::default(),
+                &enabled,
+                &RtcpFeedbackConfig::default(),
+            )
+            .unwrap();
+
+        h.negotiate(None).await;
+        h.negotiate(None).await;
+        h.negotiate(None).await;
+
+        let answer_sdp = h.mu.lock().answer.as_ref().unwrap().sdp.clone();
+        if c.suppressed {
+            assert!(
+                sender.track().is_none(),
+                "{name}: codec mismatched sender was not parked"
+            );
+            assert!(
+                !answer_sdp.contains("subtrack"),
+                "{name}: answer advertises a track the subscriber cannot receive"
+            );
+            assert!(h.handler.on_subscribed_track_codec_unmatched_call_count() > 0);
+            assert_eq!(
+                livekit::TrackId::from("subtrack"),
+                h.handler
+                    .on_subscribed_track_codec_unmatched_args_for_call(0),
+                "{name}"
+            );
+        } else {
+            assert!(
+                sender.track().is_some(),
+                "{name}: decodable sender was parked"
+            );
+            assert!(
+                answer_sdp.contains("subtrack"),
+                "{name}: answer drops a track the subscriber can receive"
+            );
+            assert_eq!(
+                0,
+                h.handler.on_subscribed_track_codec_unmatched_call_count(),
+                "{name}"
+            );
+        }
     }
 }

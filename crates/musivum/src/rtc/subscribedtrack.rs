@@ -33,6 +33,7 @@
 //   after the call on the telemetry listener, which only feeds it.
 // - A callback that is given an identifier gets it by reference; one that is shared with
 //   the media track's subscriptions is an `Arc`.
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
 
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -205,6 +206,7 @@ impl SubscribedTrack {
         let rtcp_writer_subscriber = Arc::downgrade(&params.subscriber);
         let down_track = sfu::DownTrack::new(sfu::DownTrackParams {
             codecs,
+            bindable_codecs: params.wrapped_receiver.bindable_codecs(),
             is_encrypted,
             source: params.media_track.source(),
             receiver: params.wrapped_receiver.clone(),

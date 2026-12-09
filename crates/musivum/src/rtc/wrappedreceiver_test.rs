@@ -1,4 +1,6 @@
-// New for musivum: upstream has no test of wrappedreceiver.go.
+// New for musivum: upstream has no test of wrappedreceiver.go at v1.13.11. The last test of
+// this file is upstream's own, from the wrappedreceiver_test.go it added after v1.13.11
+// (8eb162f10, livekit/livekit#5117; copyright 2026 LiveKit, Inc., Apache License 2.0).
 //
 // The steps of these tests were also run against the Go original (a test laid over
 // `pkg/rtc`, with upstream's `typesfakes` and `sfufakes`), which printed a line after each
@@ -936,5 +938,56 @@ fn test_dummy_receiver_read_rtp() {
         assert_eq!(2, layer, "red {red}");
         assert_eq!(6000, esn, "red {red}");
         assert_eq!(identity, generation, "red {red}");
+    }
+}
+
+// Upstream's `TestWrappedReceiverBindableCodecs`, from wrappedreceiver_test.go after
+// v1.13.11 (8eb162f10, livekit/livekit#5117), translated from Go to Rust.
+#[test]
+fn test_wrapped_receiver_bindable_codecs() {
+    let (red, opus) = (
+        proto_codecs::RED_CODEC_PARAMETERS.clone(),
+        proto_codecs::OPUS_CODEC_PARAMETERS.clone(),
+    );
+
+    struct Case {
+        name: &'static str,
+        encrypted: bool,
+        upstream: Vec<webrtc::RtpCodecParameters>,
+        want: Vec<mime::MimeType>,
+    }
+    let cases = vec![
+        Case {
+            name: "Opus, RED added",
+            encrypted: false,
+            upstream: vec![opus.clone()],
+            want: vec![mime::MimeType::Red, mime::MimeType::Opus],
+        },
+        Case {
+            name: "encrypted Opus, added RED excluded",
+            encrypted: true,
+            upstream: vec![opus.clone()],
+            want: vec![mime::MimeType::Opus],
+        },
+        Case {
+            name: "encrypted RED, added Opus excluded",
+            encrypted: true,
+            upstream: vec![red.clone()],
+            want: vec![mime::MimeType::Red],
+        },
+        Case {
+            name: "encrypted RED and Opus both published",
+            encrypted: true,
+            upstream: vec![red.clone(), opus.clone()],
+            want: vec![mime::MimeType::Red, mime::MimeType::Opus],
+        },
+    ];
+    for c in cases {
+        let wr = wrapped(&[], "", "", c.upstream, false, c.encrypted);
+        let mut got = Vec::new();
+        for codec in wr.bindable_codecs() {
+            got.push(mime::normalize_mime_type(&codec.mime_type));
+        }
+        assert_eq!(c.want, got, "{}", c.name);
     }
 }

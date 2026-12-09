@@ -85,10 +85,9 @@
 // - `PingIntervalSeconds` and `PingTimeoutSeconds` are `i32`, as `JoinResponse` has them; the
 //   transport manager converts.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
-//   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146), beee7b0ea
-//   (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154), 2ff5c83ec
-//   (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166), 5713a57a6
-//   (livekit/livekit#5275).
+// (livekit/livekit#5102), 8eb162f10 (livekit/livekit#5117), 0dd174b3e (livekit/livekit#5146),
+// beee7b0ea (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154), 2ff5c83ec
+// (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166), 5713a57a6 (livekit/livekit#5275).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -2521,6 +2520,12 @@ impl rtctransport::Handler for AnyTransportHandler {
             None => Ok(()),
         }
     }
+
+    fn on_subscribed_track_codec_unmatched(&self, track_id: &livekit::TrackId) {
+        if let Some(p) = participant_of(&self.p) {
+            p.on_subscribed_track_codec_unmatched(track_id);
+        }
+    }
 }
 
 // ----------------------------------------------------------
@@ -2546,6 +2551,11 @@ impl rtctransport::Handler for PublisherTransportHandler {
         target: livekit::SignalTarget,
     ) -> Result<(), Error> {
         self.any_transport_handler.on_ice_candidate(c, target)
+    }
+
+    fn on_subscribed_track_codec_unmatched(&self, track_id: &livekit::TrackId) {
+        self.any_transport_handler
+            .on_subscribed_track_codec_unmatched(track_id);
     }
 
     fn on_set_remote_description_offer(&self) {
@@ -2637,6 +2647,11 @@ impl rtctransport::Handler for SubscriberTransportHandler {
         target: livekit::SignalTarget,
     ) -> Result<(), Error> {
         self.any_transport_handler.on_ice_candidate(c, target)
+    }
+
+    fn on_subscribed_track_codec_unmatched(&self, track_id: &livekit::TrackId) {
+        self.any_transport_handler
+            .on_subscribed_track_codec_unmatched(track_id);
     }
 
     fn on_offer(
@@ -2774,6 +2789,10 @@ impl rtctransport::Handler for PrimaryTransportHandler {
 
     fn on_unmatched_media(&self, num_audios: u32, num_videos: u32) -> Result<(), Error> {
         self.handler.on_unmatched_media(num_audios, num_videos)
+    }
+
+    fn on_subscribed_track_codec_unmatched(&self, track_id: &livekit::TrackId) {
+        self.handler.on_subscribed_track_codec_unmatched(track_id);
     }
 }
 
@@ -5128,6 +5147,14 @@ impl ParticipantImpl {
             infow!(self.pub_logger, "issuing full reconnect on publication error", "trackID" => track_id);
             self.issue_full_reconnect(types::ParticipantCloseReason::PublicationError);
         }
+    }
+
+    // onSubscribedTrackCodecUnmatched tears down a subscription whose codecs the subscriber
+    // did not offer. The transport parks the sender before the answer, so the subscriber
+    // never sees the track, and this ends the subscription as a failed bind does.
+    fn on_subscribed_track_codec_unmatched(&self, track_id: &livekit::TrackId) {
+        self.subscription_manager
+            .fail_track_bind(track_id, Error::Webrtc(webrtc::Error::UnsupportedCodec));
     }
 
     fn on_subscription_error(&self, track_id: &livekit::TrackId, fatal: bool, err: &Error) {

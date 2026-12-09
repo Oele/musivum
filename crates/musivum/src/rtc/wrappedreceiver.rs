@@ -11,7 +11,8 @@
 //   one. It is behind the wrapper's lock with the callbacks (the original writes it under the
 //   lock and reads it without). A call that is handed on before there is one panics, as the
 //   call on the nil interface does in the original; the original's own methods (`track_id`,
-//   `stream_id`, `delete_down_track`, `add_on_ready`, `codecs`) do not need one.
+//   `stream_id`, `delete_down_track`, `add_on_ready`, `codecs`, `bindable_codecs`) do not
+//   need one.
 // - `DummyReceiver`: `receiver atomic.Value`, which is set once (`CompareAndSwap(nil, ..)`),
 //   is a `OnceLock`. `maxExpectedLayer` is copied under the settings lock with its flag,
 //   where the original reads it after unlocking. `ReadRTP`'s `errors.New("no receiver")` has
@@ -26,7 +27,8 @@
 //   by those down tracks through their wrapped receiver. Down tracks that wait in a dummy
 //   receiver are held by it until the upgrade hands them on or they are deleted, as a real
 //   receiver holds its down tracks.
-// - Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 1d0bae0f7
+// (livekit/livekit#5213).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
@@ -175,6 +177,15 @@ impl WrappedReceiver {
     }
 
     pub fn codecs(&self) -> Vec<webrtc::RtpCodecParameters> {
+        self.codecs.clone()
+    }
+
+    // BindableCodecs returns the codecs a downtrack can bind. An encrypted source cannot
+    // be converted between RED and Opus, so only its published codecs bind.
+    pub fn bindable_codecs(&self) -> Vec<webrtc::RtpCodecParameters> {
+        if self.params.is_encrypted {
+            return self.params.upstream_codecs.clone();
+        }
         self.codecs.clone()
     }
 

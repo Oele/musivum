@@ -53,6 +53,7 @@
 //   resolver is not optional (the original's tests leave it nil where no data track is
 //   subscribed).
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -410,6 +411,23 @@ impl SubscriptionManager {
         prometheus::record_track_subscribe_cancels(num_cancellations);
 
         self.reconcile_all();
+    }
+
+    // FailTrackBind ends a subscription whose track cannot bind, the same way a bind error does
+    pub fn fail_track_bind(&self, track_id: &livekit::TrackId, err: Error) {
+        let sub = self.lock.read().subscriptions.get(track_id).cloned();
+        if let Some(sub) = sub {
+            self.handle_bind_failure(&sub, err);
+        }
+    }
+
+    fn handle_bind_failure(&self, sub: &Arc<MediaTrackSubscription>, err: Error) {
+        infow!(sub.logger, "failed to bind track", "err" => err);
+        if let Some(participant) = self.params.participant.upgrade() {
+            sub.maybe_record_error(participant.get_telemetry_listener(), &err, true);
+        }
+        self.unsubscribe_from_track(&sub.track_id);
+        (self.params.on_subscription_error)(&sub.track_id, false, &err);
     }
 
     pub fn get_subscribed_tracks(&self) -> Vec<Arc<dyn SubscribedTrack>> {
@@ -1215,7 +1233,6 @@ impl SubscriptionManager {
             {
                 let this = self.this.clone();
                 let sub = Arc::downgrade(sub);
-                let track_id = track_id.clone();
                 sub_track.add_on_bind(Box::new(move |res| {
                     let (Some(m), Some(sub)) = (this.upgrade(), sub.upgrade()) else {
                         return;
@@ -1224,10 +1241,7 @@ impl SubscriptionManager {
                         return;
                     };
                     if let Err(err) = res {
-                        infow!(sub.logger, "failed to bind track", "err" => err);
-                        sub.maybe_record_error(participant.get_telemetry_listener(), &err, true);
-                        m.unsubscribe_from_track(&track_id);
-                        (m.params.on_subscription_error)(&track_id, false, &err);
+                        m.handle_bind_failure(&sub, err);
                         return;
                     }
                     sub.set_bound();

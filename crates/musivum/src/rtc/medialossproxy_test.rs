@@ -52,6 +52,7 @@ fn new_down_track() -> TestDownTrack {
 
     let dt = sfu::DownTrack::new(sfu::DownTrackParams {
         codecs: vec![codec],
+        bindable_codecs: Vec::new(),
         is_encrypted: false,
         source: livekit::TrackSource::Microphone,
         receiver: receiver.clone(),

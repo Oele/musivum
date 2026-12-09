@@ -59,15 +59,15 @@
 //   that are logged when ICE may have failed are those `rtc` has: no time stamps of the
 //   first and last requests and responses.
 // - `CreateDataChannelIfEmpty` gives the id 0 where the original dereferences a nil id.
-// - Upstream's nomination follower (`nominationfollower.go`, since 05318853f, after
-//   v1.13.11), which `newPeerConnection` installs on an answerer's pion agent as a binding
-//   request handler, is not a file here: `rtc` has no such handler, and the follower is a
-//   rule of the controlled selector of musivum's copy of `rtc-ice` (third_party/rtc-ice,
-//   MUSIVUM.md), always on for a full agent. Its switch `DisableNominationFollower` (in
-//   these parameters, the manager's and the participant's) has nothing to turn off there
-//   and is not carried; nothing upstream sets it (at 05318853f).
-// - Has upstream's fixes after v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0
-//   (livekit/livekit#5276), 05318853f (livekit/livekit#5333).
+// - Upstream's nomination follower (`nominationfollower.go`, since 05318853f, after v1.13.11),
+// which `newPeerConnection` installs on an answerer's pion agent as a binding request handler,
+// is not a file here: `rtc` has no such handler, and the follower is a rule of the controlled
+// selector of musivum's copy of `rtc-ice` (third_party/rtc-ice, MUSIVUM.md), always on for a
+// full agent. Its switch `DisableNominationFollower` (in these parameters, the manager's and
+// the participant's) has nothing to turn off there and is not carried; nothing upstream sets it
+// (at 05318853f). - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117),
+// 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276), 05318853f
+// (livekit/livekit#5333).
 //
 // Who holds whom: the transport holds its connection (the only handle), its sink, stream
 // allocator, estimator, pacer, the writers of its data channels and, in its parameters, its
@@ -3329,6 +3329,7 @@ impl PcTransport {
         }
 
         self.restrict_receiver_codecs_to_publish_list();
+        self.suppress_codec_mismatched_senders();
 
         let answer = match self.pc.create_answer() {
             Ok(answer) => answer,
@@ -3943,6 +3944,81 @@ impl PcTransport {
             }
         }
     }
+
+    // suppressCodecMismatchedSenders parks a subscription when the client's offer for
+    // its m-line carries no codec it can send. Without this the answer still advertises
+    // the track msid, because Bind returns nil on a mismatch so pion keeps the sender,
+    // and the subscriber briefly sees a spurious TrackSubscribed before it is torn down.
+    fn suppress_codec_mismatched_senders(&self) {
+        let Some(parsed) = self.remote_offer_parsed() else {
+            return;
+        };
+        for tr in self.pc.get_transceivers() {
+            let mid = tr.mid();
+            if mid.is_empty() {
+                continue;
+            }
+            let Some(sender) = tr.sender() else {
+                continue;
+            };
+            let Some(local) = sender.track() else {
+                continue;
+            };
+            // check every codec Bind can pick, not only the primary one
+            let Some(codecs) = local.bindable_codecs() else {
+                continue;
+            };
+            if mid_offers_any_codec(&parsed, &mid, &codecs) {
+                continue;
+            }
+
+            infow!(
+                self.params.logger,
+                "suppressing codec mismatched sender from answer",
+                "mid" => mid,
+                "trackID" => local.id(),
+                "codecs" => codecs,
+            );
+            if let Err(err) = self.pc.remove_track(&sender) {
+                warnw!(self.params.logger, "failed to park codec mismatched sender", err, "mid" => mid);
+                continue;
+            }
+            // let the participant tear the subscription down, so transport does not
+            // reach into the subscription to report the codec failure.
+            self.params
+                .handler
+                .on_subscribed_track_codec_unmatched(&livekit::TrackId::from(local.id()));
+        }
+    }
+}
+
+// midOffersAnyCodec reports whether the remote offer m-line for mid lists a codec
+// whose encoding name matches one of codecs, the same mime match Bind falls back to.
+// A missing mid returns true, so an unmatched section is left alone.
+fn mid_offers_any_codec(
+    parsed: &sdp::SessionDescription,
+    mid: &str,
+    codecs: &[webrtc::RtpCodecParameters],
+) -> bool {
+    for md in &parsed.media_descriptions {
+        if lksdp::get_mid_value(md) != mid {
+            continue;
+        }
+        let Ok(offered) = lksdp::codecs_from_media_description(md) else {
+            return true;
+        };
+        for o in &offered {
+            for c in codecs {
+                if mime::normalize_mime_type_codec(&o.name)
+                    == mime::get_mime_type_codec(&c.mime_type)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    true
 }
 
 pub fn configure_receiver_codecs(

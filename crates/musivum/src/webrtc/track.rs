@@ -15,7 +15,10 @@
 // that LiveKit's code names are here (one of them, `ErrStreamClosed`, is pion/sctp's, from
 // stream.go at v1.12.0), and `Other` for what the library underneath says.
 // `PacketSink` is new: it stands where pion has its buffer factory, and is told what pion
-// tells its interceptors about streams. The traits that stand for pion's types have `Any` as
+// tells its interceptors about streams. `TrackLocal::bindable_codecs` is new too: it stands
+// for LiveKit's assertion of a local track to `interface{ BindableCodecs() ... }` in
+// pkg/rtc/transport.go (since 8eb162f1, livekit/livekit#5117), which Rust cannot make on a
+// trait object; a track without the method answers `None`. The traits that stand for pion's types have `Any` as
 // a supertrait, so that the ported code can get the layer's type back where it holds one
 // behind the trait (`Arc<dyn RtpSender>` coerces to `Arc<dyn Any + Send + Sync>`, then
 // `downcast`), as Go code gets a pion pointer back from an interface.
@@ -134,6 +137,12 @@ pub trait TrackLocal: Any + Send + Sync {
 
     /// Kind controls if this TrackLocal is audio or video
     fn kind(&self) -> RtpCodecType;
+
+    /// Not pion's: the codecs `bind` can pick, for a track that has LiveKit's
+    /// `BindableCodecs()` (its down track), `None` for one that does not.
+    fn bindable_codecs(&self) -> Option<Vec<RtpCodecParameters>> {
+        None
+    }
 }
 
 /// TrackRemote represents a single inbound source of media.

@@ -70,8 +70,9 @@
 // - `DebugInfo` is a JSON object; the bind state is in it as its number, which is what the
 //   original's value becomes when it is written as JSON.
 // - `io.EOF` from the receiver's `ReadRTP` is `Error::Eof`.
-// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125), 08770220c
-//   (livekit/livekit#5179), 9ceb00633 (livekit/livekit#5182), 1d0bae0f7 (livekit/livekit#5213).
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 4cbf2d3eb
+// (livekit/livekit#5125), 08770220c (livekit/livekit#5179), 9ceb00633 (livekit/livekit#5182),
+// 1d0bae0f7 (livekit/livekit#5213).
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
@@ -293,6 +294,7 @@ type RtcpWriter = Box<dyn Fn(&[Box<dyn rtcp::Packet>]) -> Result<(), webrtc::Err
 
 pub struct DownTrackParams {
     pub codecs: Vec<webrtc::RtpCodecParameters>,
+    pub bindable_codecs: Vec<webrtc::RtpCodecParameters>, // subset of Codecs that Bind can pick, all of Codecs if empty
     pub is_encrypted: bool,
     pub source: livekit::TrackSource,
     pub receiver: Arc<dyn TrackReceiver>,
@@ -665,31 +667,13 @@ impl DownTrack {
         b.negotiated_codec_parameters = t.codec_parameters();
         let mut codec = webrtc::RtpCodecParameters::default();
         let mut matched_upstream_codec = webrtc::RtpCodecParameters::default();
-        for c in &self.upstream_codecs {
-            match utils::codec_parameters_fuzzy_search(c, &b.negotiated_codec_parameters) {
-                Ok(match_codec) => {
-                    codec = match_codec;
-                    matched_upstream_codec = c.clone();
-                    break;
-                }
-                Err(_) => {
-                    // for encrypyted tracks, should match on primary codec,
-                    // i. e. codec at index 0 if the combination of upstream codecs is opus and RED
-                    if self.params.is_encrypted {
-                        let mut is_red_and_opus = true;
-                        for u in &self.upstream_codecs {
-                            if !mime::is_mime_type_string_opus(&u.mime_type)
-                                || !mime::is_mime_type_string_red(&u.mime_type)
-                            {
-                                is_red_and_opus = false;
-                                break;
-                            }
-                        }
-                        if is_red_and_opus {
-                            break;
-                        }
-                    }
-                }
+        for c in self.bindable_codecs() {
+            if let Ok(match_codec) =
+                utils::codec_parameters_fuzzy_search(c, &b.negotiated_codec_parameters)
+            {
+                codec = match_codec;
+                matched_upstream_codec = c.clone();
+                break;
             }
         }
 
@@ -1072,6 +1056,14 @@ impl DownTrack {
     // Codec returns current track codec capability
     pub fn codec(&self) -> webrtc::RtpCodecCapability {
         self.codec.load().unwrap_or_default()
+    }
+
+    // BindableCodecs returns the upstream codecs Bind can pick, in preference order
+    pub fn bindable_codecs(&self) -> &[webrtc::RtpCodecParameters] {
+        if !self.params.bindable_codecs.is_empty() {
+            return &self.params.bindable_codecs;
+        }
+        &self.upstream_codecs
     }
 
     pub fn mime(&self) -> mime::MimeType {
@@ -3647,6 +3639,10 @@ impl webrtc::TrackLocal for DownTrack {
 
     fn kind(&self) -> webrtc::RtpCodecType {
         DownTrack::kind(self)
+    }
+
+    fn bindable_codecs(&self) -> Option<Vec<webrtc::RtpCodecParameters>> {
+        Some(DownTrack::bindable_codecs(self).to_vec())
     }
 }
 

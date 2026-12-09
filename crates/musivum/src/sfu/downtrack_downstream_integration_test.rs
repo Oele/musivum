@@ -498,6 +498,7 @@ fn new_down_track(
     });
     DownTrack::new(DownTrackParams {
         codecs: vec![codec_params],
+        bindable_codecs: Vec::new(),
         is_encrypted: false,
         source: livekit::TrackSource::Unknown,
         receiver,

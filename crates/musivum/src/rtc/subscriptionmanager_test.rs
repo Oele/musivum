@@ -25,6 +25,7 @@
 //   testify does at the version the original uses; its message is the comment after the
 //   call.
 // - The goroutines of `TestConcurrentFirstSubscribe` are tasks that start together.
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
 
 use std::sync::LazyLock;
 
@@ -899,6 +900,49 @@ async fn test_subscription_limits() {
     assert_eq!(3, tl.on_track_subscribe_requested_call_count());
     assert_eq!(2, tl.on_track_subscribe_failed_call_count());
     assert_eq!(1, sm.get_subscribed_tracks().len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_fail_track_bind() {
+    let unsupported_codec = || Error::Webrtc(crate::webrtc::Error::UnsupportedCodec);
+
+    let sm = new_test_subscription_manager();
+    let resolver = new_test_resolver(true, true, "pub", "pubID");
+    sm.set_track_resolver({
+        let resolver = resolver.clone();
+        move |sub, track_id| resolver.resolve(sub, track_id)
+    });
+    let sub_err: Arc<Mutex<Option<Error>>> = Arc::new(Mutex::new(None));
+    sm.set_on_subscription_error({
+        let sub_err = sub_err.clone();
+        move |_track_id, _fatal, err| {
+            *sub_err.lock() = Some(err.clone());
+        }
+    });
+
+    sm.subscribe_to_track(&"track".into(), false);
+    let s = sm.subscription("track");
+    eventually_async(
+        || s.get_subscribed_track().is_some(),
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    )
+    .await; // track was not subscribed
+
+    sm.fail_track_bind(&"track".into(), unsupported_codec());
+
+    let tl = sm.telemetry_listener();
+    assert_eq!(1, tl.on_track_subscribe_failed_call_count());
+    let (_, track_id, err, is_user_error) = tl.on_track_subscribe_failed_args_for_call(0);
+    assert_eq!(livekit::TrackId::from("track"), track_id);
+    assert_eq!(unsupported_codec(), err);
+    assert!(is_user_error);
+    assert_eq!(Some(unsupported_codec()), *sub_err.lock());
+    assert!(!s.is_desired());
+
+    // an unknown track is ignored
+    sm.fail_track_bind(&"unknown".into(), unsupported_codec());
+    assert_eq!(1, tl.on_track_subscribe_failed_call_count());
 }
 
 #[tokio::test(flavor = "multi_thread")]

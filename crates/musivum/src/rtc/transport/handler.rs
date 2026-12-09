@@ -15,6 +15,7 @@
 // is the handler that has nothing but them. In the original its `OnFailed` takes only
 // `isShortLived`, so `UnimplementedHandler` alone is no `Handler` there (whatever embeds it
 // has to define `OnFailed`); here the default `on_failed` takes both and does nothing.
+// Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -85,6 +86,7 @@ pub trait Handler: Send + Sync {
     fn on_unmatched_media(&self, num_audios: u32, num_videos: u32) -> Result<(), rtc::Error> {
         Ok(())
     }
+    fn on_subscribed_track_codec_unmatched(&self, track_id: &livekit::TrackId) {}
 }
 
 #[derive(Clone, Copy, Debug, Default)]
