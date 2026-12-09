@@ -26,15 +26,15 @@
 // - `applySettings` takes a copy of the settings in its first locked part, computes the
 //   layers from the copy, and reads `disabled` again in the second. v1.13.11 read the
 //   settings without the lock between the two parts; upstream does as here since 7da670eef.
-// - `onClose` and `onSubscribeStreamStarted` (`atomic.Value` upstream) are behind a lock
-//   each. `on_close(None)` takes the callback away; upstream a nil function would be stored
-//   and called.
+// - `onSubscribeStreamStarted` (`atomic.Value` upstream) is behind a lock. `on_close(None)`
+//   takes the callback away; upstream a nil function would be stored and called, and an
+//   earlier close is not delivered to it.
 // - The reporter (`roomobs`) is left out: the field, and in `on_stats_update` everything
 //   after the call on the telemetry listener, which only feeds it.
 // - A callback that is given an identifier gets it by reference; one that is shared with
 //   the media track's subscriptions is an `Arc`.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 7da670eef
-//   (livekit/livekit#5126).
+//   (livekit/livekit#5126), 46b81ee00 (livekit/livekit#5265).
 
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -105,8 +105,9 @@ pub struct SubscribedTrack {
 
     #[allow(clippy::type_complexity)]
     on_subscribe_stream_started: RwLock<Option<Arc<dyn Fn(Duration) + Send + Sync>>>, //func(time.Duration)
-    #[allow(clippy::type_complexity)]
-    on_close: RwLock<Option<Arc<dyn Fn(bool) + Send + Sync>>>, // func(bool)
+
+    // what `closeLock sync.Mutex` guards upstream
+    close_lock: Mutex<SubscribedTrackClose>,
 
     debouncer: Debouncer,
 
@@ -122,6 +123,14 @@ pub struct SubscribedTrack {
 struct SubscribedTrackSettings {
     settings: Option<livekit::UpdateTrackSettings>,
     settings_version: utils::TimedVersion,
+}
+
+#[derive(Default)]
+struct SubscribedTrackClose {
+    #[allow(clippy::type_complexity)]
+    on_close: Option<Arc<dyn Fn(bool) + Send + Sync>>, // func(bool)
+    closed: bool,
+    closed_expected_to_resume: bool,
 }
 
 #[derive(Default)]
@@ -150,7 +159,7 @@ impl SubscribedTrack {
             settings_lock: Mutex::new(SubscribedTrackSettings::default()),
             bind_lock: Mutex::new(SubscribedTrackBind::default()),
             on_subscribe_stream_started: RwLock::new(None),
-            on_close: RwLock::new(None),
+            close_lock: Mutex::new(SubscribedTrackClose::default()),
             debouncer: Debouncer::new(SUBSCRIPTION_DEBOUNCE_INTERVAL),
             stats_key: telemetry::stats_key_for_track(
                 &params.subscriber.get_country(),
@@ -340,7 +349,12 @@ impl SubscribedTrack {
 
     // for DownTrack callback to notify us that it's closed
     pub fn close(&self, is_expected_to_resume: bool) {
-        let on_close = self.on_close.read().clone();
+        let mut c = self.close_lock.lock();
+        c.closed = true;
+        c.closed_expected_to_resume = is_expected_to_resume;
+        let on_close = c.on_close.clone();
+        drop(c);
+
         if let Some(on_close) = on_close {
             on_close(is_expected_to_resume);
         }
@@ -350,8 +364,17 @@ impl SubscribedTrack {
         *self.on_subscribe_stream_started.write() = Some(Arc::from(f));
     }
 
+    // OnClose also delivers an earlier close synchronously.
     pub fn on_close(&self, f: Option<Box<dyn Fn(bool) + Send + Sync>>) {
-        *self.on_close.write() = f.map(Arc::from);
+        let f: Option<Arc<dyn Fn(bool) + Send + Sync>> = f.map(Arc::from);
+        let mut c = self.close_lock.lock();
+        c.on_close = f.clone();
+        let (closed, is_expected_to_resume) = (c.closed, c.closed_expected_to_resume);
+        drop(c);
+
+        if closed && let Some(f) = f {
+            f(is_expected_to_resume);
+        }
     }
 
     pub fn is_bound(&self) -> bool {

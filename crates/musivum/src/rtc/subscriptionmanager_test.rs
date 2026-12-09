@@ -25,8 +25,12 @@
 //   testify does at the version the original uses; its message is the comment after the
 //   call.
 // - The goroutines of `TestConcurrentFirstSubscribe` are tasks that start together.
+// - `TestSubscribedTrackCloseDuringInstall` makes its subscribed tracks with the constructor,
+//   for a subscriber of the helpers of `wrappedreceiver_test.rs`, where the original fills in
+//   the fields it needs; the constructor also makes the down track.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
-//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196).
+//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 46b81ee00
+//   (livekit/livekit#5265).
 
 use std::sync::LazyLock;
 
@@ -37,6 +41,7 @@ use crate::rtc::types::{
     DataTrack, FakeDataDownTrack, FakeDataTrack, FakeLocalParticipant, FakeMediaTrack,
     FakeParticipantTelemetryListener, FakeSubscribedTrack, Participant,
 };
+use crate::rtc::wrappedreceiver::wrappedreceiver_test::{new_participant, opus, receiver, wrapped};
 use crate::testutils::eventually_async;
 use crate::testutils::fakes;
 
@@ -341,6 +346,153 @@ async fn test_unsubscribe() {
 
     let tl = sm.telemetry_listener();
     assert_eq!(1, tl.on_track_unsubscribed_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscribed_track_close_during_install() {
+    for close_at in ["add", "recheck", "recheck rejects"] {
+        let sm = new_test_subscription_manager();
+        let resolver = new_test_resolver(true, true, "pub", "pubID");
+
+        let once = Arc::new(std::sync::Once::new());
+        let installing: Arc<Mutex<Option<Arc<crate::rtc::SubscribedTrack>>>> = Arc::default();
+        // the down tracks that `t.Cleanup(dt.Close)` closes
+        let down_tracks: Arc<Mutex<Vec<Arc<sfu::DownTrack>>>> = Arc::default();
+        let close_and_revoke = {
+            let (once, resolver) = (once.clone(), resolver.clone());
+            move |st: &crate::rtc::SubscribedTrack| {
+                once.call_once(|| {
+                    resolver.set_has_permission(false);
+                    st.close(false);
+                });
+            }
+        };
+        sm.set_track_resolver({
+            let (installing, down_tracks) = (installing.clone(), down_tracks.clone());
+            let close_and_revoke = close_and_revoke.clone();
+            let resolver = resolver.clone();
+            move |sub, track_id| {
+                let res = resolver.resolve(sub, track_id);
+                if let Some(track) = &res.track {
+                    let mt = fakes::downcast::<FakeMediaTrack>(track.clone());
+                    mt.id_returns(track_id.clone());
+                    mt.kind_returns(livekit::TrackType::Audio);
+                    mt.add_subscriber_calls({
+                        // the fake keeps its stubs, and a stub that held the fake would keep
+                        // it alive
+                        let mt = Arc::downgrade(&mt);
+                        let (installing, down_tracks) = (installing.clone(), down_tracks.clone());
+                        let close_and_revoke = close_and_revoke.clone();
+                        move |_sub| {
+                            // `&SubscribedTrack{params: SubscribedTrackParams{MediaTrack: mt}, ..}`
+                            // with a down track of its own: here the track is made with its
+                            // constructor, for a subscriber of the helpers of
+                            // wrappedreceiver_test.rs, and the constructor makes the down track
+                            let c = opus();
+                            let st = crate::rtc::SubscribedTrack::new(
+                                crate::rtc::SubscribedTrackParams {
+                                    receiver_config: Default::default(),
+                                    subscriber_config: Default::default(),
+                                    subscriber: new_participant("PA_sub", false),
+                                    media_track: mt.upgrade().unwrap(),
+                                    adaptive_stream: false,
+                                    enable_start_at_desired_quality: false,
+                                    telemetry_listener: Arc::new(
+                                        FakeParticipantTelemetryListener::default(),
+                                    ),
+                                    wrapped_receiver: wrapped(
+                                        &[(&receiver(&c), 0)],
+                                        "track",
+                                        "PA_pub|track",
+                                        vec![c],
+                                        true,
+                                        false,
+                                    ),
+                                    is_relayed: false,
+                                    on_down_track_created: None,
+                                    on_down_track_closed: None,
+                                    on_subscriber_max_quality_change: None,
+                                    on_subscriber_audio_codec_change: None,
+                                },
+                            )?;
+                            down_tracks.lock().push(st.down_track().unwrap());
+                            if close_at == "add" {
+                                close_and_revoke(&st);
+                            }
+                            *installing.lock() = Some(st.clone());
+                            Ok(Some(st as Arc<dyn SubscribedTrack>))
+                        }
+                    });
+                    // the real track closes the subscribed track it removes
+                    mt.remove_subscriber_calls({
+                        let installing = installing.clone();
+                        move |_p_id, _is_expected_to_resume| {
+                            let st = installing.lock().clone();
+                            if let Some(st) = st {
+                                st.close(false);
+                            }
+                        }
+                    });
+                }
+                res
+            }
+        });
+        let p = &sm.participant;
+        // the recheck after the subscribed track is stored is the first CanSubscribe call that sees it
+        p.can_subscribe_calls({
+            let (installing, once, resolver) = (installing.clone(), once.clone(), resolver.clone());
+            let close_and_revoke = close_and_revoke.clone();
+            move || {
+                let st = installing.lock().clone();
+                let Some(st) = st else {
+                    return true;
+                };
+                match close_at {
+                    "recheck" => {
+                        close_and_revoke(&st);
+                    }
+                    "recheck rejects" => {
+                        // the rejected install removes the subscriber, which closes the track
+                        let mut reject = false;
+                        once.call_once(|| {
+                            reject = true;
+                            resolver.set_has_permission(false);
+                        });
+                        return !reject;
+                    }
+                    _ => {}
+                }
+                true
+            }
+        });
+
+        sm.subscribe_to_track(&"track".into(), false);
+
+        // a denied permission update comes from the next attempt, after the closed one finished
+        let denied_update_sent = || {
+            for i in 0..p.send_subscription_permission_update_call_count() {
+                let (_, _, allowed) = p.send_subscription_permission_update_args_for_call(i);
+                if !allowed {
+                    return true;
+                }
+            }
+            false
+        };
+        eventually_async(
+            || {
+                denied_update_sent()
+                    && sm.get_subscribed_tracks().is_empty()
+                    && !sm.is_subscribed_to(&"pubID".into())
+            },
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // closed subscribed track must be cleared and must not mark the publisher
+
+        for dt in down_tracks.lock().drain(..) {
+            dt.close();
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1367,6 +1519,17 @@ async fn test_subscribe_revoked_in_flight() {
         // the real RemoveSubscriber closes the subscribed track; the reconcile that follows
         // records the denial, tells the client and keeps waiting without adding it again
         let s = sm.subscription("track");
+        // the close callback is installed when addSubscriber returns
+        eventually_async(
+            || {
+                s.get_subscribed_track()
+                    .map(|st| fakes::downcast::<FakeSubscribedTrack>(st))
+                    .is_some_and(|st| st.on_close_call_count() == 1)
+            },
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // the close callback should be installed
         set_test_subscribed_track_closed(s.get_subscribed_track().unwrap(), false);
         // granted by the first subscribe, denied by this one
         let p = &sm.participant;
@@ -1704,6 +1867,11 @@ fn new_test_resolver(
 }
 
 impl TestResolver {
+    fn set_has_permission(&self, has_permission: bool) {
+        let mut t = self.lock.lock();
+        t.has_permission = has_permission;
+    }
+
     fn set_pause(&self, paused: bool) {
         let mut t = self.lock.lock();
         t.paused = paused;

@@ -55,7 +55,7 @@
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 788c418d0
-//   (livekit/livekit#5249).
+//   (livekit/livekit#5249), 46b81ee00 (livekit/livekit#5265).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -1126,10 +1126,7 @@ impl SubscriptionManager {
             return Err(Error::NoTrackPermission);
         }
 
-        self.add_subscriber(participant, sub, track, false)?;
-
-        self.mark_subscribed_to(&sub.get_publisher_id(), track_id);
-        Ok(())
+        self.add_subscriber(participant, sub, track, false)
     }
 
     fn subscribe_synchronous(
@@ -1205,6 +1202,8 @@ impl SubscriptionManager {
                 return Err(err);
             }
         };
+        // the `defer` of the original, written out at each return from here on
+        let mut deferred_on_close = None;
         // subTrack could be nil if already subscribed
         if let Some(sub_track) = sub_track {
             if let Some(pace_shadow_delays) = &pace_shadow_delays {
@@ -1218,20 +1217,29 @@ impl SubscriptionManager {
                     }
                 }));
             }
-            if let Some(m) = self.this.upgrade() {
+            // Install the close callback after both the subscribed track and publisher mark.
+            // OnClose also delivers an earlier close synchronously, so it must run
+            // after installation even when a permission recheck returns an error.
+            let on_close = {
+                let sub_track = sub_track.clone();
+                let m = self.this.upgrade();
                 let sub = sub.clone();
                 let track_id = track_id.clone();
                 // held until the track has closed, see the header
                 let participant = participant.clone();
-                sub_track.on_close(Some(Box::new(move |is_expected_to_resume| {
-                    let _participant = &participant;
-                    m.handle_subscribed_track_close(&sub, is_expected_to_resume);
+                move || {
+                    if let Some(m) = m {
+                        sub_track.on_close(Some(Box::new(move |is_expected_to_resume| {
+                            let _participant = &participant;
+                            m.handle_subscribed_track_close(&sub, is_expected_to_resume);
 
-                    if is_sync {
-                        m.lock.write().subscriptions.remove(&track_id);
+                            if is_sync {
+                                m.lock.write().subscriptions.remove(&track_id);
+                            }
+                        })));
                     }
-                })));
-            }
+                }
+            };
             {
                 let this = self.this.clone();
                 let sub = Arc::downgrade(sub);
@@ -1266,6 +1274,7 @@ impl SubscriptionManager {
             // this subscribe was in flight missed it; now that it is recorded, check again
             if !participant.can_subscribe() {
                 track.remove_subscriber(&participant.id(), false);
+                on_close();
                 return Err(Error::NoSubscribePermission);
             }
 
@@ -1276,6 +1285,7 @@ impl SubscriptionManager {
                 if res.track.as_ref().is_some_and(|t| Arc::ptr_eq(t, &track)) && !res.has_permission
                 {
                     track.remove_subscriber(&participant.id(), false);
+                    on_close();
                     return Err(Error::NoTrackPermission);
                 }
             }
@@ -1297,6 +1307,14 @@ impl SubscriptionManager {
                 "subscribedAudioCount" => self.subscribed_audio_count.load(),
                 "subscribedVideoCount" => self.subscribed_video_count.load(),
             );
+            deferred_on_close = Some(on_close);
+        }
+
+        if !is_sync {
+            self.mark_subscribed_to(&sub.get_publisher_id(), &sub.track_id);
+        }
+        if let Some(on_close) = deferred_on_close {
+            on_close();
         }
         Ok(())
     }
