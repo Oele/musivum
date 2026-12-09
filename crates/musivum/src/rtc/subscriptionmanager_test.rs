@@ -28,15 +28,23 @@
 // - `TestSubscribedTrackCloseDuringInstall` makes its subscribed tracks with the constructor,
 //   for a subscriber of the helpers of `wrappedreceiver_test.rs`, where the original fills in
 //   the fields it needs; the constructor also makes the down track.
+// - `newManualSubscriptionManager` (of subscription_notifier_test.go, which is a module of
+//   this file) makes the manager without its worker, and the test manager then holds the
+//   receiving halves of its queues; a test that sets `sm.params.Participant` gives the
+//   participant when the manager is made. The tests of the data track give their mock
+//   participant a data track transport, and read a data down track's close callback with
+//   `on_close_for_test`.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 46b81ee00
-//   (livekit/livekit#5265).
+//   (livekit/livekit#5265), b80b65978 (livekit/livekit#5250).
 
 use std::sync::LazyLock;
 
 use super::*;
 use crate::go::time::HOUR;
 use crate::protocol::logger;
+use crate::rtc::testutils::new_mock_participant;
+use crate::rtc::types;
 use crate::rtc::types::{
     DataTrack, FakeDataDownTrack, FakeDataTrack, FakeLocalParticipant, FakeMediaTrack,
     FakeParticipantTelemetryListener, FakeSubscribedTrack, Participant,
@@ -44,6 +52,7 @@ use crate::rtc::types::{
 use crate::rtc::wrappedreceiver::wrappedreceiver_test::{new_participant, opus, receiver, wrapped};
 use crate::testutils::eventually_async;
 use crate::testutils::fakes;
+use subscription_notifier_test::{Cleanup, new_manual_subscription_manager};
 
 // func init()
 pub(super) const RECONCILE_INTERVAL: Duration = Duration::from_millis(50);
@@ -493,6 +502,237 @@ async fn test_subscribed_track_close_during_install() {
             dt.close();
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscription_cleanup_removes_observers() {
+    for kind in ["media", "data"] {
+        let sm = new_manual_subscription_manager(None);
+        let (changed, removed) = (
+            crate::utils::ChangeNotifier::new(),
+            crate::utils::ChangeNotifier::new(),
+        );
+        let track_id: livekit::TrackId = "unavailable".into();
+        let reconcile: Box<dyn Fn()>;
+        // Unsubscribe while the resolver is in flight. Its returned notifiers
+        // will still be registered before the worker gets to reconcile again.
+        let m = Arc::downgrade(&sm.sm);
+        let (n_changed, n_removed): (Arc<dyn ChangeNotifier>, Arc<dyn ChangeNotifier>) =
+            (changed.clone(), removed.clone());
+        if kind == "media" {
+            sm.set_track_resolver(move |_sub, track_id| {
+                if let Some(sm) = m.upgrade() {
+                    sm.unsubscribe_from_track(track_id);
+                    sm.update_subscribed_track_settings(
+                        track_id,
+                        &livekit::UpdateTrackSettings {
+                            disabled: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                MediaResolverResult {
+                    track_changed_notifier: Some(n_changed.clone()),
+                    track_removed_notifier: Some(n_removed.clone()),
+                    ..Default::default()
+                }
+            });
+            reconcile = Box::new(|| sm.reconcile_subscriptions());
+            sm.subscribe_to_track(&track_id, false);
+        } else {
+            sm.set_data_track_resolver(move |_sub, track_id| {
+                if let Some(sm) = m.upgrade() {
+                    sm.unsubscribe_from_data_track(track_id);
+                    sm.update_data_track_subscription_options(
+                        track_id,
+                        Some(&livekit::DataTrackSubscriptionOptions::default()),
+                    );
+                }
+                DataResolverResult {
+                    track_changed_notifier: Some(n_changed.clone()),
+                    track_removed_notifier: Some(n_removed.clone()),
+                    ..Default::default()
+                }
+            });
+            reconcile = Box::new(|| sm.reconcile_data_track_subscriptions());
+            sm.subscribe_to_data_track(&track_id);
+        }
+        reconcile();
+        assert!(changed.has_observers(), "{kind}");
+        assert!(removed.has_observers(), "{kind}");
+
+        // The full pass (also used after queue overflow) must drop interest
+        // without discarding the settings for a possible resubscribe.
+        reconcile();
+        assert!(
+            !changed.has_observers(),
+            "{kind}: held entry retained change observer"
+        );
+        assert!(
+            !removed.has_observers(),
+            "{kind}: held entry retained removal observer"
+        );
+        let m = sm.lock.read();
+        if kind == "media" {
+            assert!(m.subscriptions.contains_key(&track_id), "{kind}");
+        } else {
+            assert!(m.data_track_subscriptions.contains_key(&track_id), "{kind}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_track_resubscribe_during_close() {
+    let p = new_mock_participant(
+        "sub".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        Arc::new(types::NullLocalParticipantListener::default()),
+    );
+    // nil upstream, where the real data track makes its down track with it
+    p.get_data_track_transport_returns(Arc::new(types::FakeDataTrackTransport::default()));
+    let sm = new_manual_subscription_manager(Some(p.clone()));
+    let track = crate::rtc::datatrack::DataTrack::new(
+        crate::rtc::datatrack::DataTrackParams {
+            logger: logger::get_logger(),
+            participant_identity: "pub".into(),
+            participant_id: Box::new(|| "pubID".into()),
+            bytes_track_stats: None,
+        },
+        &livekit::DataTrackInfo {
+            sid: "track".to_string(),
+            ..Default::default()
+        },
+    );
+    let mut cleanup = Cleanup::default();
+    cleanup.add({
+        let track = track.clone();
+        move || track.close()
+    });
+    let (changed, removed) = (
+        crate::utils::ChangeNotifier::new(),
+        crate::utils::ChangeNotifier::new(),
+    );
+    sm.set_data_track_resolver({
+        let track = Arc::downgrade(&track);
+        let (changed, removed): (Arc<dyn ChangeNotifier>, Arc<dyn ChangeNotifier>) =
+            (changed.clone(), removed.clone());
+        move |_sub, _track_id| {
+            let Some(track) = track.upgrade() else {
+                return DataResolverResult::default();
+            };
+            DataResolverResult {
+                publisher_identity: track.publisher_identity(),
+                publisher_id: track.publisher_id(),
+                data_track: Some(track),
+                has_permission: true,
+                track_changed_notifier: Some(changed.clone()),
+                track_removed_notifier: Some(removed.clone()),
+            }
+        }
+    });
+    sm.subscribe_to_data_track(&track.id());
+    sm.reconcile_data_track_subscriptions();
+    let tracks = sm.get_subscribed_data_tracks();
+    assert_eq!(1, tracks.len());
+    let old = fakes::downcast::<crate::rtc::datadowntrack::DataDownTrack>(tracks[0].clone());
+
+    // The publisher has removed its slot when Close calls back. Drive the
+    // client unsubscribe and resubscribe before the manager handles that close.
+    let on_close = old.on_close_for_test();
+    let attached_before_close = Arc::new(atomic::Bool::default());
+    old.on_close(Some(Box::new({
+        let m = Arc::downgrade(&sm.sm);
+        let (track, p) = (Arc::downgrade(&track), p.clone());
+        let attached_before_close = attached_before_close.clone();
+        move || {
+            let (Some(sm), Some(track)) = (m.upgrade(), track.upgrade()) else {
+                return;
+            };
+            sm.unsubscribe_from_data_track(&track.id());
+            sm.reconcile_data_track_subscriptions();
+            sm.subscribe_to_data_track(&track.id());
+            sm.reconcile_data_track_subscriptions();
+            attached_before_close.store(track.is_subscriber(&p.id()));
+            if let Some(on_close) = &on_close {
+                on_close();
+            }
+        }
+    })));
+    track.revoke_disallowed_subscribers(&[]);
+    sm.reconcile_data_track_subscriptions();
+    let tracks = sm.get_subscribed_data_tracks();
+    assert_eq!(1, tracks.len());
+    assert!(!std::ptr::addr_eq(
+        Arc::as_ptr(&old),
+        Arc::as_ptr(&tracks[0])
+    ));
+    let (has_changed, has_removed) = (changed.has_observers(), removed.has_observers());
+    assert!(
+        has_changed && has_removed,
+        "replacement observers: changed={has_changed}, removed={has_removed}"
+    );
+    assert!(
+        !attached_before_close.load(),
+        "replacement attached before the old observers retired"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_track_unsubscribe_keeps_options() {
+    let sm = new_manual_subscription_manager(None);
+    let resolver = new_test_data_track_resolver(true, true, "pub", "pubID");
+    let fps = 5_u32;
+    let options = livekit::DataTrackSubscriptionOptions {
+        target_fps: Some(fps),
+    };
+    let once = std::sync::Once::new();
+    sm.set_data_track_resolver({
+        let m = Arc::downgrade(&sm.sm);
+        let resolver = resolver.clone();
+        move |p, id| {
+            once.call_once(|| {
+                if let Some(sm) = m.upgrade() {
+                    sm.unsubscribe_from_data_track(id);
+                    sm.update_data_track_subscription_options(id, Some(&options));
+                }
+            });
+            resolver.resolve(p, id)
+        }
+    });
+    resolver.data_track.remove_subscriber_calls({
+        let m = Arc::downgrade(&sm.sm);
+        move |_p_id| {
+            if let Some(sm) = m.upgrade() {
+                set_test_data_down_track_closed(sm.get_subscribed_data_tracks()[0].clone());
+            }
+        }
+    });
+    sm.subscribe_to_data_track(&"track".into());
+    sm.reconcile_data_track_subscriptions();
+    assert_eq!(
+        1,
+        sm.get_subscribed_data_tracks().len(),
+        "in-flight subscribe should finish installing its track"
+    );
+    sm.reconcile_data_track_subscriptions();
+    assert!(sm.get_subscribed_data_tracks().is_empty());
+
+    sm.subscribe_to_data_track(&"track".into());
+    sm.reconcile_data_track_subscriptions();
+    let tracks = sm.get_subscribed_data_tracks();
+    assert_eq!(1, tracks.len());
+    let replacement = fakes::downcast::<FakeDataDownTrack>(tracks[0].clone());
+    assert_ne!(0, replacement.update_subscription_options_call_count());
+    assert_eq!(
+        fps,
+        replacement
+            .update_subscription_options_args_for_call(0)
+            .unwrap_or_default()
+            .target_fps(),
+        "target FPS lost during unsubscribe"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1627,6 +1867,10 @@ struct TestSubscriptionParams {
     // for the package
     subscribe_pacer: Option<Arc<SubscribePacer>>,
     reconcile_interval: Option<Duration>,
+    // `sm.params.Participant = p`
+    participant: Option<Arc<FakeLocalParticipant>>,
+    // what `newManualSubscriptionManager` does to the manager after it is made: no worker
+    manual: bool,
 }
 
 type TrackResolverFn =
@@ -1652,6 +1896,10 @@ struct TestSubscriptionManager {
     // sm.params.Participant.(*typesfakes.FakeLocalParticipant)
     participant: Arc<FakeLocalParticipant>,
     test_params: Arc<TestParams>,
+    // `sm.reconcileCh` and `sm.reconcileDataTrackCh` of a manager without a worker, which a
+    // test reads
+    manual_reconcile_ch: Option<Mutex<mpsc::Receiver<livekit::TrackId>>>,
+    manual_reconcile_data_track_ch: Option<Mutex<mpsc::Receiver<livekit::TrackId>>>,
 }
 
 impl Deref for TestSubscriptionManager {
@@ -1753,14 +2001,17 @@ fn new_test_subscription_manager() -> TestSubscriptionManager {
 fn new_test_subscription_manager_with_params(
     params: TestSubscriptionParams,
 ) -> TestSubscriptionManager {
-    let p = Arc::new(FakeLocalParticipant::default());
-    p.can_subscribe_returns(true);
-    p.id_returns("subID".into());
-    p.identity_returns("sub".into());
-    p.kind_returns(livekit::participant_info::Kind::Standard);
+    let p = params.participant.unwrap_or_else(|| {
+        let p = Arc::new(FakeLocalParticipant::default());
+        p.can_subscribe_returns(true);
+        p.id_returns("subID".into());
+        p.identity_returns("sub".into());
+        p.kind_returns(livekit::participant_info::Kind::Standard);
 
-    let tl = Arc::new(FakeParticipantTelemetryListener::default());
-    p.get_telemetry_listener_returns(tl);
+        let tl = Arc::new(FakeParticipantTelemetryListener::default());
+        p.get_telemetry_listener_returns(tl);
+        p
+    });
 
     let test_params = Arc::new(TestParams {
         track_resolver: Mutex::new(Arc::new(
@@ -1782,57 +2033,73 @@ fn new_test_subscription_manager_with_params(
     });
 
     let participant: Arc<dyn LocalParticipant> = p.clone();
-    let sm = SubscriptionManager::new_with_reconcile_interval(
-        SubscriptionManagerParams {
-            participant: Arc::downgrade(&participant),
-            logger: logger::get_logger(),
-            on_track_subscribed: Box::new({
-                let test_params = test_params.clone();
-                move |sub_track| {
-                    let f = test_params.on_track_subscribed.lock().clone();
-                    f(sub_track)
-                }
-            }),
-            on_track_unsubscribed: Box::new({
-                let test_params = test_params.clone();
-                move |sub_track| {
-                    let f = test_params.on_track_unsubscribed.lock().clone();
-                    f(sub_track)
-                }
-            }),
-            on_subscription_error: Box::new({
-                let test_params = test_params.clone();
-                move |track_id, fatal, err| {
-                    let f = test_params.on_subscription_error.lock().clone();
-                    f(track_id, fatal, err)
-                }
-            }),
-            track_resolver: Box::new({
-                let test_params = test_params.clone();
-                move |sub, track_id| {
-                    let f = test_params.track_resolver.lock().clone();
-                    f(sub, track_id)
-                }
-            }),
-            subscription_limit_audio: params.subscription_limit_audio,
-            subscription_limit_video: params.subscription_limit_video,
-            subscribe_pacer: params.subscribe_pacer,
-            data_track_resolver: Box::new({
-                let test_params = test_params.clone();
-                move |sub, track_id| {
-                    let f = test_params.data_track_resolver.lock().clone();
-                    f(sub, track_id)
-                }
-            }),
-            use_one_shot_signalling_mode: false,
-        },
-        params.reconcile_interval.unwrap_or(RECONCILE_INTERVAL),
-    );
+    let sm_params = SubscriptionManagerParams {
+        participant: Arc::downgrade(&participant),
+        logger: logger::get_logger(),
+        on_track_subscribed: Box::new({
+            let test_params = test_params.clone();
+            move |sub_track| {
+                let f = test_params.on_track_subscribed.lock().clone();
+                f(sub_track)
+            }
+        }),
+        on_track_unsubscribed: Box::new({
+            let test_params = test_params.clone();
+            move |sub_track| {
+                let f = test_params.on_track_unsubscribed.lock().clone();
+                f(sub_track)
+            }
+        }),
+        on_subscription_error: Box::new({
+            let test_params = test_params.clone();
+            move |track_id, fatal, err| {
+                let f = test_params.on_subscription_error.lock().clone();
+                f(track_id, fatal, err)
+            }
+        }),
+        track_resolver: Box::new({
+            let test_params = test_params.clone();
+            move |sub, track_id| {
+                let f = test_params.track_resolver.lock().clone();
+                f(sub, track_id)
+            }
+        }),
+        subscription_limit_audio: params.subscription_limit_audio,
+        subscription_limit_video: params.subscription_limit_video,
+        subscribe_pacer: params.subscribe_pacer,
+        data_track_resolver: Box::new({
+            let test_params = test_params.clone();
+            move |sub, track_id| {
+                let f = test_params.data_track_resolver.lock().clone();
+                f(sub, track_id)
+            }
+        }),
+        use_one_shot_signalling_mode: false,
+    };
+    let (sm, reconcile_ch, reconcile_data_track_ch) = if params.manual {
+        let (sm, reconcile_ch, reconcile_data_track_ch) =
+            SubscriptionManager::new_without_worker(sm_params);
+        // `<-sm.doneCh` of the stopped worker
+        drop(CloseDoneCh(sm.done_ch.clone()));
+        (
+            sm,
+            Some(Mutex::new(reconcile_ch)),
+            Some(Mutex::new(reconcile_data_track_ch)),
+        )
+    } else {
+        let sm = SubscriptionManager::new_with_reconcile_interval(
+            sm_params,
+            params.reconcile_interval.unwrap_or(RECONCILE_INTERVAL),
+        );
+        (sm, None, None)
+    };
 
     TestSubscriptionManager {
         sm,
         participant: p,
         test_params,
+        manual_reconcile_ch: reconcile_ch,
+        manual_reconcile_data_track_ch: reconcile_data_track_ch,
     }
 }
 
@@ -2094,3 +2361,8 @@ fn data_down_track_on_close_args_for_call(
     assert!(Weak::ptr_eq(fake, &Arc::downgrade(fddt)));
     on_close[i].clone()
 }
+
+// subscription_notifier_test.go, which has no source file of its own to go with: it tests
+// this manager, with the helpers of this file
+#[path = "subscription_notifier_test.rs"]
+mod subscription_notifier_test;

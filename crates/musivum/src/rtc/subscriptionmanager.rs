@@ -55,7 +55,8 @@
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 788c418d0
-//   (livekit/livekit#5249), 46b81ee00 (livekit/livekit#5265).
+//   (livekit/livekit#5249), 46b81ee00 (livekit/livekit#5265), b80b65978
+//   (livekit/livekit#5250).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -172,6 +173,30 @@ impl SubscriptionManager {
         params: SubscriptionManagerParams,
         reconcile_interval: Duration,
     ) -> Arc<Self> {
+        let (m, reconcile_rx, reconcile_data_track_rx) = Self::new_without_worker(params);
+
+        time::spawn(Self::reconcile_worker(
+            m.this.clone(),
+            m.close_ch.clone(),
+            reconcile_rx,
+            reconcile_data_track_rx,
+            CloseDoneCh(m.done_ch.clone()),
+            reconcile_interval,
+        ));
+        m
+    }
+
+    // The manager with the receiving halves of its queues, before its worker is started. New:
+    // the tests that run the worker's passes themselves (`newManualSubscriptionManager`, which
+    // stops the worker of a manager and opens the manager again) keep it so.
+    #[allow(clippy::type_complexity)]
+    fn new_without_worker(
+        params: SubscriptionManagerParams,
+    ) -> (
+        Arc<Self>,
+        mpsc::Receiver<livekit::TrackId>,
+        mpsc::Receiver<livekit::TrackId>,
+    ) {
         let (reconcile_ch, reconcile_rx) = mpsc::channel(50);
         let (reconcile_data_track_ch, reconcile_data_track_rx) = mpsc::channel(5);
         let m = Arc::new_cyclic(|this: &Weak<SubscriptionManager>| SubscriptionManager {
@@ -193,16 +218,7 @@ impl SubscriptionManager {
             reconcile_overflow: atomic::Bool::new(false),
             reconcile_data_track_overflow: atomic::Bool::new(false),
         });
-
-        time::spawn(Self::reconcile_worker(
-            m.this.clone(),
-            m.close_ch.clone(),
-            reconcile_rx,
-            reconcile_data_track_rx,
-            CloseDoneCh(m.done_ch.clone()),
-            reconcile_interval,
-        ));
-        m
+        (m, reconcile_rx, reconcile_data_track_rx)
     }
 
     pub fn close(&self, is_expected_to_resume: bool) {
@@ -815,7 +831,7 @@ impl SubscriptionManager {
         if m.subscriptions
             .get(&s.track_id)
             .is_some_and(|sub| Arc::ptr_eq(sub, s))
-            && s.needs_cleanup()
+            && s.cleanup(|s| s.outer.subscribed_track.is_some())
         {
             debugw!(s.logger, "cleanup removing subscription");
             m.subscriptions.remove(&s.track_id);
@@ -891,29 +907,10 @@ impl SubscriptionManager {
             return;
         }
 
-        if s.needs_unsubscribe() {
-            if let Err(err) = self.unsubscribe_data_track(s) {
-                warnw!(s.logger, "failed to unsubscribe", err);
-            }
-
-            // a subscribe during the removal sets the entry as desired again, keep it then
-            let removed = {
-                let mut m = self.lock.write();
-                let removed = m
-                    .data_track_subscriptions
-                    .get(&s.track_id)
-                    .is_some_and(|sub| Arc::ptr_eq(sub, s))
-                    && !s.is_desired();
-                if removed {
-                    m.data_track_subscriptions.remove(&s.track_id);
-                }
-                removed
-            };
-            self.notify_data_track_subscriber_handles();
-            if !removed {
-                self.queue_reconcile_data_track(&s.track_id);
-            }
-            return;
+        if s.needs_unsubscribe()
+            && let Err(err) = self.unsubscribe_data_track(s)
+        {
+            warnw!(s.logger, "failed to unsubscribe", err);
         }
 
         let cleaned_up = {
@@ -922,7 +919,7 @@ impl SubscriptionManager {
                 .data_track_subscriptions
                 .get(&s.track_id)
                 .is_some_and(|sub| Arc::ptr_eq(sub, s))
-                && s.needs_cleanup();
+                && s.cleanup(|s| s.outer.data_down_track.is_some());
             if cleaned_up {
                 debugw!(s.logger, "cleanup removing data track subscription");
                 m.data_track_subscriptions.remove(&s.track_id);
@@ -1396,9 +1393,9 @@ impl SubscriptionManager {
         let Some(sub_track) = s.get_subscribed_track() else {
             return;
         };
-        s.set_subscribed_track(None);
         s.set_changed_notifier(None);
         s.set_removed_notifier(None);
+        s.set_subscribed_track(None);
 
         let kind = sub_track.media_track().map(|track| track.kind());
         let mut relieve_from_limits = false;
@@ -1654,9 +1651,9 @@ impl SubscriptionManager {
         if s.get_data_down_track().is_none() {
             return;
         }
-        s.set_data_down_track(None);
         s.set_changed_notifier(None);
         s.set_removed_notifier(None);
+        s.set_data_down_track(None);
 
         self.unmark_subscribed_to(&s.get_publisher_id(), &s.track_id);
         self.notify_data_track_subscriber_handles();
@@ -1871,13 +1868,10 @@ impl<T> TrackSubscription<T> {
         }
         s.desired = desired;
 
-        // when no longer desired, we no longer care about change notifications
+        // Keep observers until teardown: an unsubscribe may be canceled before reconciliation.
         if desired {
             // reset attempts
             self.num_attempts.store(0);
-        } else {
-            self.set_changed_notifier_locked(&mut s, None);
-            self.set_removed_notifier_locked(&mut s, None);
         }
         true
     }
@@ -1936,10 +1930,7 @@ impl<T> TrackSubscription<T> {
         let existing = std::mem::replace(&mut s.changed_notifier, notifier);
 
         if let Some(existing) = existing {
-            let subscriber_id = self.subscriber_id.clone();
-            time::spawn(async move {
-                existing.remove_observer(subscriber_id.as_str());
-            });
+            existing.remove_observer(self.subscriber_id.as_str());
         }
         true
     }
@@ -1961,12 +1952,28 @@ impl<T> TrackSubscription<T> {
         let existing = std::mem::replace(&mut s.removed_notifier, notifier);
 
         if let Some(existing) = existing {
-            let subscriber_id = self.subscriber_id.clone();
-            time::spawn(async move {
-                existing.remove_observer(subscriber_id.as_str());
-            });
+            existing.remove_observer(self.subscriber_id.as_str());
         }
         true
+    }
+
+    // The full scan also selects attached, undesired tracks for unsubscribe.
+    // Among trackless entries, skip a settings hold only if it has no observers.
+    fn needs_cleanup(&self) -> bool {
+        let s = self.lock.read();
+        !s.desired
+            && (s.changed_notifier.is_some() || s.removed_notifier.is_some() || !s.is_kept_locked())
+    }
+
+    // Called with the manager lock held. A settings hold keeps the entry, not its observers.
+    fn cleanup(&self, has_track_locked: impl FnOnce(&TrackSubscriptionInner<T>) -> bool) -> bool {
+        let mut s = self.lock.write();
+        if s.desired || has_track_locked(&s) {
+            return false;
+        }
+        self.set_changed_notifier_locked(&mut s, None);
+        self.set_removed_notifier_locked(&mut s, None);
+        !s.is_kept_locked()
     }
 
     fn handle_source_track_removed(&self) {
@@ -2188,11 +2195,6 @@ impl MediaTrackSubscription {
         let s = self.lock.read();
         s.desired && s.outer.subscribed_track.is_some() && !s.outer.bound
     }
-
-    fn needs_cleanup(&self) -> bool {
-        let s = self.lock.read();
-        !s.desired && s.outer.subscribed_track.is_none() && !s.is_kept_locked()
-    }
 }
 
 // -----------------------------------------------------------------
@@ -2245,11 +2247,6 @@ impl DataTrackSubscription {
     fn needs_unsubscribe(&self) -> bool {
         let s = self.lock.read();
         !s.desired && s.outer.data_down_track.is_some()
-    }
-
-    fn needs_cleanup(&self) -> bool {
-        let s = self.lock.read();
-        !s.desired && s.outer.data_down_track.is_none() && !s.is_kept_locked()
     }
 
     fn set_data_down_track(&self, data_down_track: Option<Arc<dyn DataDownTrack>>) {

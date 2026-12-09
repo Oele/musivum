@@ -114,6 +114,12 @@ impl DataDownTrack {
         }
     }
 
+    // `dt.onClose` under `dt.lock`, which upstream's tests of the subscription manager read
+    #[cfg(test)]
+    pub(super) fn on_close_for_test(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        self.inner.lock().on_close.clone()
+    }
+
     pub fn handle(&self) -> u16 {
         self.params.handle
     }
