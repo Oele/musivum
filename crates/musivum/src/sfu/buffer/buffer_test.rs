@@ -9,8 +9,9 @@
 // out, and so is the assertion on allocations of `TestIngestNoAlloc`, whose one input buffer
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
-// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 1d0bae0f7
-// (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235), d7177c0c2 (livekit/livekit#5322).
+// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 9a2693259
+// (livekit/livekit#5114), 031e7bd61 (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213),
+// de817c7d5 (livekit/livekit#5235), d7177c0c2 (livekit/livekit#5322).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;

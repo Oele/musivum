@@ -3,7 +3,7 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Where the original compares pointers (`require.Same`,
 // `require.NotSame`) the `Arc`s are compared. Has upstream's fixes after v1.13.11: 9a2693259
-// (livekit/livekit#5114).
+// (livekit/livekit#5114), 23ebcc2d4 (livekit/livekit#5302).
 
 use std::sync::Arc;
 

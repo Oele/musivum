@@ -70,8 +70,8 @@
 // - `DebugInfo` is a JSON object; the bind state is in it as its number, which is what the
 //   original's value becomes when it is written as JSON.
 // - `io.EOF` from the receiver's `ReadRTP` is `Error::Eof`.
-// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125), 9ceb00633
-// (livekit/livekit#5182), 1d0bae0f7 (livekit/livekit#5213).
+// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125), 08770220c
+//   (livekit/livekit#5179), 9ceb00633 (livekit/livekit#5182), 1d0bae0f7 (livekit/livekit#5213).
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
