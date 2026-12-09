@@ -55,6 +55,7 @@ async fn test_down_track_set_receiver() {
             strip_packet_trailer: false,
             enable_start_at_desired_quality: false,
             rtx_budget: Default::default(),
+            bindable_codecs: Vec::new(),
         })
         .unwrap();
         TestDownTrack {
