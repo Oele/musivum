@@ -32,7 +32,7 @@
 //   original calls `require` inside the stub (on the transport's thread).
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
-//   (livekit/livekit#5115).
+//   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -2315,6 +2315,357 @@ async fn test_leave_join_session() {
     p.join_session(None);
     assert_eq!(2, tl.on_track_unpublished_call_count());
     assert_eq!(2, tl.on_track_published_call_count());
+}
+
+const PENDING_TRACK_CID: &str = "C";
+// `parkDeadline` is the longest the original waits for a request to park on the lock; here the
+// time a request is given to reach it (see `wait_for_pending_tracks_lock_waiter`)
+const PARK_WAIT: StdDuration = StdDuration::from_millis(100);
+
+fn new_participant_with_pending_track(kind: livekit::TrackType) -> (Arc<ParticipantImpl>, String) {
+    let p = new_participant_for_test("test");
+    p.add_track(&livekit::AddTrackRequest {
+        cid: PENDING_TRACK_CID.to_string(),
+        name: "track".to_string(),
+        r#type: kind as i32,
+        width: 640,
+        height: 360,
+        ..Default::default()
+    });
+    assert!(has_pending_track(&p, PENDING_TRACK_CID));
+    let sid = pending_track_infos(&p, PENDING_TRACK_CID)[0].sid.clone();
+    (p, sid)
+}
+
+// the same move mediaTrackReceived performs, with pendingTracksLock held
+fn publish_pending_track_locked(
+    p: &ParticipantImpl,
+    pt: &mut PendingTracks,
+    kind: livekit::TrackType,
+) -> Arc<MediaTrack> {
+    let (signal_cid, ti, _, _, _) = pt.get_pending_track(PENDING_TRACK_CID, kind, true);
+    p.add_media_track(pt, &signal_cid, &ti.unwrap())
+}
+
+fn publish_pending_track(p: &ParticipantImpl, kind: livekit::TrackType) -> Arc<MediaTrack> {
+    let mut pt = p.pending_tracks_lock.write();
+    publish_pending_track_locked(p, &mut pt, kind)
+}
+
+// The original finds the request's goroutine parked on pendingTracksLock in the stacks of all
+// goroutines (`runtime.Stack`); another thread's stack cannot be read here, so the request is
+// given `PARK_WAIT` to reach the lock, and must not have returned by then.
+fn wait_for_pending_tracks_lock_waiter<R>(method: &str, returned: &tokio::task::JoinHandle<R>) {
+    std::thread::sleep(PARK_WAIT);
+    assert!(
+        !returned.is_finished(),
+        "{method} returned without waiting on pendingTracksLock"
+    );
+}
+
+// publishes while request waits on pendingTracksLock, so a request that looks up
+// published tracks before taking the lock misses the track in both places
+async fn request_during_publish<R: Send + 'static>(
+    p: &Arc<ParticipantImpl>,
+    kind: livekit::TrackType,
+    method: &str,
+    request: impl FnOnce() -> R + Send + 'static,
+) -> (Arc<MediaTrack>, R) {
+    let (mt, returned) = {
+        let mut pt = p.pending_tracks_lock.write();
+        let returned = tokio::task::spawn_blocking(request);
+        wait_for_pending_tracks_lock_waiter(method, &returned);
+        (publish_pending_track_locked(p, &mut pt, kind), returned)
+    };
+    let r = returned.await.unwrap();
+    (mt, r)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_set_track_muted_while_track_moves_to_published() {
+    let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Audio);
+    let (mt, info) = request_during_publish(&p, livekit::TrackType::Audio, "setTrackMuted", {
+        let p = p.clone();
+        move || p.set_track_muted(&livekit::MuteTrackRequest { sid, muted: true }, false)
+    })
+    .await;
+    assert!(info.is_some(), "mute answered NOT_FOUND");
+    assert!(mt.is_muted());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_audio_track_while_track_moves_to_published() {
+    let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Audio);
+    let (mt, result) = request_during_publish(&p, livekit::TrackType::Audio, "UpdateAudioTrack", {
+        let p = p.clone();
+        move || {
+            p.update_audio_track(&livekit::UpdateLocalAudioTrack {
+                track_sid: sid,
+                features: vec![livekit::AudioTrackFeature::TfStereo as i32],
+            })
+        }
+    })
+    .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        mt.to_proto()
+            .audio_features
+            .contains(&(livekit::AudioTrackFeature::TfStereo as i32))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_video_track_while_track_moves_to_published() {
+    let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Video);
+    let (mt, result) = request_during_publish(&p, livekit::TrackType::Video, "UpdateVideoTrack", {
+        let p = p.clone();
+        move || {
+            p.update_video_track(&livekit::UpdateLocalVideoTrack {
+                track_sid: sid,
+                width: 1280,
+                height: 720,
+            })
+        }
+    })
+    .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(1280, mt.to_proto().width);
+}
+
+// readers are never ordered with each other, so writes made under RLock from
+// two goroutines are a race report even without overlapping in time
+//
+// (Go's race detector finds that; here a write under a read guard does not compile, so the
+// tests that use this cannot fail. They are ported for what they run.)
+fn race_on_pending_track(request: impl Fn() + Sync) {
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                let _runtime = runtime.enter();
+                request();
+            });
+        }
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_set_track_muted_writes_pending_under_write_lock() {
+    let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Audio);
+    race_on_pending_track(|| {
+        p.set_track_muted(
+            &livekit::MuteTrackRequest {
+                sid: sid.clone(),
+                muted: true,
+            },
+            false,
+        );
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_audio_track_writes_pending_under_write_lock() {
+    let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Audio);
+    race_on_pending_track(|| {
+        let _ = p.update_audio_track(&livekit::UpdateLocalAudioTrack {
+            track_sid: sid.clone(),
+            features: vec![livekit::AudioTrackFeature::TfStereo as i32],
+        });
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_video_track_writes_pending_under_write_lock() {
+    let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Video);
+    race_on_pending_track(|| {
+        let _ = p.update_video_track(&livekit::UpdateLocalVideoTrack {
+            track_sid: sid.clone(),
+            width: 1280,
+            height: 720,
+        });
+    });
+}
+
+// the publisher's renegotiation offer for the pending track, as pion parses it
+fn pending_video_offer() -> String {
+    format!(
+        "v=0\r\n\
+         o=- 1 1 IN IP4 127.0.0.1\r\n\
+         s=-\r\n\
+         t=0 0\r\n\
+         m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
+         c=IN IP4 0.0.0.0\r\n\
+         a=mid:0\r\n\
+         a=sendonly\r\n\
+         a=msid:stream {PENDING_TRACK_CID}\r\n\
+         a=rtpmap:96 VP8/90000\r\n\
+         a=rid:q send\r\n\
+         a=rid:h send\r\n\
+         a=rid:f send\r\n\
+         a=simulcast:send q;h;f\r\n"
+    )
+}
+
+// MutePublishedTrack and the TrackMuted telemetry event marshal the returned
+// TrackInfo outside the lock, while the publisher offer writes the pending one's layers
+//
+// (a race for Go's race detector; the returned info is a copy here, and the test cannot fail)
+#[tokio::test(flavor = "multi_thread")]
+async fn test_set_track_muted_return_is_unshared_with_publisher_offer() {
+    let p = new_participant_for_test("test");
+    let layer = |quality: livekit::VideoQuality, width: u32, height: u32| livekit::VideoLayer {
+        quality: quality as i32,
+        width,
+        height,
+        ..Default::default()
+    };
+    p.add_track(&livekit::AddTrackRequest {
+        cid: PENDING_TRACK_CID.to_string(),
+        name: "track".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        width: 1280,
+        height: 720,
+        layers: vec![
+            layer(livekit::VideoQuality::Low, 320, 180),
+            layer(livekit::VideoQuality::Medium, 640, 360),
+            layer(livekit::VideoQuality::High, 1280, 720),
+        ],
+        ..Default::default()
+    });
+    let info = p.set_track_muted(
+        &livekit::MuteTrackRequest {
+            sid: pending_track_infos(&p, PENDING_TRACK_CID)[0].sid.clone(),
+            muted: true,
+        },
+        true,
+    );
+    let info = info.expect("track info");
+
+    let offer = SessionDescription {
+        r#type: SdpType::Offer,
+        sdp: pending_video_offer(),
+    }
+    .unmarshal()
+    .unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let _ = info.encode_to_vec();
+        });
+        s.spawn(|| {
+            let _runtime = runtime.enter();
+            let media: Vec<&sdp::MediaDescription> = offer.media_descriptions.iter().collect();
+            p.update_rids_from_sdp(&offer, &media);
+        });
+    });
+}
+
+// the signal sink marshals the TrackPublished response on its own goroutine,
+// so a later update must not write the TrackInfo it carries
+//
+// (a race for Go's race detector; the sink is handed a message of its own here, and the tests
+// that use this cannot fail)
+fn update_while_track_published_marshals(
+    kind: livekit::TrackType,
+    update: impl FnOnce(&ParticipantImpl, &str) -> Result<(), Error>,
+) {
+    let p = new_participant_for_test("test");
+    let (marshaled_tx, marshaled) = std::sync::mpsc::channel::<()>();
+    let marshaled_tx = Mutex::new(marshaled_tx);
+    fake_sink(&p).write_message_calls(move |msg| {
+        let marshaled_tx = marshaled_tx.lock().clone();
+        std::thread::spawn(move || {
+            if let Message::SignalResponse(res) = &msg {
+                let _ = res.encode_to_vec();
+            }
+            let _ = marshaled_tx.send(());
+        });
+        Ok(())
+    });
+    p.add_track(&livekit::AddTrackRequest {
+        cid: PENDING_TRACK_CID.to_string(),
+        name: "track".to_string(),
+        r#type: kind as i32,
+        ..Default::default()
+    });
+    let sid = pending_track_infos(&p, PENDING_TRACK_CID)[0].sid.clone();
+    update(&p, &sid).unwrap();
+    marshaled.recv().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_audio_track_leaves_sent_track_info_unshared() {
+    update_while_track_published_marshals(livekit::TrackType::Audio, |p, sid| {
+        p.update_audio_track(&livekit::UpdateLocalAudioTrack {
+            track_sid: sid.to_string(),
+            features: vec![livekit::AudioTrackFeature::TfStereo as i32],
+        })
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_video_track_leaves_sent_track_info_unshared() {
+    update_while_track_published_marshals(livekit::TrackType::Video, |p, sid| {
+        p.update_video_track(&livekit::UpdateLocalVideoTrack {
+            track_sid: sid.to_string(),
+            width: 1280,
+            height: 720,
+        })
+    });
+}
+
+// a second AddTrack for a pending cid queues a replacement that reuses the SID,
+// so it is still pending once the first one publishes
+fn new_participant_with_queued_replacement(
+    kind: livekit::TrackType,
+) -> (Arc<ParticipantImpl>, String) {
+    let (p, sid) = new_participant_with_pending_track(kind);
+    p.add_track(&livekit::AddTrackRequest {
+        cid: PENDING_TRACK_CID.to_string(),
+        name: "track".to_string(),
+        r#type: kind as i32,
+        width: 640,
+        height: 360,
+        ..Default::default()
+    });
+    publish_pending_track(&p, kind);
+    assert_eq!(sid, pending_track_infos(&p, PENDING_TRACK_CID)[0].sid);
+    (p, sid)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_set_track_muted_reaches_queued_replacement() {
+    let (p, sid) = new_participant_with_queued_replacement(livekit::TrackType::Audio);
+    assert!(
+        p.set_track_muted(&livekit::MuteTrackRequest { sid, muted: true }, false,)
+            .is_some()
+    );
+    assert!(pending_track_infos(&p, PENDING_TRACK_CID)[0].muted);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_audio_track_reaches_queued_replacement() {
+    let (p, sid) = new_participant_with_queued_replacement(livekit::TrackType::Audio);
+    p.update_audio_track(&livekit::UpdateLocalAudioTrack {
+        track_sid: sid,
+        features: vec![livekit::AudioTrackFeature::TfStereo as i32],
+    })
+    .unwrap();
+    #[allow(deprecated)]
+    let stereo = pending_track_infos(&p, PENDING_TRACK_CID)[0].stereo;
+    assert!(stereo);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_video_track_reaches_queued_replacement() {
+    let (p, sid) = new_participant_with_queued_replacement(livekit::TrackType::Video);
+    p.update_video_track(&livekit::UpdateLocalVideoTrack {
+        track_sid: sid,
+        width: 1280,
+        height: 720,
+    })
+    .unwrap();
+    assert_eq!(1280, pending_track_infos(&p, PENDING_TRACK_CID)[0].width);
 }
 
 // ---- helpers of this file, new

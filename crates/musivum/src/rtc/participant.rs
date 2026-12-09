@@ -18,9 +18,7 @@
 //   the original changes under that lock; what `pendingTracksLock`, `updateLock`,
 //   `joiningMessageLock` and `rpcLock` guard is in a struct of each. The functions upstream
 //   calls with `pendingTracksLock` held take that struct (`&mut PendingTracks`), or are its
-//   methods where they use nothing else of the participant. Where the original changes pending
-//   tracks under the read lock (`setTrackMuted`, `UpdateAudioTrack`, `UpdateVideoTrack`), the
-//   write lock is taken. The atomic values (`id`, `closeReason`, `grants`, the listeners, the
+//   methods where they use nothing else of the participant. The atomic values (`id`, `closeReason`, `grants`, the listeners, the
 //   helper, `migrateState`) are behind locks of their own; `state` is its number, swapped as
 //   upstream; the times that are an `atomic.Pointer` are the zero time for nil. A pending
 //   track's infos are values: where Go hands out a pointer into the pending track, a copy is
@@ -87,7 +85,8 @@
 // - `PingIntervalSeconds` and `PingTimeoutSeconds` are `i32`, as `JoinResponse` has them; the
 //   transport manager converts.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
-//   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146).
+//   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146), beee7b0ea
+//   (livekit/livekit#5147).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -4247,27 +4246,32 @@ impl ParticipantImpl {
             supervisor.set_publication_mute(&track_id, mute.muted);
         }
 
-        let (track, mut changed) = self
-            .up_track_manager
-            .set_published_track_muted(&track_id, mute.muted);
-        let mut track_info = track.map(|track| track.to_proto());
-
-        // update mute status in any pending/queued add track requests too
+        let mut track_info: Option<livekit::TrackInfo> = None;
+        let mut changed = false;
         {
-            // the write lock, as the pending tracks are changed (the original takes the read
-            // lock)
             let mut pt = self.pending_tracks_lock.write();
+            // update mute status in any pending/queued add track requests too
             for pti in pt.pending_tracks.values_mut() {
                 for ti in &mut pti.track_infos {
                     if ti.sid == track_id.as_str() {
                         changed = changed || ti.muted != mute.muted;
                         ti.muted = mute.muted;
                         if track_info.is_none() {
+                            // callers marshal it unlocked, and updateRidsFromSDP writes the stored one in place
                             track_info = Some(ti.clone());
                         }
                     }
                 }
             }
+        }
+
+        // after the pending pass, so a publish that moves the track in between is still found
+        if let (Some(track), mute_changed) = self
+            .up_track_manager
+            .set_published_track_muted(&track_id, mute.muted)
+        {
+            track_info = Some(track.to_proto());
+            changed = changed || mute_changed;
         }
 
         if let Some(track_info) = &track_info
@@ -5356,18 +5360,8 @@ impl ParticipantImpl {
     }
 
     pub fn update_audio_track(&self, update: &livekit::UpdateLocalAudioTrack) -> Result<(), Error> {
-        if self
-            .up_track_manager
-            .update_published_audio_track(update)
-            .is_some()
-        {
-            return Ok(());
-        }
-
         let mut is_pending = false;
         {
-            // the write lock, as the pending tracks are changed (the original takes the read
-            // lock)
             let mut pt = self.pending_tracks_lock.write();
             for pti in pt.pending_tracks.values_mut() {
                 for ti in &mut pti.track_infos {
@@ -5393,7 +5387,14 @@ impl ParticipantImpl {
                 }
             }
         }
-        if is_pending {
+
+        // after the pending pass, so a publish that moves the track in between is still found
+        if self
+            .up_track_manager
+            .update_published_audio_track(update)
+            .is_some()
+            || is_pending
+        {
             return Ok(());
         }
 
@@ -5409,18 +5410,8 @@ impl ParticipantImpl {
     }
 
     pub fn update_video_track(&self, update: &livekit::UpdateLocalVideoTrack) -> Result<(), Error> {
-        if self
-            .up_track_manager
-            .update_published_video_track(update)
-            .is_some()
-        {
-            return Ok(());
-        }
-
         let mut is_pending = false;
         {
-            // the write lock, as the pending tracks are changed (the original takes the read
-            // lock)
             let mut pt = self.pending_tracks_lock.write();
             for pti in pt.pending_tracks.values_mut() {
                 for ti in &mut pti.track_infos {
@@ -5433,7 +5424,14 @@ impl ParticipantImpl {
                 }
             }
         }
-        if is_pending {
+
+        // after the pending pass, so a publish that moves the track in between is still found
+        if self
+            .up_track_manager
+            .update_published_video_track(update)
+            .is_some()
+            || is_pending
+        {
             return Ok(());
         }
 
