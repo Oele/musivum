@@ -232,6 +232,47 @@ close to their originals so that each release can be followed as a diff. Per rel
    selection (`videolayerselector/`), the degraded-network and load comparisons (`tests/netem`,
    `tests/load`, three runs per scenario and server, as above).
 
+### Fixes taken from upstream's main ahead of a release
+
+When a bug that clients meet is already fixed on LiveKit's main but not released, the fix
+is taken by itself: translated where it falls, its tests ported and seen failing without
+it, one commit per upstream commit ("..., as upstream since livekit/livekit#N"), and the
+header of each file it changes keeps its pin and lists it: `Has upstream's fixes after
+v1.13.11: <hash> (livekit/livekit#N), ...`. A test file that upstream added after the pin
+says so in its header. When the pin moves past them, these commits are already in: the
+report's diff of such a file shows them as changes to take, and they are checked off
+against the list in the header, not ported twice.
+
+Taken on 2026-12-08 and 2026-12-09, after v1.13.11 (LiveKit had made no release since):
+
+- **Publisher SDP and ICE:** 0d762b4 (#5122, which also raised the protocol to 19), 2d4bd8af5
+  (#5133), 0ad326e7f (#5186), 2e002d5d0 (#5276), cbb259a34 (#5296, a test; its fix is
+  livekit/protocol's d88359424, livekit/protocol#2028, taken into `protocol/sdp/sdp.rs`),
+  05318853f (#5333, LiveKit's nomination follower, which lives in `third_party/rtc-ice` here:
+  its `MUSIVUM.md`).
+- **Publishing:** 2f7337b75 (#5087), ebc71a6d1 (#5102), 996b5bfb9 (#5106), b7af480c2 (#5115),
+  0dd174b3e (#5146), beee7b0ea (#5147), 6087e6bef (#5148), 401ddb143 (#5154), 2ff5c83ec
+  (#5158), fc8104b41 (#5166), 8af97efcf (#5180), 5713a57a6 (#5275).
+- **Subscribing and the room:** 8eb162f10 (#5117), 7da670eef (#5126), 84aae1d10 (#5163),
+  bcd327976 (#5208), baf98cc56 (#5218), c8196add0 (#5177), 529bd357b (#5196), 6c88c9860
+  (#5246), 788c418d0 (#5249), 46b81ee00 (#5265), ae96b6b8a (#5175), b80b65978 (#5250),
+  383aa6ae7 (#5312), and of 4b9f2f75 (#5274) only its change to the subscription manager's
+  test helpers.
+- **sfu:** 13b23fa72 (#5121), e0e34aba8 (#5092), 4a2615f12 (#5093), 031e7bd61 (#5192),
+  1d0bae0f7 (#5213), de817c7d5 (#5235), 23ebcc2d4 (#5302), d7177c0c2 (#5322), d5f5bcb60
+  (#5094), 9a2693259 (#5114), 4cbf2d3eb (#5125), 94edd5da7 (#5135), 08770220c (#5179),
+  9ceb00633 (#5182), 7352c1d67 (#5191), d5508f68f (#5217), e55b16039 (#5238). Already true
+  of musivum, nothing to change: 246639c5 (#5247) and 4951b4c4 (#5248), whose clocks are the
+  same one here.
+
+Left for the next release: 347e639f (#5291, replaying missed disconnects on resume) needs
+a newer `livekit/protocol` and reconnect code that later commits reshaped. Not taken, as
+features rather than fixes or as parts musivum does not use: migration, ICE-lite and the
+DTLS role (#5143, #5260, #5262, #5280, #5293, #5299, #5301), FlexFEC (#5039, #5194, #5195),
+a client's preferred ICE candidate protocol (#5267, #5268, #5270), telemetry, statistics
+and logging, data features (#5112, #5113, #5185, #5285), the RTP statistics refactors (#5220,
+#5237), agents, SIP, egress and ingress.
+
 ## Open questions
 
 - Upstream discussions cover the [RTP padding size](https://github.com/webrtc-rs/rtc/issues/327)
