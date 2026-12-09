@@ -37,7 +37,8 @@
 //   `rtp_munger_debug_info` gives the munger's `RtpMungerDebugInfo`; `filter_rtx` returns a
 //   vector also when it filters nothing.
 // - The `break` out of the `switch` in `determine_codec` is an `else`.
-// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094).
+// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), d5508f68f
+//   (livekit/livekit#5217).
 
 use std::fmt;
 use std::sync::Arc;
@@ -2881,7 +2882,19 @@ impl Forwarder {
             //
             // To differentiate between the two cases, drop only when in DEFICIENT state.
             //
+            // Roll the outgoing timestamp back, or pad a gap. Leaving the dropped
+            // packet's timestamp in place holds the switch clock on the higher layer,
+            // so a lower layer that stays a little behind is rejected on every keyframe.
             tp.should_drop = true;
+            match tp.rtp.sn_ordering {
+                SequenceNumberOrdering::Contiguous => {
+                    f.rtp_munger.packet_dropped(ext_pkt);
+                }
+                SequenceNumberOrdering::Gap | SequenceNumberOrdering::OutOfOrder => {
+                    tp.pad_dropped_slot = true;
+                }
+                SequenceNumberOrdering::Duplicate => {}
+            }
             return (tp, Ok(()));
         }
 

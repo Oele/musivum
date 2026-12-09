@@ -17,7 +17,8 @@
 //   400 starts and durations of Go's `rand.New(rand.NewSource(1))` are written out, taken
 //   from a run of a Go program that draws them as the test does.
 // - The subtests are blocks or loops that name themselves in their assertions.
-// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), d5508f68f
+//   (livekit/livekit#5217).
 
 use super::*;
 use crate::mediatransportutil;
@@ -4343,5 +4344,190 @@ fn test_forwarder_skip_reference_ts_restart_no_offset() {
         "timestamp jumped {} ticks ({:.1} s) on the switch after restart",
         advance,
         advance as f64 / 90000.0
+    );
+}
+
+// A bandwidth downgrade keeps the subscriber on the higher spatial layer until a lower-layer
+// keyframe is close enough in time. These tests keep the higher layer flowing, with sender
+// reports, and ask whether a lower layer that trails by a fixed amount is ever forwarded.
+// Trails are LayerSwitchBehindThresholdSeconds plus or minus 10ms.
+const DOWNGRADE_TRAIL_CLOCK_RATE: i64 = 90000;
+
+fn downgrade_switch_threshold() -> Duration {
+    Duration::from_secs_f64(LAYER_SWITCH_BEHIND_THRESHOLD_SECONDS)
+}
+
+fn downgrade_trail_bitrates() -> Bitrates {
+    let mut brs = Bitrates::default();
+    brs[0][0] = 100_000;
+    brs[2][0] = 2_000_000;
+    brs
+}
+
+// startDowngradeTrailForwarder forwards layer 2, then allocates only layer 0 because that is
+// all the channel can hold. The subscriber is deficient: target is 0, current stays 2.
+#[track_caller]
+fn start_downgrade_trail_forwarder() -> Forwarder {
+    let f = new_wrap_test_forwarder(false);
+    const HIGH_BASE: u32 = 1_000_000;
+    const LOW_BASE: u32 = 100_000;
+
+    let alloc = f.allocate_optimal(&[2], downgrade_trail_bitrates(), true, false);
+    assert_eq!(2, alloc.target_layer.spatial);
+
+    let (tp, err) = f.get_translation_params(
+        &wrap_test_key_frame(WRAP_TEST_SSRC_HIGH, 1000, HIGH_BASE, 0, 2),
+        2,
+    );
+    assert_eq!(Ok(()), err);
+    assert!(!tp.should_drop);
+    assert_eq!(2, f.current_layer().spatial);
+
+    // one more in-order frame so the following drops are not the first packet
+    let (tp, err) = f.get_translation_params(
+        &wrap_test_key_frame(WRAP_TEST_SSRC_HIGH, 1001, HIGH_BASE + WRAP_TEST_FRAME, 0, 2),
+        2,
+    );
+    assert_eq!(Ok(()), err);
+    assert!(!tp.should_drop);
+
+    let now = time::now();
+    f.set_ref_sender_report(2, &wrap_test_sender_report(now, HIGH_BASE));
+    f.set_ref_sender_report(0, &wrap_test_sender_report(now, LOW_BASE));
+
+    f.provisional_allocate_prepare(&[0, 2], downgrade_trail_bitrates());
+    let (fitted, _) = f.provisional_allocate(
+        downgrade_trail_bitrates()[0][0],
+        buffer::VideoLayer {
+            spatial: 0,
+            temporal: 0,
+        },
+        true,
+        false,
+    );
+    assert!(fitted);
+    let alloc = f.provisional_allocate_commit();
+    assert!(alloc.is_deficient);
+    assert_eq!(0, alloc.target_layer.spatial);
+    assert_eq!(2, f.current_layer().spatial);
+    f
+}
+
+// offerDowngradeTrail feeds one higher-layer frame, then a lower-layer keyframe whose
+// sender-report-aligned time is trailBehind earlier than that higher-layer frame.
+#[track_caller]
+fn offer_downgrade_trail(
+    f: &Forwarder,
+    high_sn: u16,
+    low_sn: u16,
+    frame_index: i64,
+    trail_behind: Duration,
+) -> (bool, bool) {
+    const HIGH_BASE: u32 = 1_000_000;
+    const LOW_BASE: u32 = 100_000;
+    // frames 0 and 1 were forwarded before the downgrade
+    let high_ts = HIGH_BASE.wrapping_add((frame_index as u32).wrapping_mul(WRAP_TEST_FRAME));
+    let trail_ticks = (trail_behind.seconds() * DOWNGRADE_TRAIL_CLOCK_RATE as f64) as u32;
+    let low_ts = LOW_BASE
+        .wrapping_add((frame_index as u32).wrapping_mul(WRAP_TEST_FRAME))
+        .wrapping_sub(trail_ticks);
+
+    let before = f.lock.read().rtp_munger.get_ext_last_timestamp();
+    let (tp, err) = f.get_translation_params(
+        &wrap_test_key_frame(WRAP_TEST_SSRC_HIGH, high_sn, high_ts, 0, 2),
+        2,
+    );
+    assert_eq!(Ok(()), err);
+    let high_dropped = tp.should_drop;
+    if high_dropped {
+        assert_eq!(
+            before,
+            f.lock.read().rtp_munger.get_ext_last_timestamp(),
+            "dropped higher-layer frame advanced the outgoing timestamp"
+        );
+    }
+
+    let (tp, err) = f.get_translation_params(
+        &wrap_test_key_frame(WRAP_TEST_SSRC_LOW, low_sn, low_ts, 0, 0),
+        0,
+    );
+    assert_eq!(Ok(()), err);
+    let low_dropped = tp.should_drop;
+    if !low_dropped {
+        let advance = tp.rtp.ext_timestamp.wrapping_sub(before) as i64;
+        assert!(advance >= 0, "switch moved the timestamp backwards");
+        assert!(
+            advance < DOWNGRADE_TRAIL_CLOCK_RATE,
+            "switch jumped the timestamp by {} ticks",
+            advance
+        );
+    }
+    (high_dropped, low_dropped)
+}
+
+#[test]
+fn test_forwarder_downgrade_when_lower_layer_trails() {
+    {
+        let name = "less than the layer switch threshold";
+        let f = start_downgrade_trail_forwarder();
+        let (high_dropped, low_dropped) = offer_downgrade_trail(
+            &f,
+            1002,
+            2000,
+            2,
+            downgrade_switch_threshold() - 10 * time::MILLISECOND,
+        );
+        assert!(
+            high_dropped,
+            "{name}: higher layer should be held back while deficient"
+        );
+        assert!(
+            !low_dropped,
+            "{name}: a trail under the layer switch threshold should switch"
+        );
+        assert_eq!(0, f.current_layer().spatial, "{name}");
+    }
+
+    {
+        let name = "more than the layer switch threshold";
+        let f = start_downgrade_trail_forwarder();
+        let (high_dropped, low_dropped) = offer_downgrade_trail(
+            &f,
+            1002,
+            2000,
+            2,
+            downgrade_switch_threshold() + 10 * time::MILLISECOND,
+        );
+        assert!(
+            high_dropped,
+            "{name}: higher layer should be held back while deficient"
+        );
+        assert!(
+            !low_dropped,
+            "{name}: a trail over the layer switch threshold should switch"
+        );
+        assert_eq!(0, f.current_layer().spatial, "{name}");
+    }
+}
+
+#[test]
+fn test_forwarder_downgrade_pads_gap() {
+    let f = start_downgrade_trail_forwarder();
+    // 1002 is lost, 1003 arrives after the gap
+    let (tp, err) = f.get_translation_params(
+        &wrap_test_key_frame(
+            WRAP_TEST_SSRC_HIGH,
+            1003,
+            1_000_000 + 2 * WRAP_TEST_FRAME,
+            0,
+            2,
+        ),
+        2,
+    );
+    assert_eq!(Ok(()), err);
+    assert!(tp.should_drop);
+    assert!(
+        tp.pad_dropped_slot,
+        "a dropped packet after a gap should pad its slot"
     );
 }
