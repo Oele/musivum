@@ -10,7 +10,8 @@
 // the room when it is dropped (`TestRoom`). `WebRTCConfig{}` is a configuration of the node
 // with the receiver's sizes zero, as in the original, made once. A `t.Run` is a block that
 // names its subtest in the messages of its assertions; a table is a loop.
-// Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148).
+// Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148), ae96b6b8a
+// (livekit/livekit#5175).
 
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -668,28 +669,103 @@ async fn test_room_closure() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_new_track() {
-    let name = "new track should be added to ready participants";
-    let rm = new_room_with_participants(TestRoomOpts {
-        num: 3,
-        ..Default::default()
-    });
-    let lpl = rm.local_participant_listener();
+    {
+        let name = "new track should be added to ready participants";
+        let rm = new_room_with_participants(TestRoomOpts {
+            num: 3,
+            ..Default::default()
+        });
+        let lpl = rm.local_participant_listener();
 
-    let participants = rm.get_participants();
-    let p0 = downcast(&participants[0]);
-    p0.state_returns(livekit::participant_info::State::Joined);
-    let p1 = downcast(&participants[1]);
-    p1.state_returns(livekit::participant_info::State::Active);
+        let participants = rm.get_participants();
+        let p0 = downcast(&participants[0]);
+        p0.state_returns(livekit::participant_info::State::Joined);
+        let p1 = downcast(&participants[1]);
+        p1.state_returns(livekit::participant_info::State::Active);
 
-    let publisher = downcast(&participants[2]);
+        let publisher = downcast(&participants[2]);
 
-    // pub adds track
-    let track = new_mock_track(livekit::TrackType::Video, "webcam");
-    lpl.on_track_published(publisher, track);
+        // pub adds track
+        let track = new_mock_track(livekit::TrackType::Video, "webcam");
+        lpl.on_track_published(publisher, track);
 
-    // only p1 should've been subscribed to
-    assert_eq!(0, p0.subscribe_to_track_call_count(), "{name}");
-    assert_eq!(1, p1.subscribe_to_track_call_count(), "{name}");
+        // only p1 should've been subscribed to
+        assert_eq!(0, p0.subscribe_to_track_call_count(), "{name}");
+        assert_eq!(1, p1.subscribe_to_track_call_count(), "{name}");
+    }
+
+    // a one-shot signalling participant (WHIP) subscribes synchronously and the track
+    // resolver takes the room lock again; holding it across SubscribeToTrack deadlocks
+    // the room as soon as a writer queues in between
+    {
+        let name = "subscribes without holding the room lock";
+        let rm = new_room_with_participants(TestRoomOpts {
+            num: 3,
+            ..Default::default()
+        });
+        let lpl = rm.local_participant_listener();
+
+        let no_auto_sub = new_mock_participant(
+            "noAutoSub".into(),
+            types::ProtocolVersion(types::CURRENT_PROTOCOL),
+            false,
+            true,
+            lpl.clone(),
+        );
+        assert_eq!(
+            Ok(()),
+            rm.join(
+                no_auto_sub.clone(),
+                None,
+                Some(ParticipantOptions {
+                    auto_subscribe: false,
+                    ..Default::default()
+                }),
+                &ice_servers_for_room(),
+            ),
+            "{name}"
+        );
+        no_auto_sub.state_returns(livekit::participant_info::State::Active);
+
+        let get_participant =
+            |identity: &str| downcast(&rm.get_participant(&identity.into()).unwrap());
+        let publisher = get_participant("p0");
+        let subs = [get_participant("p1"), get_participant("p2")];
+        let blocked = Arc::new(atomic::Int32::default());
+        for p in rm.get_participants() {
+            // the room weakly: the participants it holds keep their stubs
+            let room = Arc::downgrade(&*rm);
+            let blocked = blocked.clone();
+            downcast(&p).subscribe_to_track_calls(move |_track_id, _is_sync| {
+                let Some(room) = room.upgrade() else {
+                    return;
+                };
+                // a writer has to get through while the subscribe runs
+                let (acquired_tx, acquired) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _r = room.lock.write();
+                    let _ = acquired_tx.send(());
+                });
+                if acquired.recv_timeout(StdDuration::from_secs(1)).is_err() {
+                    blocked.inc();
+                }
+            });
+        }
+
+        let track = new_mock_track(livekit::TrackType::Video, "webcam");
+        lpl.on_track_published(publisher.clone(), track);
+
+        for sub in &subs {
+            assert_eq!(1, sub.subscribe_to_track_call_count(), "{name}");
+        }
+        assert_eq!(0, publisher.subscribe_to_track_call_count(), "{name}");
+        assert_eq!(0, no_auto_sub.subscribe_to_track_call_count(), "{name}");
+        assert_eq!(
+            0,
+            blocked.load(),
+            "{name}: SubscribeToTrack called with the room lock held"
+        );
+    }
 }
 
 fn get_active_speaker_updates(p: &FakeLocalParticipant) -> Vec<Vec<livekit::SpeakerInfo>> {

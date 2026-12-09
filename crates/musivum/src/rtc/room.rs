@@ -52,7 +52,8 @@
 //   references (`&dyn Trait`, `Option<&dyn Trait>` where nil is passed).
 // - The workers end at the first chance once the room is closed or gone. New: a room that
 //   is dropped without having been closed cancels `closed` too, so its workers end.
-// - Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148).
+// - Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148), ae96b6b8a
+// (livekit/livekit#5175).
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -1139,6 +1140,7 @@ impl Room {
 
         let r = self.lock.read();
         // subscribe all existing participants to this MediaTrack
+        let mut subscribers = Vec::with_capacity(r.participants.len());
         for existing_participant in r.participants.values() {
             if std::ptr::addr_eq(Arc::as_ptr(existing_participant), Arc::as_ptr(&participant)) {
                 // skip publishing participant
@@ -1151,7 +1153,14 @@ impl Room {
             if !r.auto_subscribe(&**existing_participant) {
                 continue;
             }
+            subscribers.push(existing_participant.clone());
+        }
+        let on_participant_changed = self.on_participant_changed.read().clone();
+        drop(r);
 
+        // subscribe outside the room lock, a one-shot signalling participant (WHIP)
+        // subscribes synchronously and the track resolver takes the room lock
+        for existing_participant in &subscribers {
             debugw!(
                 existing_participant.get_logger(),
                 "subscribing to new track",
@@ -1161,8 +1170,6 @@ impl Room {
             );
             existing_participant.subscribe_to_track(&track.id(), false);
         }
-        let on_participant_changed = self.on_participant_changed.read().clone();
-        drop(r);
 
         if let Some(on_participant_changed) = on_participant_changed {
             on_participant_changed(participant);
