@@ -31,8 +31,8 @@
 //   checks of its own, which an ICE-lite one does not). `ErrNoICETransport` cannot happen.
 // - Gathering is over when a local description has been set: there are only host
 //   candidates, the node's. `GatheringCompletePromise` has nothing to wait for, and the
-//   gathering state is never "gathering" when the events worker looks, so the paths that
-//   defer an ICE restart until gathering is done are kept and not taken.
+//   gathering state is never "gathering" when the events worker looks, so the path that
+//   defers the offerer's ICE restart until gathering is done is kept and not taken.
 // - TURN is not in the layer: the paths for relay candidates are ported as logic and reach
 //   nothing. TCP candidates exist when the node has a TCP listener (`rtc.tcp_port`), and
 //   "prefer TCP" and the TCP ICE connect timer act on them. mDNS candidates are filtered as
@@ -59,6 +59,7 @@
 //   that are logged when ICE may have failed are those `rtc` has: no time stamps of the
 //   first and last requests and responses.
 // - `CreateDataChannelIfEmpty` gives the id 0 where the original dereferences a nil id.
+// - Has upstream's fixes after v1.13.11: 0ad326e7f (livekit/livekit#5186).
 //
 // Who holds whom: the transport holds its connection (the only handle), its sink, stream
 // allocator, estimator, pacer, the writers of its data channels and, in its parameters, its
@@ -377,7 +378,7 @@ struct PcTransportInner {
     num_outstanding_videos: u32,
     num_request_sent_videos: u32,
 
-    // parsed forms kept so that a remote description is parsed once per negotiation
+    // parsed form kept so that a remote description is parsed once per negotiation
     remote_offer_parsed: Option<Arc<sdp::SessionDescription>>,
 }
 
@@ -392,9 +393,6 @@ struct EventsState {
     negotiation_state: NegotiationState,
     signal_state_check_timer: Option<Timer>,
     current_offer_ice_credential: String, // ice user:pwd, for publish side ice restart checking
-    pending_restart_ice_offer: Option<SessionDescription>,
-    // parsed forms kept so that a remote description is parsed once per negotiation
-    pending_restart_ice_offer_parsed: Option<sdp::SessionDescription>,
 }
 
 #[derive(Clone)]
@@ -2765,10 +2763,9 @@ impl PcTransport {
 
     fn handle_ice_gathering_complete(&self, _e: &Event) -> Result<(), Error> {
         if self.params.is_offerer {
-            self.handle_ice_gathering_complete_offerer()
-        } else {
-            self.handle_ice_gathering_complete_answerer()
+            return self.handle_ice_gathering_complete_offerer();
         }
+        Ok(())
     }
 
     fn handle_ice_gathering_complete_offerer(&self) -> Result<(), Error> {
@@ -2782,29 +2779,6 @@ impl PcTransport {
 
         debugw!(self.params.logger, "restarting ICE after ICE gathering");
         self.do_ice_restart()
-    }
-
-    fn handle_ice_gathering_complete_answerer(&self) -> Result<(), Error> {
-        let (offer, parsed) = {
-            let mut events = self.events.lock();
-            let Some(offer) = events.pending_restart_ice_offer.take() else {
-                return Ok(());
-            };
-            (offer, events.pending_restart_ice_offer_parsed.take())
-        };
-        // set with the offer
-        let mut parsed = parsed.unwrap_or_default();
-
-        debugw!(
-            self.params.logger,
-            "accept remote restart ice offer after ICE gathering"
-        );
-
-        self.set_remote_description(&offer, &mut parsed)?;
-        self.params.handler.on_set_remote_description_offer();
-        self.process_senders_pending_config(offer_audio_payload_types(Some(&parsed)).as_ref());
-
-        self.create_and_send_answer()
     }
 
     fn local_description_sent(&self) -> Result<(), Error> {
@@ -3461,19 +3435,8 @@ impl PcTransport {
             .is_remote_offer_restart_ice(&parsed)
             .map_err(|err| wrap(err, "check remote offer restart ice failed"))?;
 
-        if offer_restart_ice && self.events.lock().pending_restart_ice_offer.is_none() {
+        if offer_restart_ice {
             self.clear_local_description_sent();
-        }
-
-        if offer_restart_ice && self.pc.ice_gathering_state() == IceGatheringState::Gathering {
-            debugw!(
-                self.params.logger,
-                "remote offer restart ice while ice gathering"
-            );
-            let mut events = self.events.lock();
-            events.pending_restart_ice_offer = Some(sd.clone());
-            events.pending_restart_ice_offer_parsed = Some(parsed);
-            return Ok(());
         }
 
         if offer_restart_ice && self.reset_short_conn_on_ice_restart.cas(true, false) {

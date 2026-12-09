@@ -13,7 +13,9 @@
 // `TestDTLSHandshakeSkipsHelloVerify` is ignored: the layer has no hook on the DTLS
 // ClientHello and `rtc` no setting to skip HelloVerify. `TestConfigureAudioTransceiver` has
 // an assertion more than the original, that an Opus codec was looked at, without which it
-// would pass without testing anything.
+// would pass without testing anything. `TestRestartOfferAnsweredWhileGathering` has no STUN
+// server, which the layer would not gather from (said at the test). Has upstream's fixes after
+// v1.13.11: 0ad326e7f (livekit/livekit#5186).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -734,6 +736,103 @@ async fn test_first_answer_missed_during_ice_restart() {
                 && ice_connected(&transport_b.pc)
                 && offer_count.load(Ordering::SeqCst) == 2
         },
+        CONNECT_TIMEOUT,
+        TEN_MS,
+    )
+    .await;
+
+    transport_a.close();
+    transport_b.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_restart_offer_answered_while_gathering() {
+    // a STUN server that never answers keeps the server reflexive gathering of the answerer
+    // running until it times out, as for a server that gathers against STUN servers
+    //
+    // Not so here: the layer gathers only the node's host candidates and nothing from STUN
+    // servers (the header of transport_impl.rs), so a gathering is over when the local
+    // description is set, and no STUN server can hold the answerer in "gathering". The
+    // original's STUN server is left out, and its assertion that the restart offer came while
+    // the answerer was gathering is one that it came after gathering was complete. What the
+    // test still shows is that the restart offer is answered at once and the transports
+    // reconnect; it passes without upstream's fix too, whose held offer needed "gathering".
+    let handler_a = Arc::new(FakeHandler::default());
+    let mut params_a = transport_params(&handler_a);
+    params_a.is_offerer = true;
+    let transport_a = PcTransport::new(params_a).unwrap();
+    transport_a
+        .pc
+        .create_data_channel(RELIABLE_DATA_CHANNEL, None)
+        .unwrap();
+
+    let handler_b = Arc::new(FakeHandler::default());
+    let transport_b = PcTransport::new(transport_params(&handler_b)).unwrap();
+
+    handle_ice_exchange(&transport_a, &transport_b, &handler_a, &handler_b);
+
+    let answer_count = Arc::new(AtomicI32::new(0));
+    handler_b.on_answer_calls({
+        let transport_a = Arc::downgrade(&transport_a);
+        let answer_count = answer_count.clone();
+        move |answer, answer_id, _mid_to_track_id| {
+            answer_count.fetch_add(1, Ordering::SeqCst);
+            if let Some(transport_a) = transport_a.upgrade() {
+                let _ = transport_a.handle_remote_description(answer, answer_id);
+            }
+            Ok(())
+        }
+    });
+    let offer_count = Arc::new(AtomicI32::new(0));
+    let gathering_at_restart_offer = Arc::new(Mutex::new(None));
+    handler_a.on_offer_calls({
+        let transport_b = Arc::downgrade(&transport_b);
+        let offer_count = offer_count.clone();
+        let gathering_at_restart_offer = gathering_at_restart_offer.clone();
+        move |offer, offer_id, _mid_to_track_id| {
+            let Some(transport_b) = transport_b.upgrade() else {
+                return Ok(());
+            };
+            if offer_count.fetch_add(1, Ordering::SeqCst) + 1 == 2 {
+                *gathering_at_restart_offer.lock() = Some(transport_b.pc.ice_gathering_state());
+            }
+            let _ = transport_b.handle_remote_description(offer, offer_id);
+            Ok(())
+        }
+    });
+
+    transport_a.negotiate(true);
+    // "transports did not connect"
+    eventually_async(
+        || {
+            answer_count.load(Ordering::SeqCst) == 1
+                && ice_connected(&transport_a.pc)
+                && ice_connected(&transport_b.pc)
+        },
+        CONNECT_TIMEOUT,
+        TEN_MS,
+    )
+    .await;
+
+    // restart while the answerer is still gathering, it should answer without waiting for gathering to complete
+    transport_a.ice_restart().unwrap();
+    // "ICE restart offer not answered while gathering"
+    eventually_async(
+        || answer_count.load(Ordering::SeqCst) == 2,
+        2 * SECOND,
+        TEN_MS,
+    )
+    .await;
+    // The original: `ICEGatheringStateGathering`, "restart offer did not arrive while
+    // gathering" (see the top of the test).
+    assert_eq!(
+        Some(IceGatheringState::Complete),
+        *gathering_at_restart_offer.lock()
+    );
+
+    // "transports did not reconnect after ICE restart"
+    eventually_async(
+        || ice_connected(&transport_a.pc) && ice_connected(&transport_b.pc),
         CONNECT_TIMEOUT,
         TEN_MS,
     )
