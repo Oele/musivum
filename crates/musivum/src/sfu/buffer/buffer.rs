@@ -29,6 +29,7 @@
 //   as the original does; RTCP feedback is handed over as a list of boxed packets, as the
 //   transport-wide feedback responder does it; the counts of `cbFECRecovery` are `usize`.
 // - `fecRecoveryDelta.invoke` takes the callback as an `Option`.
+// - Has upstream's fixes after v1.13.11: 031e7bd61 (livekit/livekit#5192).
 
 use std::sync::{Arc, Weak};
 
@@ -182,6 +183,9 @@ impl Buffer {
                     // SendPLI: b.sendPLI, OnStreamRestartLocked: b.recreateFECDecoderLocked:
                     // see the header of `buffer_base.rs`
                     is_reporting_enabled: true,
+                    // a stream resuming after a gap, e. g. a layer after a dynacast pause, can have a
+                    // dependency descriptor frame number more than half the 16 bit range away
+                    is_dd_restart_enabled: true,
                     ..Default::default()
                 },
                 this.clone(),

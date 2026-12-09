@@ -9,7 +9,8 @@
 // out, and so is the assertion on allocations of `TestIngestNoAlloc`, whose one input buffer
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
-// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 9a2693259 (livekit/livekit#5114).
+// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 9a2693259
+// (livekit/livekit#5114).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -18,11 +19,13 @@ use std::sync::{Arc, Weak};
 use bytes::Bytes;
 use parking_lot::{Condvar, Mutex};
 
+use super::super::dependencydescriptorparser::dependencydescriptorparser_test::new_l1t1_structure;
 use super::*;
 use crate::go::atomic;
 use crate::go::time::Duration;
 use crate::mediatransportutil::nack;
 use crate::sfu::rtpextension::abscapturetime as act;
+use crate::sfu::rtpextension::dependencydescriptor as dd;
 use crate::testutils;
 use crate::webrtc::sdp;
 
@@ -912,6 +915,236 @@ async fn test_send_pli_throttle() {
     }
     buff.send_pli(false);
     assert_eq!(3, plis.load());
+}
+
+// ddBufferWriter writes single packet VP8 frames with a dependency descriptor into a buffer
+struct DdBufferWriter {
+    buff: Arc<Buffer>,
+    structure: Option<Arc<dd::FrameDependencyStructure>>,
+    sn: u16,
+    read_buf: Vec<u8>,
+}
+
+const DD_BUFFER_TEST_EXT_ID: u8 = 5;
+
+fn new_dd_buffer_writer() -> DdBufferWriter {
+    let buff = Buffer::new(123, 100, 100);
+    assert_eq!(
+        Ok(()),
+        buff.bind(
+            webrtc::RtpParameters {
+                header_extensions: vec![webrtc::RtpHeaderExtensionParameter {
+                    uri: dd::EXTENSION_URI.to_string(),
+                    id: DD_BUFFER_TEST_EXT_ID as _,
+                }],
+                codecs: vec![vp8_codec()],
+            },
+            &vp8_codec().rtp_codec_capability,
+            0,
+        )
+    );
+    DdBufferWriter {
+        buff,
+        structure: None,
+        sn: 0,
+        read_buf: vec![0u8; 1500],
+    }
+}
+
+// t.Cleanup(func() { buff.Close() })
+impl Drop for DdBufferWriter {
+    fn drop(&mut self) {
+        let _ = self.buff.close();
+    }
+}
+
+impl DdBufferWriter {
+    // write sends a key frame when attached is set, a delta frame otherwise. It returns the
+    // packet the buffer makes available to forwarders, nil when the buffer dropped it.
+    #[track_caller]
+    fn write(
+        &mut self,
+        frame_number: u16,
+        attached: Option<Arc<dd::FrameDependencyStructure>>,
+    ) -> Option<ExtPacket> {
+        let (template, payload): (_, &[u8]) = match &attached {
+            Some(attached) => {
+                self.structure = Some(attached.clone());
+                (
+                    attached.templates[0].clone(),
+                    &[0x10, 0x00, 0x00, 0x00, 0x9d, 0x01, 0x2a],
+                )
+            }
+            None => (
+                self.structure.as_ref().expect("a structure").templates[1].clone(),
+                &[0x10, 0x01, 0x00, 0x00],
+            ),
+        };
+        let dd_buf = dd::DependencyDescriptorExtension {
+            descriptor: dd::DependencyDescriptor {
+                first_packet_in_frame: true,
+                last_packet_in_frame: true,
+                frame_number,
+                frame_dependencies: Some(template),
+                attached_structure: attached,
+                ..Default::default()
+            },
+            structure: self.structure.clone(),
+        }
+        .marshal()
+        .unwrap();
+
+        self.sn = self.sn.wrapping_add(1);
+        let mut p = rtp::Packet {
+            header: rtp::Header {
+                version: 2,
+                payload_type: vp8_codec().payload_type,
+                sequence_number: self.sn,
+                timestamp: (self.sn as u32).wrapping_mul(3000),
+                ssrc: 123,
+                marker: true,
+                ..Default::default()
+            },
+            payload: Bytes::copy_from_slice(payload),
+            ..Default::default()
+        };
+        p.set_extension(DD_BUFFER_TEST_EXT_ID, Bytes::from(dd_buf))
+            .unwrap();
+        let raw = p.marshal().unwrap();
+        let _ = self.buff.write(Bytes::from(raw));
+
+        let queued = self.buff.lock.read().buffer_base.ext_packets.len();
+        if queued == 0 {
+            return None;
+        }
+        self.buff.read_extended(&mut self.read_buf).unwrap()
+    }
+
+    // pause makes the next packet arrive after the parser's restart threshold
+    fn pause(&self) {
+        let mut lock = self.buff.lock.write();
+        lock.buffer_base
+            .dd_parser
+            .as_mut()
+            .expect("the buffer has a dependency descriptor parser")
+            .last_packet_at = time::now() + -time::MINUTE;
+    }
+}
+
+// A simulcast layer paused by dynacast resumes with a frame number that libwebrtc counts
+// across all layers, so it can be more than half the 16 bit range away from the last one.
+// The parser restarts on the gap instead of unwrapping against the stale frame number.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_dependency_descriptor_resume_after_long_pause() {
+    #[track_caller]
+    fn write(
+        w: &mut DdBufferWriter,
+        last_ext_fn: &mut u64,
+        frame_number: u16,
+        attached: Option<Arc<dd::FrameDependencyStructure>>,
+        restart_generation: i64,
+    ) {
+        let ep = w
+            .write(frame_number, attached)
+            .unwrap_or_else(|| panic!("frame {frame_number} dropped"));
+        let dd = ep
+            .dependency_descriptor
+            .as_ref()
+            .expect("a dependency descriptor");
+        assert_eq!(restart_generation, dd.restart_generation);
+        assert!(dd.ext_frame_num > *last_ext_fn, "frame {frame_number}");
+        *last_ext_fn = dd.ext_frame_num;
+    }
+    let mut w = new_dd_buffer_writer();
+    let mut last_ext_fn = 0u64;
+    // three simulcast layers share the frame counter
+    const STEP: u16 = 3;
+
+    // a few minutes of the layer, less than half the 16 bit range of frame numbers
+    let mut r#fn = 64000u16;
+    write(
+        &mut w,
+        &mut last_ext_fn,
+        r#fn,
+        Some(new_l1t1_structure(0)),
+        0,
+    );
+    for _ in 0..1500 {
+        r#fn = r#fn.wrapping_add(STEP);
+        write(&mut w, &mut last_ext_fn, r#fn, None, 0);
+    }
+
+    // dynacast pauses the layer, the other layers keep advancing the frame counter
+    w.pause();
+
+    // resume more than half the range away and run past the first frame number seen
+    r#fn = 40200;
+    write(
+        &mut w,
+        &mut last_ext_fn,
+        r#fn,
+        Some(new_l1t1_structure(1)),
+        1,
+    );
+    for _ in 0..10000 {
+        r#fn = r#fn.wrapping_add(STEP);
+        write(&mut w, &mut last_ext_fn, r#fn, None, 1);
+    }
+}
+
+// A stream that resumes after a gap without a key frame cannot be parsed once the parser
+// restarts, so the buffer asks the publisher for one. A stream that resumes with a key frame
+// has its structure and needs no request.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_dependency_descriptor_restart_requests_key_frame() {
+    let mut w = new_dd_buffer_writer();
+    let plis = Arc::new(atomic::Int32::default());
+    w.buff.on_rtcp_feedback({
+        let plis = plis.clone();
+        move |fb| {
+            for pkt in &fb {
+                if pkt
+                    .as_any()
+                    .downcast_ref::<PictureLossIndication>()
+                    .is_some()
+                {
+                    plis.inc();
+                }
+            }
+        }
+    });
+
+    let mut r#fn = 100u16;
+    let ep = w.write(r#fn, Some(new_l1t1_structure(0)));
+    assert!(ep.is_some());
+    // the seeder started by Bind is done once the stream has a key frame, its last tick can
+    // still send one PLI
+    w.buff.stop_key_frame_seeder();
+    time::sleep(1500 * time::MILLISECOND).await;
+    plis.store(0);
+
+    // resume with a key frame, longer than a seeder tick
+    w.pause();
+    r#fn += 1;
+    let ep = w
+        .write(r#fn, Some(new_l1t1_structure(1)))
+        .expect("a packet");
+    assert!(ep.dependency_descriptor.as_ref().unwrap().restarted);
+    time::sleep(1500 * time::MILLISECOND).await;
+    assert_eq!(0, plis.load());
+
+    // resume with delta frames
+    w.pause();
+    for _ in 0..3 {
+        r#fn += 1;
+        let _ = w.write(r#fn, None);
+    }
+    testutils::eventually_async(
+        || plis.load() > 0,
+        std::time::Duration::from_secs(3),
+        std::time::Duration::from_millis(50),
+    )
+    .await;
 }
 
 // New for musivum: the original has no test in which a read has to wait. A read waits, as a

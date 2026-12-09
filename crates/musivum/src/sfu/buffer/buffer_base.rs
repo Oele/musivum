@@ -48,7 +48,8 @@
 // - Where the original would stop on a nil pointer the port panics too, with a message:
 //   a packet handed to a buffer that is not bound (no statistics) or that was bound to a
 //   codec that is neither audio nor video (no bucket), and a restart of such a buffer.
-// - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093).
+// - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 031e7bd61
+//   (livekit/livekit#5192).
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -320,7 +321,7 @@ pub(super) struct BufferBase {
 
     // dependency descriptor
     dd_ext_id: u8,
-    dd_parser: Option<DependencyDescriptorParser>,
+    pub(super) dd_parser: Option<DependencyDescriptorParser>,
 
     is_paused: bool,
     frame_rate_calculator:
@@ -1446,6 +1447,15 @@ impl BufferBase {
                     }
                 }
                 Ok((dd_val, video_layer)) => {
+                    if dd_val.restarted
+                        && dd_val
+                            .descriptor
+                            .as_ref()
+                            .is_some_and(|descriptor| descriptor.attached_structure.is_none())
+                    {
+                        // the restart dropped the structure, so later packets cannot be parsed until a key frame
+                        self.start_key_frame_seeder();
+                    }
                     ep.video_layer = video_layer;
                     if let Some(descriptor) = &dd_val.descriptor {
                         video_size = extract_dependency_descriptor_video_size(descriptor);

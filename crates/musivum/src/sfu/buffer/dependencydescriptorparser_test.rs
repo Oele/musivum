@@ -17,7 +17,9 @@ use crate::protocol::logger;
 const DD_TEST_EXT_ID: u8 = 1;
 
 // single spatial layer, single temporal layer, one decode target, one chain
-fn new_l1t1_structure(structure_id: i64) -> Arc<dd::FrameDependencyStructure> {
+pub(in crate::sfu::buffer) fn new_l1t1_structure(
+    structure_id: i64,
+) -> Arc<dd::FrameDependencyStructure> {
     Arc::new(dd::FrameDependencyStructure {
         structure_id,
         num_decode_targets: 1,

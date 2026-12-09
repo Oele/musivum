@@ -22,6 +22,7 @@
 // - The shifts by the number of a decode target go through `shl`, which gives what Go gives
 //   for a count of 32 or more (zero) and for a negative one (a panic).
 // - `String()` is `Display`.
+// - Has upstream's fixes after v1.13.11: 031e7bd61 (livekit/livekit#5192).
 
 use std::fmt;
 use std::sync::Arc;
@@ -70,7 +71,7 @@ pub struct DependencyDescriptorParser {
     // restart detection
     restart_generation: i64,
     enable_restart: bool,
-    last_packet_at: Time,
+    pub(super) last_packet_at: Time,
 }
 
 impl DependencyDescriptorParser {
@@ -124,6 +125,8 @@ pub struct ExtDependencyDescriptor {
     // increase when the stream restarts, clear and reinitialize all dd state includes
     // attached structure, frame chain, decode target.
     pub restart_generation: i64,
+    // set on the packet that restarted the stream
+    pub restarted: bool,
 }
 
 impl DependencyDescriptorParser {
@@ -214,6 +217,7 @@ impl DependencyDescriptorParser {
         ext_dd.ext_frame_num = ext_fn;
         ext_dd.integrity = self.frame_checker.frame_integrity(ext_fn);
         ext_dd.restart_generation = self.restart_generation;
+        ext_dd.restarted = restart;
 
         if let Some(attached_structure) = &dd_val.attached_structure {
             if !dd_val.first_packet_in_frame {
@@ -432,4 +436,4 @@ pub fn extract_dependency_descriptor_video_size(
 
 #[cfg(test)]
 #[path = "dependencydescriptorparser_test.rs"]
-mod dependencydescriptorparser_test;
+pub(super) mod dependencydescriptorparser_test;
