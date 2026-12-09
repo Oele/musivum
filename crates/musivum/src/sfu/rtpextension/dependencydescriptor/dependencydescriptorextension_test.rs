@@ -2,8 +2,8 @@
 // pkg/sfu/rtpextension/dependencydescriptor/dependencydescriptorextension_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Where the original compares pointers (`require.Same`,
-// `require.NotSame`) the `Arc`s are compared.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// `require.NotSame`) the `Arc`s are compared. Has upstream's fixes after v1.13.11: 9a2693259
+// (livekit/livekit#5114).
 
 use std::sync::Arc;
 
@@ -189,4 +189,72 @@ fn test_dependency_descriptor_unmarshal_does_not_write_into_template() {
         parsed.frame_dependencies.as_ref().unwrap()
     ));
     assert_eq!(want, template.frame_diffs);
+}
+
+// the best template is chosen from those with the frame's spatial and temporal id.
+#[test]
+fn test_dependency_descriptor_marshal_template_of_frame_layer() {
+    use DecodeTargetIndication::{NotPresent, Switch};
+    let all = vec![Switch, Switch];
+    let upper = vec![NotPresent, Switch];
+    let template = |spatial_id: i64,
+                    temporal_id: i64,
+                    decode_target_indications: &Vec<DecodeTargetIndication>,
+                    frame_diffs: Vec<i64>| {
+        Arc::new(FrameDependencyTemplate {
+            spatial_id,
+            temporal_id,
+            decode_target_indications: decode_target_indications.clone(),
+            frame_diffs,
+            ..Default::default()
+        })
+    };
+    let structure = Some(Arc::new(FrameDependencyStructure {
+        num_decode_targets: 2,
+        templates: vec![
+            template(0, 0, &all, vec![]),
+            template(0, 1, &all, vec![1]),
+            template(1, 0, &upper, vec![1]),
+            template(1, 0, &upper, vec![2]),
+        ],
+        ..Default::default()
+    }));
+
+    for frame in [
+        // only the S0T1 template matches
+        template(0, 0, &all, vec![1]),
+        // only the S1T0 template matches
+        template(0, 1, &upper, vec![1]),
+    ] {
+        let buf = DependencyDescriptorExtension {
+            descriptor: DependencyDescriptor {
+                frame_dependencies: Some(frame.clone()),
+                ..Default::default()
+            },
+            structure: structure.clone(),
+        }
+        .marshal()
+        .unwrap();
+
+        let mut parsed = DependencyDescriptorExtension {
+            structure: structure.clone(),
+            descriptor: DependencyDescriptor::default(),
+        };
+        parsed.unmarshal(&buf).unwrap();
+        let parsed = parsed.descriptor.frame_dependencies.unwrap();
+        assert_eq!(frame.spatial_id, parsed.spatial_id);
+        assert_eq!(frame.temporal_id, parsed.temporal_id);
+    }
+
+    // the last layer's second template matches, so only the mandatory fields are written
+    let buf = DependencyDescriptorExtension {
+        descriptor: DependencyDescriptor {
+            frame_dependencies: Some(template(1, 0, &upper, vec![2])),
+            ..Default::default()
+        },
+        structure: structure.clone(),
+    }
+    .marshal()
+    .unwrap();
+    assert_eq!(3, buf.len());
 }

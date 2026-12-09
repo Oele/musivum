@@ -10,7 +10,8 @@
 // - `calculate_match`: a `Vec` is never nil. Frame diffs are always taken as given; decode
 //   target indications that are empty are taken as not given. See there.
 // - The errors are variants of the package's `Error`.
-// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), 23ebcc2d4
+// (livekit/livekit#5302).
 
 use super::{
     BitStreamWriter, DependencyDescriptor, Error, FrameDependencyStructure,
@@ -101,7 +102,7 @@ impl<'a> DependencyDescriptorWriter<'a> {
         let frame_dependencies = self.frame_dependencies();
         // Find templates with same spatial and temporal layer of frame dependency.
         let mut first_same_layer: Option<&FrameDependencyTemplate> = None;
-        let (mut first_same_layer_idx, mut last_same_layer_idx) = (0usize, 0usize);
+        let mut first_same_layer_idx = 0usize;
         for (i, t) in structure.templates.iter().enumerate() {
             if frame_dependencies.spatial_id == t.spatial_id
                 && frame_dependencies.temporal_id == t.temporal_id
@@ -119,15 +120,15 @@ impl<'a> DependencyDescriptorWriter<'a> {
             });
         };
 
-        for (i, t) in structure.templates[first_same_layer_idx..]
-            .iter()
-            .enumerate()
-        {
+        let mut last_same_layer_idx = first_same_layer_idx;
+        for i in first_same_layer_idx + 1..structure.templates.len() {
+            let t = &structure.templates[i];
             if frame_dependencies.spatial_id != t.spatial_id
                 || frame_dependencies.temporal_id != t.temporal_id
             {
-                last_same_layer_idx = i + first_same_layer_idx;
+                break;
             }
+            last_same_layer_idx = i;
         }
 
         // Search if there any better template that have small extra size.

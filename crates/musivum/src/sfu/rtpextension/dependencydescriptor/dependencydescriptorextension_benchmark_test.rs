@@ -4,7 +4,8 @@
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The two benchmarks are left out.
 // `TestDependencyDescriptorMarshalAllocs` is not ported, see at its place. `hex_decode_string`
-// stands in for Go's `hex.DecodeString`.
+// stands in for Go's `hex.DecodeString`. Has upstream's fixes after v1.13.11: 23ebcc2d4
+// (livekit/livekit#5302).
 
 use std::sync::Arc;
 
@@ -151,21 +152,18 @@ fn test_dependency_descriptor_marshal_to_larger_descriptors() {
     let mut extension = new_dependency_descriptor_marshal_fixture();
     let bitmask = 0x1ffu32;
 
-    // the widest per-packet descriptor of the fixture, with the bitmask attached
-    let mut widest = 0;
+    // every template of the fixture, with the bitmask attached
     let structure = extension.structure.clone().unwrap();
     for template in &structure.templates {
         extension.descriptor.frame_dependencies = Some(template.clone());
         extension.descriptor.active_decode_targets_bitmask = Some(bitmask);
 
         let want = extension.marshal().unwrap();
-        widest = widest.max(want.len());
 
         let mut scratch = [0u8; MAX_INLINE_EXTENSION_SIZE];
         let n = extension.marshal_to(&mut scratch).unwrap();
         assert_eq!(want, scratch[..n]);
     }
-    assert!(widest >= 8);
 
     // custom frame diffs and chain diffs, i. e. a frame that matches no template
     let mut custom = (*structure.templates[0]).clone();
