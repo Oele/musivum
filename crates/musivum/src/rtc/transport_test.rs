@@ -15,7 +15,8 @@
 // an assertion more than the original, that an Opus codec was looked at, without which it
 // would pass without testing anything. `TestRestartOfferAnsweredWhileGathering` has no STUN
 // server, which the layer would not gather from (said at the test). Has upstream's fixes after
-// v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276).
+// v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276), cbb259a34
+// (livekit/livekit#5296).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -1725,6 +1726,122 @@ async fn test_remote_offer_parsed_follows_ice_restart_fragment() {
     let (ufrag, pwd) = lksdp::extract_ice_credential(&after).unwrap();
     assert_eq!("restartUfrag", ufrag);
     assert_eq!("restartPwd0123456789abcdef", pwd);
+
+    tr.close();
+    let _ = client.close();
+}
+
+// in an ICE restart offer, libwebrtc gives a rejected section (port 0, outside BUNDLE) its own credentials
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_restart_offer_with_rejected_section() {
+    let codecs = vec![codec(MIME_TYPE_OPUS), codec(MIME_TYPE_VP8)];
+    let handler = Arc::new(FakeHandler::default());
+    let mut params = transport_params(&handler);
+    let mut config = (*web_rtc_config()).clone();
+    config.buffer_factory =
+        Some(buffer::FactoryOfBufferFactory::new(500, 200).create_buffer_factory());
+    params.config = Arc::new(config);
+    params.enabled_publish_codecs = codecs.clone();
+    params.is_offerer = false;
+    let tr = PcTransport::new(params).unwrap();
+
+    let client_me = register_codecs(&codecs, RtcpFeedbackConfig::default());
+    let client = new_peer_connection_with(client_me);
+
+    client
+        .add_transceiver_from_kind(
+            RtpCodecType::Audio,
+            Some(RtpTransceiverInit {
+                direction: RtpTransceiverDirection::Sendonly,
+            }),
+        )
+        .unwrap();
+    let video = client
+        .add_transceiver_from_kind(
+            RtpCodecType::Video,
+            Some(RtpTransceiverInit {
+                direction: RtpTransceiverDirection::Sendonly,
+            }),
+        )
+        .unwrap();
+
+    handler.on_answer_calls({
+        let client = client.clone();
+        move |sd, _, _| Ok(client.set_remote_description(sd)?)
+    });
+    let offer = client.create_offer(None).unwrap();
+    client.set_local_description(offer.clone()).unwrap();
+    tr.handle_remote_description(offer, 1).unwrap();
+    eventually_async(
+        || client.signaling_state() == SignalingState::Stable,
+        5 * SECOND,
+        TEN_MS,
+    )
+    .await;
+
+    // the restart offer the client would send after stopping its video transceiver
+    let restart = client
+        .create_offer(Some(OfferOptions { ice_restart: true }))
+        .unwrap();
+    let mut parsed = restart.unmarshal().unwrap();
+    let mut bundle = Vec::new();
+    let mut restart_ufrag = String::new();
+    for m in &mut parsed.media_descriptions {
+        let mid = lksdp::get_mid_value(m);
+        if mid != video.mid() {
+            bundle.push(mid);
+            if restart_ufrag.is_empty() {
+                restart_ufrag = sdp::attribute(&m.attributes, "ice-ufrag")
+                    .unwrap_or("")
+                    .to_string();
+            }
+            continue;
+        }
+        m.media_name.port.value = 0;
+        for a in &mut m.attributes {
+            match a.key.as_str() {
+                "ice-ufrag" => a.value = Some("rejectedUfrag".to_string()),
+                "ice-pwd" => a.value = Some("rejectedPwd0123456789abcd".to_string()),
+                k if k == RtpTransceiverDirection::Sendonly.to_string() => {
+                    a.key = RtpTransceiverDirection::Inactive.to_string();
+                }
+                _ => {}
+            }
+        }
+    }
+    for a in &mut parsed.attributes {
+        if a.key == sdp::ATTR_KEY_GROUP {
+            a.value = Some(format!("BUNDLE {}", bundle.join(" ")));
+        }
+    }
+    assert!(!restart_ufrag.is_empty());
+    let restart_sdp = parsed.marshal();
+
+    let answers = handler.on_answer_call_count();
+    handler.on_answer_calls(|_, _, _| Ok(()));
+    tr.handle_remote_description(
+        SessionDescription {
+            r#type: SdpType::Offer,
+            sdp: restart_sdp,
+        },
+        2,
+    )
+    .unwrap();
+    eventually_async(
+        || {
+            handler.on_answer_call_count() > answers
+                || handler.on_negotiation_failed_call_count() > 0
+        },
+        5 * SECOND,
+        TEN_MS,
+    )
+    .await;
+    assert_eq!(0, handler.on_negotiation_failed_call_count());
+
+    let (ufrag, _) =
+        lksdp::extract_ice_credential(&tr.remote_offer_parsed().expect("a parsed remote offer"))
+            .unwrap();
+    assert_eq!(restart_ufrag, ufrag);
 
     tr.close();
     let _ = client.close();
