@@ -7,6 +7,7 @@
 // part of it they work on; `newSequencer` gives `None` where the original returns nil, and
 // `lookupExtPacketMeta` likewise; `MarshalLogObject` is `Debug`; a nil slice is an empty one;
 // the embedded `packetMeta` is the field `packet_meta`; sizes and slots are unsigned.
+// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
 
 use std::fmt;
 
@@ -28,16 +29,18 @@ pub(super) struct PacketMeta {
     // The original extended sequence number is used to find the original
     // packet from publisher
     pub(super) source_seq_no: u64,
+    // Cache identity must survive metadata snapshots held across a restart.
+    pub(super) source_stream_generation: u64,
     // Modified sequence number after offset.
     // This sequence number is used for the associated
     // down track, is modified according the offsets, and
     // must not be shared
     pub(super) target_seq_no: u16,
+    // Modified marker
+    pub(super) marker: bool,
     // Modified timestamp for current associated
     // down track.
     pub(super) timestamp: u32,
-    // Modified marker
-    pub(super) marker: bool,
     // The last time this packet was nack requested.
     // Sometimes clients request the same packet more than once, so keep
     // track of the requested packets helps to avoid writing multiple times
@@ -204,6 +207,7 @@ impl Sequencer {
         dd_bytes: &[u8],
         act_bytes: &[u8],
         trailer_stripped: usize,
+        source_stream_generation: u64,
     ) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -280,6 +284,7 @@ impl Sequencer {
         let slot = (ext_modified_sn_adjusted % self.size as u64) as usize;
         inner.meta[slot] = PacketMeta {
             source_seq_no: ext_incoming_sn,
+            source_stream_generation,
             target_seq_no: ext_modified_sn as u16,
             timestamp: ext_modified_ts as u32,
             marker,

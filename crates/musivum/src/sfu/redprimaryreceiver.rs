@@ -11,6 +11,7 @@
 // not held while a packet is written to the down tracks. The forwarded packet is a local
 // where the original reuses `sendExtPkt`. `read_rtp` gives no count with an error, and parses
 // the packet from a copy of what was read, as it writes the packet back to where it was read.
+// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::{Arc, Weak};
 
@@ -239,8 +240,16 @@ impl TrackReceiver for RedPrimaryReceiver {
         self.closed.load()
     }
 
-    fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, Error> {
-        let n = self.track_receiver.read_rtp(buf, layer, esn)?;
+    fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, Error> {
+        let n = self
+            .track_receiver
+            .read_rtp(buf, layer, esn, stream_generation)?;
 
         let mut pkt = rtp::Packet::default();
         let raw = Bytes::copy_from_slice(&buf[..n]);

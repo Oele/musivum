@@ -26,6 +26,7 @@
 //   by those down tracks through their wrapped receiver. Down tracks that wait in a dummy
 //   receiver are held by it until the upgrade hands them on or they are deleted, as a real
 //   receiver holds its down tracks.
+// - Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
@@ -218,8 +219,15 @@ impl sfu::TrackReceiver for WrappedReceiver {
         self.track_receiver().is_closed()
     }
 
-    fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, sfu::Error> {
-        self.track_receiver().read_rtp(buf, layer, esn)
+    fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, sfu::Error> {
+        self.track_receiver()
+            .read_rtp(buf, layer, esn, stream_generation)
     }
 
     fn get_layered_bitrate(&self) -> (Vec<i32>, sfu::Bitrates) {
@@ -466,9 +474,15 @@ impl sfu::TrackReceiver for DummyReceiver {
         self.header_extensions.clone()
     }
 
-    fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, sfu::Error> {
+    fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, sfu::Error> {
         if let Some(receiver) = self.get_receiver() {
-            return receiver.read_rtp(buf, layer, esn);
+            return receiver.read_rtp(buf, layer, esn, stream_generation);
         }
         Err(no_receiver())
     }
@@ -726,9 +740,15 @@ impl sfu::TrackReceiver for DummyRedReceiver {
         self.dummy_receiver.is_closed()
     }
 
-    fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, sfu::Error> {
+    fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, sfu::Error> {
         if let Some(r) = self.red_receiver.load() {
-            return r.read_rtp(buf, layer, esn);
+            return r.read_rtp(buf, layer, esn, stream_generation);
         }
         Err(no_receiver())
     }

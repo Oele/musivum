@@ -9,8 +9,8 @@
 // out, and so is the assertion on allocations of `TestIngestNoAlloc`, whose one input buffer
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
-// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 9a2693259
-// (livekit/livekit#5114).
+// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 1d0bae0f7
+// (livekit/livekit#5213).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -1145,6 +1145,92 @@ async fn test_dependency_descriptor_restart_requests_key_frame() {
         std::time::Duration::from_millis(50),
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_get_packet_for_stream() {
+    fn new_bound() -> Arc<Buffer> {
+        let b = Buffer::new(123, 100, 100);
+        b.on_rtcp_feedback(|_| {});
+        assert_eq!(
+            Ok(()),
+            b.bind(
+                webrtc::RtpParameters {
+                    codecs: vec![opus_codec()],
+                    ..Default::default()
+                },
+                &opus_codec().rtp_codec_capability,
+                0,
+            )
+        );
+        b
+    }
+    fn write(b: &Buffer, tail: u8) -> ExtPacket {
+        let raw = rtp::Packet {
+            header: rtp::Header {
+                version: 2,
+                payload_type: 111,
+                ssrc: 123,
+                sequence_number: 6000,
+                timestamp: 90000,
+                ..Default::default()
+            },
+            payload: Bytes::copy_from_slice(&[tail]),
+            ..Default::default()
+        }
+        .marshal()
+        .unwrap();
+        assert_eq!(Ok(0), b.write(Bytes::from(raw)));
+        b.read_extended(&mut [0u8; 1500]).unwrap().unwrap()
+    }
+    let mismatch = |res: Result<usize, Error>| {
+        matches!(res, Err(Error::Bucket(bucket::Error::PacketMismatch(_))))
+    };
+
+    let b = new_bound();
+    let mut old = write(&b, 0x11);
+    let mut buf = [0u8; 1500];
+    let n = b
+        .get_packet_for_stream(&mut buf, old.ext_sequence_number, old.stream_generation)
+        .unwrap();
+    assert_eq!(old.raw_packet[..], buf[..n]);
+
+    // A different buffer with the same SSRC and sequence number is not the old cache.
+    let other = new_bound();
+    write(&other, 0x22);
+    assert!(mismatch(other.get_packet_for_stream(
+        &mut buf,
+        old.ext_sequence_number,
+        old.stream_generation
+    )));
+
+    for tail in [0x22u8, 0x33] {
+        b.restart_stream("test");
+        // Resync is deferred until the next write, but old metadata is already obsolete.
+        assert!(mismatch(b.get_packet_for_stream(
+            &mut buf,
+            old.ext_sequence_number,
+            old.stream_generation
+        )));
+        let fresh = write(&b, tail);
+        assert!(mismatch(b.get_packet_for_stream(
+            &mut buf,
+            old.ext_sequence_number,
+            old.stream_generation
+        )));
+        let n = b
+            .get_packet_for_stream(&mut buf, fresh.ext_sequence_number, fresh.stream_generation)
+            .unwrap();
+        assert_eq!(fresh.raw_packet[..], buf[..n]);
+        old = fresh;
+    }
+    assert_eq!(Ok(()), b.close());
+    assert_eq!(
+        Err(Error::Eof),
+        b.get_packet_for_stream(&mut buf, old.ext_sequence_number, old.stream_generation)
+    );
+    // t.Cleanup(func() { b.Close() }) of the other buffer
+    let _ = other.close();
 }
 
 // New for musivum: the original has no test in which a read has to wait. A read waits, as a

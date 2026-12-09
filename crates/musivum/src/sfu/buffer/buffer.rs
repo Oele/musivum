@@ -1045,6 +1045,15 @@ impl BufferProvider for Buffer {
         Buffer::get_packet(self, buf, esn)
     }
 
+    fn get_packet_for_stream(
+        &self,
+        buf: &mut [u8],
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, Error> {
+        Buffer::get_packet_for_stream(self, buf, esn, stream_generation)
+    }
+
     fn get_audio_level(&self) -> (f64, bool) {
         Buffer::get_audio_level(self)
     }

@@ -6,7 +6,9 @@
 // stubbed that the original overrides; the channels that are closed are channels whose
 // sender is dropped. `BenchmarkWriteRTP` and its helpers (the worker pool among them) are
 // left out, as benchmarks are. The tests after the two ported ones are new for musivum, each
-// marked so: they run a real `Buffer` behind a receiver.
+// marked so: they run a real `Buffer` behind a receiver. Has upstream's fixes after v1.13.11:
+// 1d0bae0f7 (livekit/livekit#5213), since which `read_rtp` takes the stream generation of the
+// packet it reads: these tests give that of the packet as a down track got it.
 
 use std::sync::mpsc;
 use std::time::Duration as StdDuration;
@@ -518,22 +520,23 @@ async fn read_rtp_gives_a_packet_by_its_extended_sequence_number() {
     // From the original: the packet with extended sequence number 1003 is the fourth one
     // written, 21 octets, these.
     let esn = written(&dt1)[3].0.ext_sequence_number;
+    let generation = written(&dt1)[3].0.stream_generation;
     assert_eq!(1003, esn);
     let mut buf = vec![0u8; 1500];
-    let n = r.w.read_rtp(&mut buf, 1, esn);
+    let n = r.w.read_rtp(&mut buf, 1, esn, generation);
     assert_eq!(Ok(21), n);
     assert_eq!(r.raw(3), buf[..21]);
     let hex: String = buf[..21].iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!("80e003eb0000232800001234fffffffdb49f940103", hex);
 
     // From the original: a layer without buffer, and a packet that the buffer has not seen.
-    let err = r.w.read_rtp(&mut buf, 0, esn);
+    let err = r.w.read_rtp(&mut buf, 0, esn, generation);
     assert_eq!(
         Err(Error::Bucket(bucket::Error::PacketMismatch(String::new()))),
         err
     );
     assert_eq!("sequence number mismatch", err.unwrap_err().to_string());
-    let err = r.w.read_rtp(&mut buf, 1, esn + 1000);
+    let err = r.w.read_rtp(&mut buf, 1, esn + 1000, generation);
     assert!(matches!(
         err,
         Err(Error::Bucket(bucket::Error::PacketTooNew(_)))
@@ -543,9 +546,21 @@ async fn read_rtp_gives_a_packet_by_its_extended_sequence_number() {
         err.unwrap_err().to_string()
     );
 
+    // From upstream since 1d0bae0f7: a packet of another generation of the stream is not
+    // given, whatever the buffer holds at that number.
+    let err = r.w.read_rtp(&mut buf, 1, esn, generation + 1);
+    assert_eq!(
+        Err(Error::Bucket(bucket::Error::PacketMismatch(String::new()))),
+        err
+    );
+    assert_eq!(
+        Err(Error::Bucket(bucket::Error::PacketMismatch(String::new()))),
+        r.w.read_rtp(&mut buf, 1, esn, 0)
+    );
+
     // From the original: a receiver that was closed has no buffers left to read from.
     r.w.close("test", true);
-    let err = r.w.read_rtp(&mut buf, 1, esn);
+    let err = r.w.read_rtp(&mut buf, 1, esn, generation);
     assert_eq!("sequence number mismatch", err.unwrap_err().to_string());
 }
 
@@ -615,13 +630,21 @@ async fn a_restart_tells_the_down_tracks_and_forwarding_goes_on() {
     assert_eq!(1017, pkts[17].0.ext_sequence_number);
     assert!(pkts.iter().all(|(_, layer)| *layer == 1));
     let mut buf = vec![0u8; 1500];
-    let err = r.w.read_rtp(&mut buf, 1, 1003);
+    let (old_generation, generation) = (pkts[3].0.stream_generation, pkts[17].0.stream_generation);
+    assert_ne!(old_generation, generation);
+    let err = r.w.read_rtp(&mut buf, 1, 1003, generation);
     assert_eq!(
         "invalid size, headSN 1017, sn 1003, size 65535",
         err.unwrap_err().to_string()
     );
-    assert_eq!(Ok(21), r.w.read_rtp(&mut buf, 1, 1017));
+    assert_eq!(Ok(21), r.w.read_rtp(&mut buf, 1, 1017, generation));
     assert_eq!(r.raw(17), buf[..21]);
+    // From upstream since 1d0bae0f7: what a down track kept of a packet from before the
+    // restart reads nothing, not even a packet of the same number after it.
+    let err = r.w.read_rtp(&mut buf, 1, 1003, old_generation);
+    assert_eq!("sequence number mismatch", err.unwrap_err().to_string());
+    let err = r.w.read_rtp(&mut buf, 1, 1017, old_generation);
+    assert_eq!("sequence number mismatch", err.unwrap_err().to_string());
 
     // From the code's meaning: what the sender is handed is the base of the receiver.
     let restarted = dt1.receiver_restart_args_for_call(0);
@@ -677,9 +700,12 @@ async fn closing_the_receiver_closes_its_down_tracks_and_ends_its_forwarders() {
     );
     assert!(r.w.can_close());
     let mut buf = vec![0u8; 1500];
+    let generation = written(&dt1)[1].0.stream_generation;
     assert_eq!(
         "sequence number mismatch",
-        r.w.read_rtp(&mut buf, 1, 1001).unwrap_err().to_string()
+        r.w.read_rtp(&mut buf, 1, 1001, generation)
+            .unwrap_err()
+            .to_string()
     );
     assert_eq!(
         Err(buffer::Error::Eof),
@@ -771,5 +797,6 @@ async fn a_buffer_that_is_closed_closes_its_receiver() {
     // that is closed says so with the error that a down track takes for the end.
     assert_eq!(1, r.w.num_up_tracks());
     let mut buf = vec![0u8; 1500];
-    assert_eq!(Err(Error::Eof), r.w.read_rtp(&mut buf, 0, 1001));
+    let generation = written(&dt1)[1].0.stream_generation;
+    assert_eq!(Err(Error::Eof), r.w.read_rtp(&mut buf, 0, 1001, generation));
 }

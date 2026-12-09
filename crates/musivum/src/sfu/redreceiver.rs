@@ -13,7 +13,8 @@
 // original copies it out of the read buffer into `histPayloads`. The RED payload is encoded
 // into a buffer on the stack and copied into a `Bytes` for each packet, and the forwarded
 // packet is a local, where the original reuses `redPayloadBuf`, `redExtPkt` and `redRtpPkt`.
-// The error that `fmt.Errorf` makes is a variant of the package's `Error`.
+// The error that `fmt.Errorf` makes is a variant of the package's `Error`. Has upstream's
+// fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::{Arc, Weak};
 
@@ -191,7 +192,13 @@ impl TrackReceiver for RedReceiver {
         self.closed.load()
     }
 
-    fn read_rtp(&self, _buf: &mut [u8], _layer: u8, _esn: u64) -> Result<usize, Error> {
+    fn read_rtp(
+        &self,
+        _buf: &mut [u8],
+        _layer: u8,
+        _esn: u64,
+        _stream_generation: u64,
+    ) -> Result<usize, Error> {
         // red encoding doesn't support nack
         Err(bucket::Error::PacketMismatch(String::new()).into())
     }

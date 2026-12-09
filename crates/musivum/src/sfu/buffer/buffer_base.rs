@@ -49,7 +49,7 @@
 //   a packet handed to a buffer that is not bound (no statistics) or that was bound to a
 //   codec that is neither audio nor video (no bucket), and a restart of such a buffer.
 // - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 031e7bd61
-//   (livekit/livekit#5192).
+//   (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213).
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -90,6 +90,8 @@ use crate::webrtc::rtp::codecs;
 use crate::webrtc::sdp;
 use crate::{debugw, errorw, infow, warnw};
 
+static STREAM_GENERATION_COUNTER: atomic::Uint64 = atomic::Uint64::new(0);
+
 // --------------------------------------
 
 #[derive(Clone, Debug, Default)]
@@ -97,6 +99,7 @@ pub struct ExtPacket {
     pub video_layer: VideoLayer,
     pub arrival: i64,
     pub ext_sequence_number: u64,
+    pub stream_generation: u64, // packet cache identity for GetPacketForStream
     pub ext_timestamp: u64,
     pub packet: rtp::Packet,
     pub vp8: Option<codec::Vp8>,        // None when not parsed
@@ -133,6 +136,12 @@ pub trait BufferProvider: Send + Sync {
     // it runs on.
     fn read_extended_async<'a>(&'a self, buf: &'a mut [u8]) -> ReadExtendedFuture<'a>;
     fn get_packet(&self, buf: &mut [u8], esn: u64) -> Result<usize, Error>;
+    fn get_packet_for_stream(
+        &self,
+        buf: &mut [u8],
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, Error>;
 
     fn get_audio_level(&self) -> (f64, bool);
     fn get_temporal_layer_fps_for_spatial(&self, layer: i32) -> Vec<f32>;
@@ -273,6 +282,7 @@ pub(super) struct BufferBase {
     this: Weak<Buffer>,
     pub(super) shared: Arc<BufferBaseShared>,
 
+    stream_generation: u64,
     pub(super) bucket: Option<bucket::Bucket<u64, u16>>,
     last_bucket_cap_check_at: i64,
 
@@ -358,6 +368,7 @@ impl BufferBase {
                 key_frame_seeder_generation: atomic::Int32::new(0),
                 is_closed: atomic::Bool::new(false),
             }),
+            stream_generation: STREAM_GENERATION_COUNTER.inc(),
             bucket: None,
             last_bucket_cap_check_at: mono::unix_nano(),
             nacker: None,
@@ -795,6 +806,7 @@ impl BufferBase {
         self.sn_range_map = utils::RangeMap::new(100);
         self.setup_rtp_stats(self.clock_rate);
 
+        self.stream_generation = STREAM_GENERATION_COUNTER.inc();
         self.bucket
             .as_mut()
             .expect("a stream that is restarted has a bucket")
@@ -1393,6 +1405,7 @@ impl BufferBase {
         let mut ep = ExtPacket {
             arrival: arrival_time,
             ext_sequence_number: flow_state.ext_sequence_number,
+            stream_generation: self.stream_generation,
             ext_timestamp: flow_state.ext_timestamp,
             packet: rtp_packet.clone(),
             video_layer: VideoLayer {
@@ -1752,6 +1765,30 @@ impl Buffer {
         let b = &lock.buffer_base;
 
         b.get_packet_locked(buff, esn)
+    }
+
+    // GetPacketForStream rejects metadata from an earlier cache generation. The
+    // generation check and packet copy share the lock used to reset and refill the
+    // bucket, so a restart cannot substitute new media for an in-flight repair.
+    pub fn get_packet_for_stream(
+        &self,
+        buff: &mut [u8],
+        esn: u64,
+        generation: u64,
+    ) -> Result<usize, Error> {
+        let lock = self.lock.read();
+        let b = &lock.buffer_base;
+
+        if b.shared.is_closed.load() {
+            return Err(Error::Eof);
+        }
+        if generation == 0 || generation != b.stream_generation {
+            return Err(bucket::Error::PacketMismatch(String::new()).into());
+        }
+        let Some(bucket) = &b.bucket else {
+            return Err(bucket::Error::NoBucket.into());
+        };
+        Ok(bucket.get_packet(buff, esn)?)
     }
 }
 

@@ -1,7 +1,8 @@
 // Ported from LiveKit, pkg/sfu/testutils/data.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the two test codecs are functions, since a codec
-// capability owns its strings and cannot be a constant.
+// capability owns its strings and cannot be a constant. Has upstream's fixes after v1.13.11:
+// 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::Arc;
 
@@ -58,6 +59,7 @@ pub fn get_test_ext_packet(params: &TestExtPacketParams) -> Result<buffer::ExtPa
         video_layer: params.video_layer,
         ext_sequence_number: ((params.sn_cycles << 16) as u64)
             .wrapping_add(params.sequence_number as u64),
+        stream_generation: 1,
         ext_timestamp: ((params.ts_cycles << 32) as u64).wrapping_add(params.timestamp as u64),
         arrival: params.arrival_time.unix_nano(),
         packet,

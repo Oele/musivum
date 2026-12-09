@@ -11,7 +11,8 @@
 // track spreader's two traits, which upstream is a matter of having the methods.
 // `TrackReceiver` has `Any` as a supertrait, for the places where upstream asserts the type
 // behind the interface (`r.(*sfu.WebRTCReceiver)`): an `Arc<dyn TrackReceiver>` coerces to
-// `Arc<dyn Any + Send + Sync>`, which is downcast.
+// `Arc<dyn Any + Send + Sync>`, which is downcast. Has upstream's fixes after v1.13.11:
+// 1d0bae0f7 (livekit/livekit#5213).
 
 use std::any::Any;
 use std::sync::Arc;
@@ -45,7 +46,14 @@ pub trait TrackReceiver: Any + Send + Sync {
     fn header_extensions(&self) -> Vec<webrtc::RtpHeaderExtensionParameter>;
     fn is_closed(&self) -> bool;
 
-    fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, Error>;
+    // ReadRTP reads only from the stream generation of the forwarded packet.
+    fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, Error>;
     fn get_layered_bitrate(&self) -> (Vec<i32>, Bitrates);
 
     fn get_audio_level(&self) -> (f64, bool);

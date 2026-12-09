@@ -5,6 +5,9 @@
 // step. Where a test says "the original printed", the expected text is that line. The first
 // part of this file is what the four test files of this port share: the same fakes, set up
 // the same way, and the same lines, as that Go test had.
+//
+// `test_dummy_receiver_read_rtp` at the end is from the wrappedreceiver_test.go that upstream
+// has after v1.13.11, as it is since 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -627,7 +630,7 @@ fn dummy_receiver_answers_for_itself_and_forwards_after_its_upgrade() {
     }];
     let d = DummyReceiver::new(ti.clone(), "PA_pub", vp8(), &exts);
     let mut buf = [0u8; 10];
-    let err = d.read_rtp(&mut buf, 0, 1);
+    let err = d.read_rtp(&mut buf, 0, 1, 0);
     let (al, br) = d.get_layered_bitrate();
     let (lvl, active) = d.get_audio_level();
     assert_eq!(
@@ -728,7 +731,7 @@ fn dummy_receiver_answers_for_itself_and_forwards_after_its_upgrade() {
     d.send_pli(0, true);
     d.add_on_ready(on_ready());
     d.add_on_codec_state_change(Box::new(|_, _| {}));
-    let _ = d.read_rtp(&mut buf, 0, 1);
+    let _ = d.read_rtp(&mut buf, 0, 1, 0);
     d.update_track_info(&ti);
     d.restart("x");
     assert_eq!(
@@ -785,7 +788,7 @@ fn dummy_red_receivers_hold_down_tracks_until_the_upgrade() {
     red_of_dummy.delete_down_track(&"PA_b".into());
     primary_of_dummy.add_down_track(sb.clone()).unwrap();
     let mut buf = [0u8; 10];
-    assert!(red_of_dummy.read_rtp(&mut buf, 0, 1).is_err());
+    assert!(red_of_dummy.read_rtp(&mut buf, 0, 1, 0).is_err());
     assert_eq!(
         "downtracks=1 mime=audio/opus id=TR_dummy base-downtracks=0 primary-downtracks=1",
         format!(
@@ -825,7 +828,7 @@ fn dummy_red_receivers_hold_down_tracks_until_the_upgrade() {
 
     red_of_dummy.add_down_track(sb.clone()).unwrap();
     red_of_dummy.delete_down_track(&"PA_b".into());
-    let _ = red_of_dummy.read_rtp(&mut buf, 0, 1);
+    let _ = red_of_dummy.read_rtp(&mut buf, 0, 1, 0);
     let _ = red_of_dummy.get_down_tracks();
     red_of_dummy.send_pli(0, true);
     assert_eq!(
@@ -890,4 +893,48 @@ fn dummy_receiver_and_its_red_receivers_are_freed() {
     drop(d.get_red_receiver());
     let again = d.get_red_receiver();
     assert_eq!(mime::MimeType::Opus, again.mime());
+}
+
+// From upstream's wrappedreceiver_test.go after v1.13.11 (1d0bae0f7, livekit/livekit#5213):
+// `TestDummyReceiverReadRTP`. The dummy receivers are made with `new`, where the original
+// makes an empty `&DummyReceiver{}`. The fake cannot give a count and an error at once
+// (`ReadRTPReturns(7, io.EOF)`): it gives the error, and the buffer it was handed is not
+// recorded.
+#[test]
+fn test_dummy_receiver_read_rtp() {
+    for red in [false, true] {
+        let identity = 42u64;
+        let d = DummyReceiver::new(
+            Arc::new(livekit::TrackInfo::default()),
+            "PA_pub",
+            opus(),
+            &[],
+        );
+        let mut receiver: Arc<dyn sfu::TrackReceiver> = d.clone();
+        let fake = Arc::new(FakeTrackReceiver::default());
+        let mut red_receiver = None;
+        if red {
+            let r = DummyRedReceiver::new(d.clone(), true);
+            receiver = r.clone();
+            red_receiver = Some(r);
+        }
+        assert!(
+            receiver.read_rtp(&mut [], 2, 6000, identity).is_err(),
+            "red {red}"
+        );
+        let fake_receiver: Arc<dyn sfu::TrackReceiver> = fake.clone();
+        if let Some(r) = &red_receiver {
+            r.red_receiver.store(fake_receiver);
+        } else {
+            assert!(d.receiver.set(fake_receiver).is_ok());
+        }
+        fake.read_rtp_returns(Err(sfu::Error::Eof));
+        let mut buf = [0u8; 20];
+        let res = receiver.read_rtp(&mut buf, 2, 6000, identity);
+        assert_eq!(Err(sfu::Error::Eof), res, "red {red}");
+        let (_, layer, esn, generation) = fake.read_rtp_args_for_call(0);
+        assert_eq!(2, layer, "red {red}");
+        assert_eq!(6000, esn, "red {red}");
+        assert_eq!(identity, generation, "red {red}");
+    }
 }

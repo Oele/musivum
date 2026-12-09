@@ -70,8 +70,8 @@
 // - `DebugInfo` is a JSON object; the bind state is in it as its number, which is what the
 //   original's value becomes when it is written as JSON.
 // - `io.EOF` from the receiver's `ReadRTP` is `Error::Eof`.
-// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125), 08770220c
-//   (livekit/livekit#5179), 9ceb00633 (livekit/livekit#5182).
+// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125), 9ceb00633
+// (livekit/livekit#5182), 1d0bae0f7 (livekit/livekit#5213).
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
@@ -1553,6 +1553,7 @@ impl DownTrack {
                 dd_bytes,
                 act_bytes,
                 trailer_stripped,
+                ext_pkt.stream_generation,
             );
         }
 
@@ -3016,6 +3017,7 @@ impl DownTrack {
                 &mut src,
                 epm.packet_meta.layer as u8,
                 epm.packet_meta.source_seq_no,
+                epm.packet_meta.source_stream_generation,
             ) {
                 Ok(n) => n,
                 Err(err) => {
@@ -3134,6 +3136,7 @@ impl DownTrack {
                     &mut src,
                     epm.packet_meta.layer as u8,
                     epm.packet_meta.source_seq_no,
+                    epm.packet_meta.source_stream_generation,
                 ) {
                     Ok(n) => n,
                     Err(err) => {
@@ -3674,3 +3677,7 @@ mod downtrack_test;
 #[cfg(test)]
 #[path = "downtrack_downstream_integration_test.rs"]
 pub(super) mod downtrack_downstream_integration_test;
+
+#[cfg(test)]
+#[path = "downtrack_restart_test.rs"]
+mod downtrack_restart_test;

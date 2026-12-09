@@ -12,6 +12,7 @@
 // `get_primary_receiver_for_red` here are the type assertions `.(*RedReceiver)` and
 // `.(*RedPrimaryReceiver)` of the original: they give the receiver's transformer, as the
 // trait it is held as, and check that it is the receiver that the method returned.
+// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
 
 use super::*;
 use crate::mediatransportutil::red;
@@ -623,4 +624,102 @@ fn test_extract_primary_encoding_for_red() {
     }
 
     verify_pkts_equal("", &pkts, &primary_pkts);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_red_receiver_read_rtp_generation() {
+    let codec = webrtc::RtpCodecParameters {
+        rtp_codec_capability: webrtc::RtpCodecCapability {
+            mime_type: "audio/red".to_owned(),
+            clock_rate: 48000,
+            channels: 2,
+            ..Default::default()
+        },
+        payload_type: 63,
+    };
+    let r = ReceiverBase::new(
+        ReceiverBaseParams {
+            kind: webrtc::RtpCodecType::Audio,
+            codec: codec.clone(),
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+        &livekit::TrackInfo {
+            r#type: livekit::TrackType::Audio as i32,
+            ..Default::default()
+        },
+        ReceiverCodecState::Normal,
+    );
+    // t.Cleanup(func() { r.Close("test", true) })
+    struct CloseOnDrop(Arc<ReceiverBase>);
+    impl Drop for CloseOnDrop {
+        fn drop(&mut self) {
+            self.0.close("test", true);
+        }
+    }
+    let _close = CloseOnDrop(r.clone());
+    let b = buffer::Buffer::new(123, 100, 100);
+    assert_eq!(
+        Ok(()),
+        b.bind(
+            webrtc::RtpParameters {
+                codecs: vec![codec.clone()],
+                ..Default::default()
+            },
+            &codec.rtp_codec_capability,
+            0,
+        )
+    );
+    r.add_buffer(b.clone(), 0);
+    let primary = r.get_primary_receiver_for_red();
+    let write = |tail: u8| -> u64 {
+        let raw = rtp::Packet {
+            header: rtp::Header {
+                version: 2,
+                payload_type: 63,
+                ssrc: 123,
+                sequence_number: 6000,
+                timestamp: 90000,
+                ..Default::default()
+            },
+            payload: Bytes::copy_from_slice(&[111, tail]), // a RED packet containing only its primary Opus block
+            ..Default::default()
+        }
+        .marshal()
+        .unwrap();
+        assert_eq!(Ok(0), b.write(Bytes::from(raw)));
+        let ep = b.read_extended(&mut [0u8; 1500]).unwrap().unwrap();
+        ep.stream_generation
+    };
+    let mut buf = [0u8; 1500];
+    let old = write(0x11);
+    let n = primary.read_rtp(&mut buf, 0, 6000, old).unwrap();
+    let mut pkt = rtp::Packet::default();
+    pkt.unmarshal(&Bytes::copy_from_slice(&buf[..n])).unwrap();
+    assert_eq!(&[0x11][..], &pkt.payload[..]);
+
+    b.restart_stream("test");
+    let fresh = write(0x22);
+    let err = primary.read_rtp(&mut buf, 0, 6000, old);
+    assert!(
+        matches!(err, Err(Error::Bucket(bucket::Error::PacketMismatch(_)))),
+        "{err:?}"
+    );
+    let n = primary.read_rtp(&mut buf, 0, 6000, fresh).unwrap();
+    pkt.unmarshal(&Bytes::copy_from_slice(&buf[..n])).unwrap();
+    assert_eq!(&[0x22][..], &pkt.payload[..]);
+
+    // Encoding RED still does not support cache-backed retransmission.
+    let encoded = RedReceiver::new(
+        r.clone(),
+        sfuutils::DownTrackSpreaderParams {
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+    );
+    let err = encoded.read_rtp(&mut buf, 0, 6000, fresh);
+    assert!(
+        matches!(err, Err(Error::Bucket(bucket::Error::PacketMismatch(_)))),
+        "{err:?}"
+    );
 }

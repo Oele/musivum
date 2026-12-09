@@ -5,7 +5,8 @@
 // original needs it because its tests are in another package). `SetRTXBudgetForTest` is
 // not here: the budget of a down track is a field that nothing changes after `new`, so the
 // test that wants another budget makes its down track with it (`DownTrackParams.rtx_budget`),
-// which gives the same budget.
+// which gives the same budget. Has upstream's fixes after v1.13.11: 1d0bae0f7
+// (livekit/livekit#5213).
 
 use crate::go::time::Duration;
 use crate::sfu::buffer;
@@ -118,5 +119,9 @@ impl DownTrack {
 
     pub(super) fn key_frame_requester_wakeups_for_test(&self) -> u32 {
         self.key_frame_requester_wakeups.load()
+    }
+
+    pub(super) fn retransmit_packets_for_test(&self, nacks: &[u16]) {
+        self.retransmit_packets(nacks);
     }
 }

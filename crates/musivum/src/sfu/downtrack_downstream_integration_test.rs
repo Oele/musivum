@@ -23,6 +23,9 @@
 // `TestDownTrackResumesAfterBandwidthPause` runs its two cases one after the other in one
 // test, as the original runs its sub-tests, and takes as long as the original (about a
 // minute): it waits on real timers. `testing.Short()` has no counterpart: it always runs.
+//
+// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213). What
+// `downtrack_restart_test.rs` takes from here is visible to the module of the down track.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -415,7 +418,7 @@ pub(in crate::sfu) struct DownTrackHarness {
 // Here: builds a real DownTrack, binds it as the connection would after the negotiation
 // that `negotiate` stands for, and makes it writable. `rtx_budget` is the original's
 // `SetRTXBudgetForTest`, which its tests call right after this.
-async fn new_bound_down_track(
+pub(super) async fn new_bound_down_track(
     factory: Arc<buffer::Factory>,
     codec_params: webrtc::RtpCodecParameters,
     p: Arc<dyn pacer::Pacer>,
@@ -946,7 +949,7 @@ impl CapsRetransmissions {
             MediaEngineConfig::default(),
             rtx_budget,
             move |r| {
-                r.read_rtp_calls(move |buf: &mut [u8], _layer: u8, _esn: u64| {
+                r.read_rtp_calls(move |buf: &mut [u8], _layer: u8, _esn: u64, _: u64| {
                     let n = read_back.len().min(buf.len());
                     buf[..n].copy_from_slice(&read_back[..n]);
                     Ok(n)
@@ -1571,32 +1574,25 @@ async fn test_down_track_sends_padding_only_packets() {
 // WriteProbePackets: RTX probe packets (with StreamAllocator + Pacer + BWE)
 // -----------------------------------------------------------------------------
 
-// capturingProbe records what the DownTrack handed the pacer for a probe packet.
-#[derive(Clone)]
-struct CapturingProbe {
-    hdr: rtp::Header,
-    payload_len: usize,
-}
-
 // capturedRTX records what the DownTrack handed the pacer for an RTX packet.
 #[derive(Clone)]
-struct CapturedRtx {
-    hdr: rtp::Header,
-    payload: Vec<u8>,
+pub(super) struct CapturedRtx {
+    pub(super) hdr: rtp::Header,
+    pub(super) payload: Vec<u8>,
 }
 
 // capturingPacer wraps a real pacer.Pacer, records probe and RTX packets as the
 // DownTrack constructs them (before the real pacer patches/marshals them), and
 // delegates everything to the wrapped pacer so packets are still sent over real pion.
-struct CapturingPacer {
+pub(super) struct CapturingPacer {
     inner: Arc<dyn pacer::Pacer>,
 
-    probes: Mutex<Vec<CapturingProbe>>,
+    probes: Mutex<Vec<CapturedRtx>>,
     rtx: Mutex<Vec<CapturedRtx>>,
 }
 
 impl CapturingPacer {
-    fn new(inner: Arc<dyn pacer::Pacer>) -> CapturingPacer {
+    pub(super) fn new(inner: Arc<dyn pacer::Pacer>) -> CapturingPacer {
         CapturingPacer {
             inner,
             probes: Mutex::new(Vec::new()),
@@ -1604,15 +1600,15 @@ impl CapturingPacer {
         }
     }
 
-    fn probe_packets(&self) -> Vec<CapturingProbe> {
+    pub(super) fn probe_packets(&self) -> Vec<CapturedRtx> {
         self.probes.lock().clone()
     }
 
-    fn rtx_packets(&self) -> Vec<CapturedRtx> {
+    pub(super) fn rtx_packets(&self) -> Vec<CapturedRtx> {
         self.rtx.lock().clone()
     }
 
-    fn stop(&self) {
+    pub(super) fn stop(&self) {
         self.inner.stop();
     }
 }
@@ -1620,9 +1616,9 @@ impl CapturingPacer {
 impl pacer::Pacer for CapturingPacer {
     fn enqueue(&self, p: pacer::Packet) {
         if p.is_probe {
-            self.probes.lock().push(CapturingProbe {
+            self.probes.lock().push(CapturedRtx {
                 hdr: p.header.clone(),
-                payload_len: p.payload.len(),
+                payload: p.payload.to_vec(),
             });
         } else if p.is_rtx {
             self.rtx.lock().push(CapturedRtx {
@@ -1672,7 +1668,7 @@ impl pacer::Pacer for CapturingPacer {
 // primary SSRC via the same handleRTCP path production uses. This deterministically
 // sets LastReceiverReportTime() (a precondition for WriteProbePackets) without
 // depending on the timing of the far side's periodic RRs.
-fn feed_receiver_report(dt: &DownTrack, last_seq_no: u16) {
+pub(super) fn feed_receiver_report(dt: &DownTrack, last_seq_no: u16) {
     let rr = ReceiverReport {
         ssrc: 0x9999,
         reports: vec![ReceptionReport {
@@ -1900,7 +1896,8 @@ async fn test_down_track_sends_probe_packets() {
                 "{name}: probe packet must set header.PaddingSize"
             );
             assert_eq!(
-                0, pr.payload_len,
+                0,
+                pr.payload.len(),
                 "{name}: probe packet must have no payload"
             );
         }
@@ -2124,7 +2121,8 @@ async fn probe_packets_go_out_on_the_rtx_stream_as_padding() {
                 "{name}: probe packet must set header.PaddingSize"
             );
             assert_eq!(
-                0, pr.payload_len,
+                0,
+                pr.payload.len(),
                 "{name}: probe packet must have no payload"
             );
         }
@@ -2388,7 +2386,7 @@ async fn test_resume_after_bandwidth_pause(allow_pause: bool) {
     let buckets = Arc::new(Mutex::new([new_bucket(), new_bucket()]));
     let read_buckets = buckets.clone();
     dh.receiver
-        .read_rtp_calls(move |buf: &mut [u8], layer: u8, esn: u64| {
+        .read_rtp_calls(move |buf: &mut [u8], layer: u8, esn: u64, _: u64| {
             let buckets = read_buckets.lock();
             Ok(buckets[layer as usize].get_packet(buf, esn)?)
         });

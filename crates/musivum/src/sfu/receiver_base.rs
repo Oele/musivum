@@ -60,7 +60,7 @@
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
 // - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121), e0e34aba8
-//   (livekit/livekit#5092).
+//   (livekit/livekit#5092), 1d0bae0f7 (livekit/livekit#5213).
 
 use std::sync::{Arc, Weak};
 
@@ -1107,17 +1107,24 @@ impl ReceiverBase {
         self.stream_tracker_manager.remove_all_trackers();
     }
 
-    pub fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, Error> {
+    pub fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, Error> {
         let (b, _) = self.get_buffer(layer as i32);
         let Some(b) = b else {
             return Err(bucket::Error::PacketMismatch(String::new()).into());
         };
 
-        b.get_packet(buf, esn).map_err(|err| match err {
-            buffer::Error::Eof => Error::Eof,
-            buffer::Error::Bucket(err) => Error::Bucket(err),
-            err => Error::Buffer(err),
-        })
+        b.get_packet_for_stream(buf, esn, stream_generation)
+            .map_err(|err| match err {
+                buffer::Error::Eof => Error::Eof,
+                buffer::Error::Bucket(err) => Error::Bucket(err),
+                err => Error::Buffer(err),
+            })
     }
 
     pub fn get_track_stats(&self) -> Option<livekit::RtpStats> {
@@ -1684,8 +1691,14 @@ impl TrackReceiver for ReceiverBase {
         ReceiverBase::is_closed(self)
     }
 
-    fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, Error> {
-        ReceiverBase::read_rtp(self, buf, layer, esn)
+    fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, Error> {
+        ReceiverBase::read_rtp(self, buf, layer, esn, stream_generation)
     }
 
     fn get_layered_bitrate(&self) -> (Vec<i32>, Bitrates) {

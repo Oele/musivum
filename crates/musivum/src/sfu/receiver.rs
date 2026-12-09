@@ -26,7 +26,8 @@
 // - `get_delta_stats` gives the map by value, and `get_last_sender_report_time` the zero
 //   `Time` where the original gives a zero `time.Time`, as the provider's trait has them.
 // - `notify_max_expected_layer`: a track info is never nil here.
-// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121).
+// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121), 1d0bae0f7
+//   (livekit/livekit#5213).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -598,8 +599,15 @@ impl TrackReceiver for WebRtcReceiver {
         self.receiver_base.is_closed()
     }
 
-    fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, Error> {
-        self.receiver_base.read_rtp(buf, layer, esn)
+    fn read_rtp(
+        &self,
+        buf: &mut [u8],
+        layer: u8,
+        esn: u64,
+        stream_generation: u64,
+    ) -> Result<usize, Error> {
+        self.receiver_base
+            .read_rtp(buf, layer, esn, stream_generation)
     }
 
     fn get_layered_bitrate(&self) -> (Vec<i32>, Bitrates) {

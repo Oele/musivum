@@ -1,7 +1,8 @@
 // Ported from LiveKit, pkg/sfu/sequencer_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks that carry their names in the
-// assertion messages, or loops over the table; the tests sleep on the runtime.
+// assertion messages, or loops over the table; the tests sleep on the runtime. Has upstream's
+// fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
 
 use super::*;
 use crate::protocol::logger;
@@ -24,6 +25,7 @@ async fn test_sequencer() {
             &[],
             &[],
             0,
+            0,
         );
     }
     // send the last two out-of-order
@@ -39,6 +41,7 @@ async fn test_sequencer() {
         &[],
         &[],
         0,
+        0,
     );
     seq.push(
         time::now().unix_nano(),
@@ -51,6 +54,7 @@ async fn test_sequencer() {
         0,
         &[],
         &[],
+        0,
         0,
     );
 
@@ -94,6 +98,7 @@ async fn test_sequencer() {
         &[],
         &[],
         0,
+        0,
     );
     let m = seq.get_ext_packet_metas(&[521 + off]);
     assert_eq!(0, m.len());
@@ -112,6 +117,7 @@ async fn test_sequencer() {
         0,
         &[],
         &[],
+        0,
         0,
     );
     let m = seq.get_ext_packet_metas(&[505 + off]);
@@ -137,6 +143,7 @@ async fn test_sequencer_unmark_nacked() {
                 0,
                 &[],
                 &[],
+                0,
                 0,
             );
         }
@@ -181,6 +188,7 @@ async fn test_sequencer_unmark_nacked() {
                 &[],
                 &[],
                 0,
+                0,
             );
         }
         time::sleep((IGNORE_RETRANSMISSION + 10) * time::MILLISECOND).await;
@@ -214,6 +222,7 @@ async fn test_sequencer_flush() {
             &[],
             &[],
             0,
+            0,
         );
     }
     let pre_flush: Vec<u16> = vec![57 + off, 58 + off];
@@ -238,6 +247,7 @@ async fn test_sequencer_flush() {
             0,
             &[],
             &[],
+            0,
             0,
         );
     }
@@ -352,6 +362,7 @@ async fn test_sequencer_get_nack_seq_no_exclusion() {
                     &tt.fields.dd_bytes_oversized,
                     &tt.fields.act_bytes_odd,
                     0,
+                    0,
                 );
             } else if i.seq_no % 2 == 0 {
                 n.push(
@@ -366,6 +377,7 @@ async fn test_sequencer_get_nack_seq_no_exclusion() {
                     &tt.fields.dd_bytes_even,
                     &tt.fields.act_bytes_even,
                     0,
+                    0,
                 );
             } else {
                 n.push(
@@ -379,6 +391,7 @@ async fn test_sequencer_get_nack_seq_no_exclusion() {
                     tt.fields.num_codec_bytes_in_odd,
                     &tt.fields.dd_bytes_odd,
                     &tt.fields.act_bytes_odd,
+                    0,
                     0,
                 );
             }
@@ -560,6 +573,7 @@ async fn test_sequencer_get_nack_seq_no_no_exclusion() {
                     &tt.fields.dd_bytes_even,
                     &tt.fields.act_bytes_even,
                     0,
+                    0,
                 );
             } else {
                 n.push(
@@ -573,6 +587,7 @@ async fn test_sequencer_get_nack_seq_no_no_exclusion() {
                     tt.fields.num_codec_bytes_in_odd,
                     &tt.fields.dd_bytes_odd,
                     &tt.fields.act_bytes_odd,
+                    0,
                     0,
                 );
             }
