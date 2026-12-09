@@ -8,6 +8,7 @@
 // - The `switch` of `forward` is a chain of `if`s. `new_from_other` and `seed_state` take an
 //   `Option<&..>` where the original takes a pointer that may be nil, `get_state` gives an
 //   `Option`.
+// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094).
 
 use std::sync::Arc;
 
@@ -27,10 +28,17 @@ use crate::warnw;
 // frame numbers of a new layer are close to those of the old one. The numbers sent to the
 // subscriber must still never go back: a key frame older than the last structure the
 // subscriber received is dropped. So whenever the stream changes, a layer switch, a stream
-// restart or a new forwarder, the numbers are moved up past the last one sent if needed.
+// restart, a resync or a new forwarder, the numbers are moved up past the last one sent if
+// needed. They must not jump too far ahead either: the subscriber unwraps the 16 bit frame
+// number, so a jump of half its range or more reads as a jump back. The publisher keeps
+// counting while a muted subscriber gets nothing, so a long mute would cause such a jump.
 // Otherwise they pass through with the current offset, so frame diffs and chain diffs stay
 // valid. A migrated subscriber continues with the last number sent, which is part of the
 // migrated forwarder state.
+// maxFrameNumJump is the largest jump in the frame numbers sent on a stream change, well below
+// half the range of the 16 bit frame number.
+const MAX_FRAME_NUM_JUMP: u64 = 1 << 14;
+
 pub struct DdForwarder {
     logger: Logger,
 
@@ -172,9 +180,19 @@ impl DdForwarder {
     }
 
     // rebase moves the frame numbers up when a new stream would go back past the last one sent
+    // Resync starts the stream again on the next key frame with a structure, like a new forwarder,
+    // keeping the last number sent. The forwarder resyncs on a mute, for example.
+    pub fn resync(&mut self) {
+        self.initialized = false;
+    }
+
     fn rebase(&mut self, ext_frame_num: u64) {
-        if self.has_last
-            && ext_frame_num.wrapping_add(self.frame_num_offset) <= self.ext_last_frame_num
+        if !self.has_last {
+            return;
+        }
+        let ext_out_frame_num = ext_frame_num.wrapping_add(self.frame_num_offset);
+        if ext_out_frame_num <= self.ext_last_frame_num
+            || ext_out_frame_num.wrapping_sub(self.ext_last_frame_num) > MAX_FRAME_NUM_JUMP
         {
             self.frame_num_offset = self
                 .ext_last_frame_num

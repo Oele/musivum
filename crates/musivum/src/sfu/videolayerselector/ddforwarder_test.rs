@@ -8,6 +8,7 @@
 //   is in the original.
 // - `TestDDForwarderAllocations`: the assertion on allocations per call is left out, see
 //   there. The calls are made as often as `testing.AllocsPerRun` makes them.
+// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094).
 
 use super::super::dependencydescriptor::dependencydescriptor_test::{
     DEPENDENCY_DESCRIPTOR_FIXTURE, hex_decode_string,
@@ -280,6 +281,53 @@ fn test_dd_forwarder_restart_on_delta_frame() {
     assert_eq!(
         1004u16,
         d.forward(&mut f, &d.packet(1, 5, false, 1), 0)
+            .unwrap()
+            .frame_number
+    );
+}
+
+#[test]
+fn test_dd_forwarder_resync() {
+    let d = DdForwarderTest::new();
+    let mut f = DdForwarder::new(logger::get_logger());
+    assert_eq!(
+        1000u16,
+        d.forward(&mut f, &d.packet(1, 1000, true, 0), 0)
+            .unwrap()
+            .frame_number
+    );
+    assert_eq!(
+        1001u16,
+        d.forward(&mut f, &d.packet(1, 1001, false, 0), 0)
+            .unwrap()
+            .frame_number
+    );
+
+    // a long mute: the publisher counted 40000 frames while nothing was forwarded, the
+    // subscriber would take a jump of more than half the 16 bit range as a jump back
+    f.resync();
+    assert!(
+        d.forward(&mut f, &d.packet(1, 41001, false, 0), 0)
+            .is_none()
+    );
+    assert_eq!(
+        1002u16,
+        d.forward(&mut f, &d.packet(1, 41002, true, 0), 0)
+            .unwrap()
+            .frame_number
+    );
+    assert_eq!(
+        1003u16,
+        d.forward(&mut f, &d.packet(1, 41003, false, 0), 0)
+            .unwrap()
+            .frame_number
+    );
+
+    // a short mute keeps the current offset, the gap stays
+    f.resync();
+    assert_eq!(
+        1103u16,
+        d.forward(&mut f, &d.packet(1, 41103, true, 0), 0)
             .unwrap()
             .frame_number
     );

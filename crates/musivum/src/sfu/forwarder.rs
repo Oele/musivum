@@ -37,6 +37,7 @@
 //   `rtp_munger_debug_info` gives the munger's `RtpMungerDebugInfo`; `filter_rtx` returns a
 //   vector also when it filters nothing.
 // - The `break` out of the `switch` in `determine_codec` is an `else`.
+// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094).
 
 use std::fmt;
 use std::sync::Arc;
@@ -2129,6 +2130,9 @@ impl Forwarder {
     fn resync_locked(&self, f: &mut ForwarderInner) {
         f.vls.set_current(buffer::INVALID_LAYER);
         f.last_ssrc = 0;
+        if let Some(dd_forwarder) = &mut f.dd_forwarder {
+            dd_forwarder.resync();
+        }
         if f.pub_muted {
             f.resume_behind_threshold = RESUME_BEHIND_THRESHOLD_SECONDS;
         }
