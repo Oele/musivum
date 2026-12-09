@@ -51,7 +51,8 @@
 // - `HandleIncomingPacket` gives the extended sequence number and the stream generation, or
 //   the error: the original gives the generation with an error too, which nobody reads.
 // - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 031e7bd61
-//   (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235).
+//   (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235),
+//   d7177c0c2 (livekit/livekit#5322).
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -1941,11 +1942,10 @@ impl Buffer {
         let lock = self.lock.read();
         let b = &lock.buffer_base;
 
-        if layer as i64 >= b.frame_rate_calculator.len() as i64 {
+        if layer < 0 || layer as i64 >= b.frame_rate_calculator.len() as i64 {
             return Vec::new();
         }
 
-        // a negative layer is an index out of range, as in the original
         if let Some(fc) = &b.frame_rate_calculator[layer as usize] {
             return fc.get_frame_rate();
         }

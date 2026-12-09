@@ -10,7 +10,7 @@
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
 // Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 1d0bae0f7
-// (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235).
+// (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235), d7177c0c2 (livekit/livekit#5322).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -20,6 +20,7 @@ use bytes::Bytes;
 use parking_lot::{Condvar, Mutex};
 
 use super::super::dependencydescriptorparser::dependencydescriptorparser_test::new_l1t1_structure;
+use super::super::videolayer::{DEFAULT_MAX_LAYER_SPATIAL, INVALID_LAYER_SPATIAL};
 use super::*;
 use crate::go::atomic;
 use crate::go::time::Duration;
@@ -1291,6 +1292,24 @@ async fn test_handle_incoming_packet_stream_generation() {
 
     // t.Cleanup(func() { b.Close() })
     let _ = b.close();
+}
+
+#[test]
+fn test_get_temporal_layer_fps_for_spatial_out_of_range() {
+    let base = Buffer::new(1234, 500, 200);
+
+    // require.NotPanics: a panic fails the test
+    assert!(
+        base.get_temporal_layer_fps_for_spatial(INVALID_LAYER_SPATIAL)
+            .is_empty()
+    );
+    assert!(
+        base.get_temporal_layer_fps_for_spatial(DEFAULT_MAX_LAYER_SPATIAL + 1)
+            .is_empty()
+    );
+
+    // t.Cleanup(func() { base.CloseWithReason("test") })
+    let _ = base.close_with_reason("test");
 }
 
 // New for musivum: the original has no test in which a read has to wait. A read waits, as a
