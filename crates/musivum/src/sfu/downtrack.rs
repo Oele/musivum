@@ -70,6 +70,7 @@
 // - `DebugInfo` is a JSON object; the bind state is in it as its number, which is what the
 //   original's value becomes when it is written as JSON.
 // - `io.EOF` from the receiver's `ReadRTP` is `Error::Eof`.
+// - Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125).
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
@@ -1434,8 +1435,11 @@ impl DownTrack {
 
         let mut trailer_stripped = 0;
         if self.params.strip_packet_trailer {
-            trailer_stripped =
-                packettrailer::strip_trailer(&payload, tp.marker || tp.is_end_of_layer_frame);
+            trailer_stripped = packettrailer::strip_trailer(
+                &mut payload,
+                self.mime(),
+                tp.marker || tp.is_end_of_layer_frame,
+            );
             if trailer_stripped > 0 {
                 payload.truncate(payload.len() - trailer_stripped);
             }
@@ -2858,6 +2862,17 @@ impl DownTrack {
                 warnw!(
                     self.params.logger,
                     "recorded packet trailer size overflows payload", Error::PayloadOverflow,
+                    "trailerStripped" => pm.trailer_stripped,
+                    "payloadSize" => payload.len() - rtx_offset,
+                );
+            } else if !packettrailer::shrink_last_aggregated_nalu(
+                &mut payload[rtx_offset..],
+                self.mime(),
+                pm.trailer_stripped as usize,
+            ) {
+                warnw!(
+                    self.params.logger,
+                    "could not shrink aggregated NAL unit for packet trailer", nil,
                     "trailerStripped" => pm.trailer_stripped,
                     "payloadSize" => payload.len() - rtx_offset,
                 );
