@@ -86,7 +86,8 @@
 //   transport manager converts.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146), beee7b0ea
-//   (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154).
+//   (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154), 2ff5c83ec
+//   (livekit/livekit#5158).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -5365,7 +5366,8 @@ impl ParticipantImpl {
             let mut pt = self.pending_tracks_lock.write();
             for pti in pt.pending_tracks.values_mut() {
                 for ti in &mut pti.track_infos {
-                    if ti.sid == update.track_sid {
+                    // an update of the other kind does not match, as MediaTrackReceiver ignores it for a published track
+                    if ti.sid == update.track_sid && ti.r#type == livekit::TrackType::Audio as i32 {
                         is_pending = true;
 
                         ti.audio_features = sutils::dedupe_slice(update.features.clone());
@@ -5415,7 +5417,8 @@ impl ParticipantImpl {
             let mut pt = self.pending_tracks_lock.write();
             for pti in pt.pending_tracks.values_mut() {
                 for ti in &mut pti.track_infos {
-                    if ti.sid == update.track_sid {
+                    // an update of the other kind does not match, as MediaTrackReceiver ignores it for a published track
+                    if ti.sid == update.track_sid && ti.r#type == livekit::TrackType::Video as i32 {
                         is_pending = true;
 
                         ti.width = update.width;

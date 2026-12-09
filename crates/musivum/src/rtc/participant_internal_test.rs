@@ -33,7 +33,7 @@
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
-//   (livekit/livekit#5154).
+//   (livekit/livekit#5154), 2ff5c83ec (livekit/livekit#5158).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -2485,6 +2485,76 @@ async fn test_update_video_track_writes_pending_under_write_lock() {
             height: 720,
         });
     });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_track_of_other_kind_leaves_pending_track_unchanged() {
+    let pending_info = |p: &ParticipantImpl| pending_track_infos(p, PENDING_TRACK_CID)[0].clone();
+
+    {
+        let name = "video update on an audio track";
+        let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Audio);
+        let before = pending_info(&p);
+        assert!(
+            p.update_video_track(&livekit::UpdateLocalVideoTrack {
+                track_sid: sid,
+                width: 1920,
+                height: 1080,
+            })
+            .is_err(),
+            "{name}"
+        );
+        assert_eq!(
+            before,
+            pending_info(&p),
+            "{name}: pending audio track changed"
+        );
+    }
+
+    {
+        let name = "audio update on a video track";
+        let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Video);
+        let before = pending_info(&p);
+        assert!(
+            p.update_audio_track(&livekit::UpdateLocalAudioTrack {
+                track_sid: sid,
+                features: vec![
+                    livekit::AudioTrackFeature::TfStereo as i32,
+                    livekit::AudioTrackFeature::TfNoDtx as i32,
+                ],
+            })
+            .is_err(),
+            "{name}"
+        );
+        assert_eq!(
+            before,
+            pending_info(&p),
+            "{name}: pending video track changed"
+        );
+    }
+
+    {
+        let name = "update of the same kind still applies";
+        let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Video);
+        p.update_video_track(&livekit::UpdateLocalVideoTrack {
+            track_sid: sid,
+            width: 1920,
+            height: 1080,
+        })
+        .unwrap();
+        assert_eq!(1920, pending_info(&p).width, "{name}");
+        assert_eq!(1080, pending_info(&p).height, "{name}");
+
+        let (p, sid) = new_participant_with_pending_track(livekit::TrackType::Audio);
+        p.update_audio_track(&livekit::UpdateLocalAudioTrack {
+            track_sid: sid,
+            features: vec![livekit::AudioTrackFeature::TfStereo as i32],
+        })
+        .unwrap();
+        #[allow(deprecated)]
+        let stereo = pending_info(&p).stereo;
+        assert!(stereo, "{name}");
+    }
 }
 
 // the publisher's renegotiation offer for the pending track, as pion parses it
