@@ -155,7 +155,10 @@ fn response_message(sink: &FakeMessageSink, idx: usize) -> signal_response::Mess
 }
 
 #[track_caller]
-fn last_request_response(sink: &FakeMessageSink, idx: usize) -> livekit::RequestResponse {
+pub(in crate::rtc) fn last_request_response(
+    sink: &FakeMessageSink,
+    idx: usize,
+) -> livekit::RequestResponse {
     match response_message(sink, idx) {
         signal_response::Message::RequestResponse(rr) => rr,
         other => panic!("expected SignalResponse_RequestResponse, got {other:?}"),

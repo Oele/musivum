@@ -5,6 +5,7 @@
 // details or reporter here (signalanddatastats.rs). A request is logged by its `Debug`, where
 // the original logs it through `logger.Proto`. A message of the data track that does not
 // decode is taken from the slice of the data channel into `Bytes`, as the decoder takes it.
+// Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163).
 
 use std::sync::Arc;
 
@@ -18,6 +19,10 @@ use crate::protocol::livekit;
 use crate::protocol::utils::{self as putils, TimedVersion, guid};
 use crate::rtc::Error;
 use crate::{errorw, warnw};
+
+fn is_valid_data_track_handle(h: u32) -> bool {
+    h > 0 && h <= 65535
+}
 
 impl ParticipantImpl {
     pub fn handle_publish_data_track_request(&self, req: &livekit::PublishDataTrackRequest) {
@@ -34,7 +39,7 @@ impl ParticipantImpl {
             return;
         }
 
-        if req.pub_handle == 0 || req.pub_handle > 65535 {
+        if !is_valid_data_track_handle(req.pub_handle) {
             warnw!(self.pub_logger, "invalid data track handle", nil, "req" => req);
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::InvalidHandle as i32,
@@ -144,6 +149,17 @@ impl ParticipantImpl {
     }
 
     pub fn handle_unpublish_data_track_request(&self, req: &livekit::UnpublishDataTrackRequest) {
+        if !is_valid_data_track_handle(req.pub_handle) {
+            warnw!(self.pub_logger, "invalid data track handle", nil, "req" => req);
+            let _ = self.send_request_response(livekit::RequestResponse {
+                reason: livekit::request_response::Reason::InvalidHandle as i32,
+                message: "handle should be > 0 AND < 65536".to_string(),
+                request: Some(livekit::request_response::Request::UnpublishDataTrack(*req)),
+                ..Default::default()
+            });
+            return;
+        }
+
         let Some(dt) = self
             .up_data_track_manager
             .get_published_data_track(req.pub_handle as u16)
@@ -237,3 +253,7 @@ impl ParticipantImpl {
         inner.next_subscribed_data_track_handle
     }
 }
+
+#[cfg(test)]
+#[path = "participant_data_track_test.rs"]
+mod participant_data_track_test;

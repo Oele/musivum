@@ -1931,17 +1931,20 @@ async fn test_prefer_audio_codec_for_red() {
 }
 
 #[derive(Default)]
-struct ParticipantOpts {
-    permissions: Option<livekit::ParticipantPermission>,
-    protocol_version: types::ProtocolVersion,
-    publisher: bool,
-    client_conf: Option<livekit::ClientConfiguration>,
-    client_info: Option<livekit::ClientInfo>,
-    migration: bool,
-    one_shot: bool,
+pub(in crate::rtc) struct ParticipantOpts {
+    pub(in crate::rtc) permissions: Option<livekit::ParticipantPermission>,
+    pub(in crate::rtc) protocol_version: types::ProtocolVersion,
+    pub(in crate::rtc) publisher: bool,
+    pub(in crate::rtc) client_conf: Option<livekit::ClientConfiguration>,
+    pub(in crate::rtc) client_info: Option<livekit::ClientInfo>,
+    pub(in crate::rtc) migration: bool,
+    pub(in crate::rtc) one_shot: bool,
+    // `p.params.EnableDataTracks = true` of participant_data_track_test.go, which sets it
+    // after the participant is made: the params cannot change then here
+    pub(in crate::rtc) enable_data_tracks: bool,
 }
 
-fn new_participant_for_test_with_opts(
+pub(in crate::rtc) fn new_participant_for_test_with_opts(
     identity: &str,
     opts: Option<ParticipantOpts>,
 ) -> Arc<ParticipantImpl> {
@@ -2041,7 +2044,7 @@ fn new_participant_for_test_with_opts(
         country: String::new(),
         prefer_video_size_from_media: false,
         use_single_peer_connection: false,
-        enable_data_tracks: false,
+        enable_data_tracks: opts.enable_data_tracks,
         enable_rtp_stream_restart_detection: false,
         force_backup_codec_policy_simulcast: false,
         disable_transceiver_reuse_for_e2ee: false,
@@ -3298,7 +3301,7 @@ impl webrtc::TrackLocal for StaticTrack {
 }
 
 // `p.params.Sink.(*routingfakes.FakeMessageSink)`
-fn fake_sink(p: &ParticipantImpl) -> Arc<FakeMessageSink> {
+pub(in crate::rtc) fn fake_sink(p: &ParticipantImpl) -> Arc<FakeMessageSink> {
     fakes::downcast::<FakeMessageSink>(p.params.sink.clone().unwrap())
 }
 
@@ -3308,7 +3311,7 @@ fn fake_listener(p: &ParticipantImpl) -> Arc<FakeLocalParticipantListener> {
 }
 
 // `msg.(*livekit.SignalResponse)`
-fn signal_response(msg: Message) -> livekit::SignalResponse {
+pub(in crate::rtc) fn signal_response(msg: Message) -> livekit::SignalResponse {
     match msg {
         Message::SignalResponse(res) => *res,
         msg => panic!("not a SignalResponse: {msg:?}"),

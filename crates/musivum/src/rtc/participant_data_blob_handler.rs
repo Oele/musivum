@@ -194,4 +194,4 @@ pub trait ParticipantDataBlobHandler: Send + Sync {
 
 #[cfg(test)]
 #[path = "participant_data_blob_handler_test.rs"]
-mod participant_data_blob_handler_test;
+pub(super) mod participant_data_blob_handler_test;
