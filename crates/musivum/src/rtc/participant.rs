@@ -86,7 +86,7 @@
 //   transport manager converts.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 0dd174b3e (livekit/livekit#5146), beee7b0ea
-//   (livekit/livekit#5147).
+//   (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -5794,7 +5794,13 @@ impl ParticipantImpl {
                 })
             };
 
-            let last_rtt = p.lock.read().last_rtt;
+            let rtt = p.lock.read().last_rtt;
+
+            let mut request_timeout = response_timeout;
+            if rtt < request_timeout {
+                request_timeout -= rtt;
+            }
+
             #[allow(deprecated)]
             let rpc_request = livekit::DataPacket {
                 kind: livekit::data_packet::Kind::Reliable as i32,
@@ -5804,7 +5810,7 @@ impl ParticipantImpl {
                         id: id.clone(),
                         method: req.method.clone(),
                         payload: req.payload.clone(),
-                        response_timeout_ms: response_timeout.wrapping_sub(last_rtt),
+                        response_timeout_ms: request_timeout,
                         version: 1,
                         ..Default::default()
                     },

@@ -32,7 +32,8 @@
 //   original calls `require` inside the stub (on the transport's thread).
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
-//   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147).
+//   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
+//   (livekit/livekit#5154).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -2666,6 +2667,87 @@ async fn test_update_video_track_reaches_queued_replacement() {
     })
     .unwrap();
     assert_eq!(1280, pending_track_infos(&p, PENDING_TRACK_CID)[0].width);
+}
+
+// the response timeout forwarded to the callee is the caller's less the round trip, and must not
+// wrap around when the round trip is not below the timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_perform_rpc_forwarded_response_timeout() {
+    struct Case {
+        name: &'static str,
+        timeout: u32,
+        rtt: u32,
+        expected: u32,
+    }
+    let cases = [
+        Case {
+            name: "no rtt",
+            timeout: 15000,
+            rtt: 0,
+            expected: 15000,
+        },
+        Case {
+            name: "rtt taken off",
+            timeout: 15000,
+            rtt: 150,
+            expected: 14850,
+        },
+        Case {
+            name: "rtt just under the timeout",
+            timeout: 1000,
+            rtt: 999,
+            expected: 1,
+        },
+        Case {
+            name: "rtt equal to the timeout",
+            timeout: 1000,
+            rtt: 1000,
+            expected: 1000,
+        },
+        Case {
+            name: "rtt above the timeout",
+            timeout: 1000,
+            rtt: 1500,
+            expected: 1000,
+        },
+    ];
+    for c in cases {
+        let name = c.name;
+        let p = new_participant_for_test("test");
+        p.lock.write().last_rtt = c.rtt;
+
+        let (result_tx, _result_rx) = mpsc::channel::<String>(1);
+        let (error_tx, _error_rx) = mpsc::channel::<Error>(2);
+        p.perform_rpc(
+            &livekit::PerformRpcRequest {
+                destination_identity: "test".to_string(),
+                method: "method".to_string(),
+                response_timeout_ms: c.timeout,
+                ..Default::default()
+            },
+            result_tx,
+            error_tx,
+        );
+
+        // the reliable channel is not writable yet, so the request is held for when it opens
+        let mut held: Vec<Vec<u8>> = Vec::new();
+        eventually_async(
+            || {
+                let joining = p.reliable_data_info.joining_message_lock.lock();
+                held = joining.unsequenced_messages.clone();
+                held.len() == 1
+            },
+            StdDuration::from_secs(1),
+            StdDuration::from_millis(1),
+        )
+        .await;
+
+        let dp = livekit::DataPacket::decode(held[0].as_slice()).unwrap();
+        let Some(livekit::data_packet::Value::RpcRequest(rpc_request)) = dp.value else {
+            panic!("{name}: not an RpcRequest: {dp:?}");
+        };
+        assert_eq!(c.expected, rpc_request.response_timeout_ms, "{name}");
+    }
 }
 
 // ---- helpers of this file, new
