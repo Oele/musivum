@@ -37,7 +37,10 @@
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 46b81ee00
 //   (livekit/livekit#5265), b80b65978 (livekit/livekit#5250), 383aa6ae7
-//   (livekit/livekit#5312).
+//   (livekit/livekit#5312), 4b9f2f75e (livekit/livekit#5274).
+// - Of 4b9f2f75e only its change to this file is here: the two helpers that close a track
+//   wait for its close callback, which the manager registers when the install returns. The
+//   wait blocks the test's thread (`eventually`), as the helpers are called from stubs too.
 
 use std::sync::LazyLock;
 
@@ -51,8 +54,8 @@ use crate::rtc::types::{
     FakeParticipantTelemetryListener, FakeSubscribedTrack, Participant,
 };
 use crate::rtc::wrappedreceiver::wrappedreceiver_test::{new_participant, opus, receiver, wrapped};
-use crate::testutils::eventually_async;
 use crate::testutils::fakes;
+use crate::testutils::{eventually, eventually_async};
 use subscription_notifier_test::{Cleanup, new_manual_subscription_manager};
 
 // func init()
@@ -2294,12 +2297,24 @@ fn set_test_subscribed_track_bound(st: Arc<dyn SubscribedTrack>) {
 fn set_test_subscribed_track_closed(st: Arc<dyn SubscribedTrack>, is_expected_to_resume: bool) {
     let fst = fakes::downcast::<FakeSubscribedTrack>(st);
 
+    // the subscription manager registers the close callback when the install returns
+    eventually(
+        || fst.on_close_call_count() > 0,
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    ); // close callback not registered
     subscribed_track_on_close_args_for_call(&fst, 0).unwrap()(is_expected_to_resume);
 }
 
 fn set_test_data_down_track_closed(ddt: Arc<dyn DataDownTrack>) {
     let fddt = fakes::downcast::<FakeDataDownTrack>(ddt);
 
+    // the subscription manager registers the close callback when the install returns
+    eventually(
+        || fddt.on_close_call_count() > 0,
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    ); // close callback not registered
     data_down_track_on_close_args_for_call(&fddt, 0).unwrap()();
 }
 
