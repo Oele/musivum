@@ -31,7 +31,7 @@
 // - What a stub of a fake sees is recorded and asserted on the test's thread, where the
 //   original calls `require` inside the stub (on the transport's thread).
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
-//   (livekit/livekit#5102).
+//   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -1193,6 +1193,22 @@ async fn test_add_track_rejects_invalid_quality() {
                     quality: -1,
                     ..Default::default()
                 }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+
+    // a client can forge a video layer mode outside the enum range
+    assert_rejected(
+        "out-of-range video layer mode",
+        &livekit::AddTrackRequest {
+            cid: "cid".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            simulcast_codecs: vec![livekit::SimulcastCodec {
+                cid: "cid".to_string(),
+                codec: "vp8".to_string(),
+                video_layer_mode: 99,
                 ..Default::default()
             }],
             ..Default::default()

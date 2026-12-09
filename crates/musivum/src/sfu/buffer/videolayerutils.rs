@@ -7,7 +7,8 @@
 // order; a quality or a layer mode that is returned as it is in the track info goes through
 // the accessor of the generated message, which gives the default (`LOW`, `MODE_UNUSED`) for
 // a number that is not a value of the enumeration, where the original returns the number.
-// Has upstream's fixes after v1.13.11: ebc71a6d1 (livekit/livekit#5102).
+// Has upstream's fixes after v1.13.11: ebc71a6d1 (livekit/livekit#5102), 996b5bfb9
+// (livekit/livekit#5106).
 
 use std::sync::LazyLock;
 
@@ -61,6 +62,12 @@ pub fn valid_video_layers(req: &livekit::AddTrackRequest) -> bool {
     }
     for codec in &req.simulcast_codecs {
         if !valid(&codec.layers) {
+            return false;
+        }
+        if codec.video_layer_mode < livekit::video_layer::Mode::Unused as i32
+            || codec.video_layer_mode
+                > livekit::video_layer::Mode::OneSpatialLayerPerStreamIncompleteRtcpSr as i32
+        {
             return false;
         }
     }
