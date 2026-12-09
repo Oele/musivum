@@ -53,7 +53,8 @@
 //   resolver is not optional (the original's tests leave it nil where no data track is
 //   subscribed).
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
+//   (livekit/livekit#5177).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -1265,6 +1266,17 @@ impl SubscriptionManager {
             if !participant.can_subscribe() {
                 track.remove_subscriber(&participant.id(), false);
                 return Err(Error::NoSubscribePermission);
+            }
+
+            // same for the publisher revoking this track's permission, which only removes
+            // subscribers already recorded on the track
+            if !is_sync {
+                let res = (self.params.track_resolver)(participant.clone(), &track_id);
+                if res.track.as_ref().is_some_and(|t| Arc::ptr_eq(t, &track)) && !res.has_permission
+                {
+                    track.remove_subscriber(&participant.id(), false);
+                    return Err(Error::NoTrackPermission);
+                }
             }
 
             if !is_sync && sub_track.needs_negotiation() {

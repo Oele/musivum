@@ -25,7 +25,8 @@
 //   testify does at the version the original uses; its message is the comment after the
 //   call.
 // - The goroutines of `TestConcurrentFirstSubscribe` are tasks that start together.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
+//   (livekit/livekit#5177).
 
 use std::sync::LazyLock;
 
@@ -1289,6 +1290,98 @@ async fn test_subscribe_revoked_in_flight() {
             "{name}"
         );
         assert!(sm.get_subscribed_participants().is_empty(), "{name}");
+    }
+
+    // the publisher revoking this track's permission has the same blind spot
+    {
+        let name = "media track permission";
+        let sm = new_test_subscription_manager();
+
+        let resolver = new_test_resolver(true, true, "pub", "pubID");
+        let track: Arc<Mutex<Option<Arc<FakeMediaTrack>>>> = Arc::default();
+        sm.set_track_resolver({
+            let resolver = resolver.clone();
+            let track = track.clone();
+            move |sub, track_id| {
+                let mut res = resolver.resolve(sub, track_id);
+                let mut track = track.lock();
+                if track.is_none() {
+                    // revoked once the subscribe is past its permission check
+                    let t = fakes::downcast::<FakeMediaTrack>(res.track.clone().unwrap());
+                    t.id_returns(track_id.clone());
+                    // `addSubscriber := track.AddSubscriberStub`: a fake has no getter for its
+                    // stub, so what the test resolver's stub does is written out again here
+                    let add_subscriber = {
+                        let st = new_fake_subscribed_track();
+                        st.id_returns(track_id.clone());
+                        st.publisher_id_returns(resolver.pub_id.clone());
+                        st.publisher_identity_returns(resolver.pub_identity.clone());
+                        st.media_track_returns(Some(t.clone()));
+                        move |sub: Arc<dyn LocalParticipant>| {
+                            st.subscriber_returns(sub);
+                            Ok(Some(st.clone() as Arc<dyn SubscribedTrack>))
+                        }
+                    };
+                    t.add_subscriber_calls({
+                        let resolver = resolver.clone();
+                        move |sub| {
+                            resolver.lock.lock().has_permission = false;
+                            add_subscriber(sub)
+                        }
+                    });
+                    *track = Some(t);
+                }
+                // the room resolves the same published track every time
+                res.track = track.clone().map(|t| t as Arc<dyn MediaTrack>);
+                res
+            }
+        });
+        let subscribed = Arc::new(atomic::Bool::default());
+        sm.set_on_track_subscribed({
+            let subscribed = subscribed.clone();
+            move |_sub_track| {
+                subscribed.store(true);
+            }
+        });
+
+        sm.subscribe_to_track(&"track".into(), false);
+        eventually_async(
+            || {
+                let track = track.lock();
+                track
+                    .as_ref()
+                    .is_some_and(|t| t.remove_subscriber_call_count() == 1)
+            },
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // the subscriber should be removed
+        let track = track.lock().clone().unwrap();
+
+        let (sub_id, is_expected_to_resume) = track.remove_subscriber_args_for_call(0);
+        assert_eq!(sm.participant.id(), sub_id, "{name}");
+        assert!(!is_expected_to_resume, "{name}");
+        assert!(sm.get_subscribed_participants().is_empty(), "{name}");
+        assert!(!subscribed.load(), "{name}");
+
+        // the real RemoveSubscriber closes the subscribed track; the reconcile that follows
+        // records the denial, tells the client and keeps waiting without adding it again
+        let s = sm.subscription("track");
+        set_test_subscribed_track_closed(s.get_subscribed_track().unwrap(), false);
+        // granted by the first subscribe, denied by this one
+        let p = &sm.participant;
+        eventually_async(
+            || p.send_subscription_permission_update_call_count() == 2,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // the client should be told about the denial
+        let (_, _, allowed) = p.send_subscription_permission_update_args_for_call(1);
+        assert!(!allowed, "{name}");
+        assert!(!s.get_has_permission(), "{name}");
+        assert!(s.is_desired(), "{name}");
+        assert!(s.needs_subscribe(), "{name}");
+        assert_eq!(1, track.add_subscriber_call_count(), "{name}");
     }
 }
 
