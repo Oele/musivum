@@ -35,6 +35,7 @@
 //   `drainMessageSource` takes a `write` that returns a future.
 // - `ParticipantInit.reconnect_reason` is the protocol's enum: a reason the protocol does not
 //   know is `RR_UNKNOWN`, where upstream keeps the number.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 // The errors of the file are in errors.rs.
 
 use std::collections::HashMap;
@@ -55,10 +56,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::auth::header_value;
 use super::{
-    Error, ErrorResponse, RoomAllocator, SignalWebSocket, ValidateConnectRequestParams,
-    WsSignalConnection, augment_client_info, bool_value, decompress_gzip, form_value, get_api_key,
-    get_grants, handle_error, is_web_socket_close_error, parse_client_info,
-    validate_connect_request,
+    Error, ErrorResponse, RoomAllocator, SignalWebSocket, ValidateConnectRequestParams, Values,
+    WsSignalConnection, augment_client_info, bool_value, decompress_gzip, get_api_key, get_grants,
+    handle_error, is_web_socket_close_error, parse_client_info, validate_connect_request,
 };
 use crate::config::{Config, LimitConfig};
 use crate::go::atomic;
@@ -182,21 +182,25 @@ impl RtcService {
             );
         }
 
+        // Clients send connect parameters in the URL; WebSocket upgrades carry no
+        // body.
+        let query = Values::parse_query(r.uri.query().unwrap_or(""));
+
         let mut params = ValidateConnectRequestParams::default();
         let mut use_single_peer_connection = false;
         let mut join_request = livekit::JoinRequest::default();
 
-        let wrapped_join_request_base64 = form_value(r, "join_request");
+        let wrapped_join_request_base64 = query.get("join_request");
         if wrapped_join_request_base64.is_empty() {
             if needs_join_request {
                 return fail(StatusCode::BAD_REQUEST, Error::JoinRequestRequired);
             }
 
-            params.publish = form_value(r, "publish");
+            params.publish = query.get("publish").to_string();
 
-            let attributes_str_param = form_value(r, "attributes");
+            let attributes_str_param = query.get("attributes");
             if !attributes_str_param.is_empty() {
-                let attrs = match decode_attributes(&attributes_str_param) {
+                let attrs = match decode_attributes(attributes_str_param) {
                     Ok(attrs) => attrs,
                     Err(err) => {
                         if strict {
@@ -211,7 +215,7 @@ impl RtcService {
             }
         } else {
             use_single_peer_connection = true;
-            let Ok(wrapped_proto_bytes) = url_encoding_decode(&wrapped_join_request_base64) else {
+            let Ok(wrapped_proto_bytes) = url_encoding_decode(wrapped_join_request_base64) else {
                 return fail(
                     StatusCode::BAD_REQUEST,
                     Error::CannotBase64DecodeWrappedJoinRequest,
@@ -316,35 +320,35 @@ impl RtcService {
         };
 
         if wrapped_join_request_base64.is_empty() {
-            pi.reconnect = bool_value(&form_value(r, "reconnect"));
+            pi.reconnect = bool_value(query.get("reconnect"));
             pi.client = Some(parse_client_info(r));
 
             pi.auto_subscribe = true;
-            let auto_subscribe_param = form_value(r, "auto_subscribe");
+            let auto_subscribe_param = query.get("auto_subscribe");
             if !auto_subscribe_param.is_empty() {
-                pi.auto_subscribe = bool_value(&auto_subscribe_param);
+                pi.auto_subscribe = bool_value(auto_subscribe_param);
             }
 
-            let auto_subscribe_data_track_param = form_value(r, "auto_subscribe_data_track");
+            let auto_subscribe_data_track_param = query.get("auto_subscribe_data_track");
             if !auto_subscribe_data_track_param.is_empty() {
-                let auto_subscribe_data_track = bool_value(&auto_subscribe_data_track_param);
+                let auto_subscribe_data_track = bool_value(auto_subscribe_data_track_param);
                 pi.auto_subscribe_data_track = Some(auto_subscribe_data_track);
             }
 
-            pi.adaptive_stream = bool_value(&form_value(r, "adaptive_stream"));
-            pi.disable_ice_lite = bool_value(&form_value(r, "disable_ice_lite"));
+            pi.adaptive_stream = bool_value(query.get("adaptive_stream"));
+            pi.disable_ice_lite = bool_value(query.get("disable_ice_lite"));
 
-            let reconnect_reason = atoi(&form_value(r, "reconnect_reason")); // 0 means unknown reason
+            let reconnect_reason = atoi(query.get("reconnect_reason")); // 0 means unknown reason
             pi.reconnect_reason =
                 livekit::ReconnectReason::try_from(reconnect_reason as i32).unwrap_or_default();
 
             if pi.reconnect {
-                pi.id = livekit::ParticipantId::from(form_value(r, "sid"));
+                pi.id = livekit::ParticipantId::from(query.get("sid"));
             }
 
-            let subscriber_allow_pause_param = form_value(r, "subscriber_allow_pause");
+            let subscriber_allow_pause_param = query.get("subscriber_allow_pause");
             if !subscriber_allow_pause_param.is_empty() {
-                let subscriber_allow_pause = bool_value(&subscriber_allow_pause_param);
+                let subscriber_allow_pause = bool_value(subscriber_allow_pause_param);
                 pi.subscriber_allow_pause = Some(subscriber_allow_pause);
             }
         } else {

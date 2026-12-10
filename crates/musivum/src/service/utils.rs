@@ -14,8 +14,8 @@
 // router, the node the room is on (on one node: this node), or none where the original's
 // router is not a `routing.Router`; it returns the grants it changed as a copy, where the
 // original changes the grants in the request's context; its result has public fields, so
-// that a server can call it. `form_value` and `Values` are new: what Go's `r.FormValue`
-// and `url.ParseQuery` do with a URL's query. The errors of the file are in errors.rs.
+// that a server can call it. `query_value` and `Values` are new: what Go's
+// `u.Query().Get` and `url.ParseQuery` do with a URL's query. The errors of the file are in errors.rs.
 // `MaxClientSDK` is a static made at its first use. A user agent over 1024 bytes is cut at
 // the boundary of a character at or before its 1024th byte, where Go cuts at that byte (the
 // header is read as UTF-8 here). Has upstream's fixes after v1.13.11:
@@ -463,12 +463,6 @@ pub fn is_agent_worker_path(path: &str) -> bool {
 
 pub fn is_agent_path(path: &str) -> bool {
     path.starts_with("/agent")
-}
-
-/// Go's `r.FormValue(key)` for a request without a form in its body (a WebSocket upgrade,
-/// a GET): the first value of `key` in the URL's query, or the empty string.
-pub fn form_value(r: &Parts, key: &str) -> String {
-    query_value(&r.uri, key)
 }
 
 /// Go's `u.Query().Get(key)`.

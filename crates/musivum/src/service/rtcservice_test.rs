@@ -1,7 +1,10 @@
 // Ported from LiveKit, pkg/service/rtcservice_test.go at v1.13.11.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The write of `TestDrainMessageSource` returns a future.
-// The tests after it are new.
+// The tests after it are new. The two before it are upstream's after v1.13.11 (042900449,
+// livekit/livekit#5335): a handler here takes a request's parts and never its body, so a body
+// cannot be read, nor counted (`unreadBody`), and both tests pass without the fix.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 //
 // The tests marked "New for musivum" run the endpoint as a server would: a request's parts
 // (with the grants of `ApiKeyAuthMiddleware` where a token is needed), the local router with
@@ -29,9 +32,50 @@ use crate::routing::{
 };
 use crate::service::{
     ApiKeyAuthMiddleware, LocalStore, ObjectStore, RemoteAddr, WsFrame, WsFuture,
-    new_room_allocator, with_grants_expiry,
+    new_room_allocator, with_grants, with_grants_expiry,
 };
 use crate::telemetry::FakeTelemetryService;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_rtc_validate_does_not_parse_multipart_bodies() {
+    // the body of the original's request (`unreadBody`) is not in the parts
+    let mut req = Request::get("/rtc/v1/validate")
+        .header("Content-Type", "multipart/form-data; boundary=x")
+        .body(())
+        .unwrap()
+        .into_parts()
+        .0;
+    with_grants(
+        &mut req.extensions,
+        Some(ClaimGrants {
+            video: Some(VideoGrant {
+                room_join: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        "key",
+    );
+    let (svc, _) = setup();
+    let (_, _, code, err) =
+        svc.validate_internal(&crate::protocol::logger::get_logger(), &req, true, true);
+    assert!(err.is_err());
+    assert_eq!(StatusCode::BAD_REQUEST, code);
+}
+
+#[test]
+fn test_rtc_connect_params_come_from_url() {
+    let form = "--x\r\nContent-Disposition: form-data; name=\"sdk\"\r\n\r\nandroid\r\n--x--\r\n";
+    let req = Request::get("/rtc?sdk=js&version=2.1.0")
+        .header("Content-Type", "multipart/form-data; boundary=x")
+        .body(form)
+        .unwrap()
+        .into_parts()
+        .0;
+    let ci = parse_client_info(&req);
+    assert_eq!(livekit::client_info::Sdk::Js as i32, ci.sdk);
+    assert_eq!("2.1.0", ci.version);
+}
 
 fn leave_response(action: livekit::leave_request::Action) -> Message {
     livekit::SignalResponse {
