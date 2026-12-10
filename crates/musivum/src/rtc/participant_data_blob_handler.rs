@@ -20,9 +20,10 @@
 use std::sync::Arc;
 
 use crate::config;
+use crate::limits;
 use crate::protocol::auth;
 use crate::protocol::livekit;
-use crate::protocol::logger::Logger;
+use crate::protocol::logger::{self, Logger};
 use crate::rtc::Error;
 use crate::rtc::ParticipantDataBlob;
 use crate::rtc::types::{LocalParticipant, LocalParticipantListener, Participant};
@@ -69,7 +70,7 @@ pub trait ParticipantDataBlobHandler: Send + Sync {
 
     fn handle_store_data_blob_request(&self, req: &livekit::StoreDataBlobRequest) {
         if !self.enable_participant_data_blob() {
-            warnw!(self.pub_logger(), "data blob not enabled", nil, "req" => req);
+            warnw!(self.pub_logger(), "data blob not enabled", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 request_id: req.request_id,
                 reason: livekit::request_response::Reason::NotAllowed as i32,
@@ -100,7 +101,7 @@ pub trait ParticipantDataBlobHandler: Send + Sync {
             || config::data_blob_key_length(key) == 0
             || !self.limit_config().check_data_blob_key_length(key)
         {
-            warnw!(self.pub_logger(), "data blob is invalid", nil, "req" => req);
+            warnw!(self.pub_logger(), "data blob is invalid", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 request_id: req.request_id,
                 reason: livekit::request_response::Reason::InvalidRequest as i32,
@@ -119,7 +120,7 @@ pub trait ParticipantDataBlobHandler: Send + Sync {
             _ => None,
         };
         if !self.limit_config().check_data_track_schema_id(schema_id) {
-            warnw!(self.pub_logger(), "data blob key schema id is invalid", nil, "req" => req);
+            warnw!(self.pub_logger(), "data blob key schema id is invalid", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 request_id: req.request_id,
                 reason: livekit::request_response::Reason::InvalidRequest as i32,

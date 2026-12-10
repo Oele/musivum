@@ -19,6 +19,7 @@ use super::{BytesTrackStats, DataTrack, DataTrackParams};
 use crate::limits;
 use crate::protocol::datatrack;
 use crate::protocol::livekit;
+use crate::protocol::logger;
 use crate::protocol::utils::{self as putils, TimedVersion, guid};
 use crate::rtc::Error;
 use crate::{errorw, warnw};
@@ -30,7 +31,7 @@ fn is_valid_data_track_handle(h: u32) -> bool {
 impl ParticipantImpl {
     pub fn handle_publish_data_track_request(&self, req: &livekit::PublishDataTrackRequest) {
         if !self.can_publish_data() || !self.params.enable_data_tracks {
-            warnw!(self.pub_logger, "no permission to publish data track", nil, "req" => req);
+            warnw!(self.pub_logger, "no permission to publish data track", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::NotAllowed as i32,
                 message: "does not have permission to publish data".to_string(),
@@ -43,7 +44,7 @@ impl ParticipantImpl {
         }
 
         if !is_valid_data_track_handle(req.pub_handle) {
-            warnw!(self.pub_logger, "invalid data track handle", nil, "req" => req);
+            warnw!(self.pub_logger, "invalid data track handle", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::InvalidHandle as i32,
                 message: "handle should be > 0 AND < 65536".to_string(),
@@ -56,7 +57,7 @@ impl ParticipantImpl {
         }
 
         if req.name.is_empty() || req.name.len() > 256 {
-            warnw!(self.pub_logger, "invalid data track name", nil, "req" => req);
+            warnw!(self.pub_logger, "invalid data track name", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::InvalidName as i32,
                 message: "name should not be empty and should not exceed 256 characters"
@@ -94,7 +95,7 @@ impl ParticipantImpl {
                 .limit_config
                 .check_data_track_schema_id(req.schema.as_ref())
         {
-            warnw!(self.pub_logger, "invalid encoding identifier", nil, "req" => req);
+            warnw!(self.pub_logger, "invalid encoding identifier", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::InvalidRequest as i32,
                 message: "encoding identifier is empty or exceeds the maximum length".to_string(),
@@ -121,7 +122,7 @@ impl ParticipantImpl {
                 warnw!(
                     self.pub_logger,
                     "cannot publish duplicate data track", nil,
-                    "req" => req,
+                    "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES),
                     "existing" => dt.to_proto(),
                 );
                 let _ = self.send_request_response(livekit::RequestResponse {
@@ -181,7 +182,7 @@ impl ParticipantImpl {
 
     pub fn handle_unpublish_data_track_request(&self, req: &livekit::UnpublishDataTrackRequest) {
         if !is_valid_data_track_handle(req.pub_handle) {
-            warnw!(self.pub_logger, "invalid data track handle", nil, "req" => req);
+            warnw!(self.pub_logger, "invalid data track handle", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::InvalidHandle as i32,
                 message: "handle should be > 0 AND < 65536".to_string(),
@@ -195,7 +196,7 @@ impl ParticipantImpl {
             .up_data_track_manager
             .get_published_data_track(req.pub_handle as u16)
         else {
-            warnw!(self.pub_logger, "unpublish data track not found", nil, "req" => req);
+            warnw!(self.pub_logger, "unpublish data track not found", nil, "req" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES));
             let _ = self.send_request_response(livekit::RequestResponse {
                 reason: livekit::request_response::Reason::NotFound as i32,
                 request: Some(livekit::request_response::Request::UnpublishDataTrack(*req)),

@@ -126,7 +126,7 @@ use crate::protocol::auth;
 use crate::protocol::codecs::mime;
 use crate::protocol::datatrack;
 use crate::protocol::livekit;
-use crate::protocol::logger::Logger;
+use crate::protocol::logger::{self, Logger};
 use crate::protocol::sdp as protosdp;
 use crate::protocol::signalling as protosignalling;
 use crate::protocol::utils::{
@@ -891,7 +891,7 @@ impl ParticipantImpl {
         from_admin: bool,
     ) -> Result<(), Error> {
         // `lgr := p.params.Logger.WithUnlikelyValues(...)`: the two values are on the lines
-        debugw!(self.params.logger, "updating participant metadata", "update" => update, "fromAdmin" => from_admin);
+        debugw!(self.params.logger, "updating participant metadata", "update" => logger::proto_with_limit(update, limits::MAX_LOGGED_PROTO_BYTES), "fromAdmin" => from_admin);
 
         let mut request_response = livekit::RequestResponse {
             request_id: update.request_id,
@@ -906,7 +906,7 @@ impl ParticipantImpl {
                     let _ = self.send_request_response(request_response);
                 }
                 if let Some(err) = &err {
-                    warnw!(self.params.logger, "could not update metadata", err, "update" => update, "fromAdmin" => from_admin);
+                    warnw!(self.params.logger, "could not update metadata", err, "update" => logger::proto_with_limit(update, limits::MAX_LOGGED_PROTO_BYTES), "fromAdmin" => from_admin);
                 }
                 match err {
                     Some(err) => Err(Error::from(err)),
@@ -4089,8 +4089,8 @@ impl ParticipantImpl {
                         self.pub_logger,
                         "simulcast codec without mime type", nil,
                         "trackID" => ti.sid,
-                        "track" => ti,
-                        "addTrackRequest" => req,
+                        "track" => logger::proto_with_limit(&ti, limits::MAX_LOGGED_PROTO_BYTES),
+                        "addTrackRequest" => logger::proto_with_limit(req, limits::MAX_LOGGED_PROTO_BYTES),
                     );
                 }
 
