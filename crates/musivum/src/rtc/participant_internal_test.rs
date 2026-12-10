@@ -3399,6 +3399,31 @@ async fn test_attributes_limit_after_merge() {
     let _ = p.close(false, types::ParticipantCloseReason::None, false);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_client_speaker_data_packet_is_not_forwarded() {
+    let p = new_participant_for_test("publisher");
+    let listener = fake_listener(&p);
+
+    p.handle_received_data_message(
+        livekit::data_packet::Kind::Reliable,
+        livekit::DataPacket {
+            value: Some(livekit::data_packet::Value::Speaker(
+                livekit::ActiveSpeakerUpdate::default(),
+            )),
+            ..Default::default()
+        },
+    );
+    assert_eq!(0, listener.on_data_message_call_count());
+
+    // payloads unknown to this server are still forwarded
+    p.handle_received_data_message(
+        livekit::data_packet::Kind::Reliable,
+        livekit::DataPacket::default(),
+    );
+    assert_eq!(1, listener.on_data_message_call_count());
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
 #[test]
 fn test_add_track_description_limits() {
     let good = livekit::AddTrackRequest {

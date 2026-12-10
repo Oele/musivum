@@ -3467,6 +3467,10 @@ impl ParticipantImpl {
             Some(livekit::data_packet::Value::StreamChunk(_)) => {}
             Some(livekit::data_packet::Value::StreamTrailer(_)) => {}
             Some(livekit::data_packet::Value::EncryptedPacket(_)) => {}
+            Some(livekit::data_packet::Value::Speaker(_)) => {
+                // speaker updates are sent by the server only
+                return;
+            }
             payload => {
                 warnw!(self.pub_logger, "received unsupported data packet", nil, "payload" => payload);
             }
