@@ -2,18 +2,27 @@
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A connection the listener closed reads as the end of
 // the stream (`Ok(0)`), which is Go's `io.EOF` error. TestNewTurnServer_InvalidPeerCIDRFailsStartup
-// has no bind addresses, as there: nothing is bound. New: three tests of the certificate read
-// again when its files change (`ReloadingCert`), at the end.
+// has no bind addresses, as there: nothing is bound. TestNewTurnServerPermissionBudget has its
+// server on port 39563, its client on 39564 and its relays on 39545..=39559 (in place of an
+// ephemeral port and 41000..=41200), taking turns on that range
+// (`testutils::lock_fixed_turn_ports`). New: three tests of the certificate read again when
+// its files change (`ReloadingCert`), at the end. Has upstream's fixes after v1.13.11:
+// 042900449 (livekit/livekit#5335).
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
+use crate::mediatransportutil::rtcconfig::NodeIp;
 use crate::protocol::auth::SimpleKeyProvider;
+use crate::service::turnpermission::new_turn_permission_budget;
+use crate::service::turnquota::turnquota_test::udp_addr;
 use crate::webrtc::stun::message::{
     METHOD_CHANNEL_BIND, METHOD_CREATE_PERMISSION, METHOD_REFRESH, METHOD_SEND, Method,
 };
+use crate::webrtc::turn::testclient::TestClient;
 
 pub(crate) const TURN_TEST_API_KEY: &str = "APITestKey";
 const TURN_TEST_API_SECRET: &str = "TestSecret";
@@ -433,6 +442,108 @@ async fn test_new_turn_tcp_listener_proxy_protocol_requires_trusted_cidrs() {
     assert!(
         new_turn_tcp_listener(&proxy_protocol_turn_config(&["not-a-cidr"]), "127.0.0.1:0").is_err()
     );
+}
+
+#[test]
+fn test_turn_permission_budget_lifecycle() {
+    let q = new_turn_permission_budget(2);
+    let src = udp_addr(5000).unwrap();
+    let dst_a = udp_addr(3478);
+    let dst_b = udp_addr(5349);
+    let peer_a = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
+    let peer_b = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 2));
+    let peer_c = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 3));
+    // Unknown sources cannot populate bookkeeping before authentication.
+    assert!(!q.allow(src, peer_a));
+    assert!(q.mu.lock().is_empty());
+    q.on_created(Some(src), dst_a);
+    assert!(q.allow(src, peer_a));
+    assert!(q.allow(
+        src,
+        IpAddr::V6(Ipv4Addr::new(203, 0, 113, 1).to_ipv6_mapped())
+    ));
+    assert!(q.allow(src, peer_b));
+    assert!(!q.allow(src, peer_c));
+    q.on_created(Some(src), dst_b);
+    q.on_deleted(Some(src), dst_a);
+    assert!(
+        !q.allow(src, peer_c),
+        "source collisions conservatively share budget"
+    );
+    q.on_deleted(Some(src), dst_b);
+    assert!(q.mu.lock().is_empty());
+    assert!(!q.allow(src, peer_a));
+    q.on_created(Some(src), dst_a);
+    assert!(q.allow(src, peer_c), "new allocation regains full budget");
+    q.on_deleted(Some(src), dst_a);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_new_turn_server_permission_budget() {
+    let _ports = crate::testutils::lock_fixed_turn_ports().await;
+    let port_number = 39563;
+    let mut conf = Config::default();
+    conf.rtc.rtc_config.node_ip = NodeIp {
+        v4: "127.0.0.1".to_string(),
+        ..Default::default()
+    };
+    conf.turn.enabled = true;
+    conf.turn.udp_port = port_number;
+    conf.turn.bind_addresses = vec!["127.0.0.1".to_string()];
+    conf.turn.relay_port_range_start = 39545;
+    conf.turn.relay_port_range_end = 39559;
+    conf.turn.allow_restricted_peer_cidrs = vec!["127.0.0.0/8".to_string()];
+    conf.turn.per_user_relay_allocation_limit = 1;
+    conf.turn.per_allocation_permission_limit = 1;
+    let h = new_test_turn_auth_handler();
+    let server = new_turn_server(&conf, Some(get_turn_auth_handler_func(&h)), true)
+        .unwrap()
+        .unwrap();
+    let p_id = livekit::ParticipantId::new("principal");
+    let (username, expiry) = h.create_username(TURN_TEST_API_KEY, &p_id, 300);
+    let password = h.create_password(TURN_TEST_API_KEY, &p_id, expiry).unwrap();
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port_number as u16);
+    let mut client = TestClient::udp_on(
+        "127.0.0.1:39564".parse().unwrap(),
+        addr,
+        &username,
+        &password,
+    )
+    .await;
+    client.allocate().await.unwrap();
+    client
+        .create_permission(&["127.0.0.1:5000".parse().unwrap()])
+        .await
+        .unwrap();
+    assert!(
+        client
+            .create_permission(&["127.0.0.1:6000".parse().unwrap()])
+            .await
+            .is_ok(),
+        "same peer IP may refresh across ports"
+    );
+    assert!(
+        client
+            .create_permission(&["127.0.0.2:5000".parse().unwrap()])
+            .await
+            .is_err(),
+        "new peer IP exceeds configured budget"
+    );
+
+    let _ = server.close();
+}
+
+#[test]
+fn test_turn_permission_budget_replacement_before_delete() {
+    let q = new_turn_permission_budget(1);
+    let (src, dst) = (udp_addr(5000), udp_addr(3478));
+    q.on_created(src, dst);
+    // Pion can publish the replacement before reporting old allocation deletion.
+    q.on_created(src, dst);
+    q.on_deleted(src, dst);
+    assert!(q.allow(src.unwrap(), IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1))));
+    q.on_deleted(src, dst);
+    assert!(q.mu.lock().is_empty());
 }
 
 // New: the TURN/TLS certificate is read again when its files change (`ReloadingCert`).

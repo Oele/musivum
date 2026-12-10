@@ -80,6 +80,16 @@ impl TestClient {
         } else {
             "[::1]:0".parse().unwrap()
         };
+        TestClient::udp_on(bind, server_addr, username, password).await
+    }
+
+    /// A client on a new UDP socket bound to `bind`.
+    pub(crate) async fn udp_on(
+        bind: SocketAddr,
+        server_addr: SocketAddr,
+        username: &str,
+        password: &str,
+    ) -> TestClient {
         let socket = tokio::net::UdpSocket::bind(bind).await.unwrap();
         let local_addr = socket.local_addr().unwrap();
         TestClient::new(

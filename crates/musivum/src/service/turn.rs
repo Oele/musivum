@@ -17,6 +17,7 @@
 //   default `error`) and `component_levels` govern it as in LiveKit.
 // - `getTURNAuthHandlerFunc` gives the handler as pion's `AuthHandler` (an `Arc` of a function).
 // - base62 is jxskiss/base62 as ported (`protocol/utils/base62.rs`).
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use sha2::{Digest, Sha256};
 
 use super::Error;
 use super::proxyproto::{self, ConnPolicyFunc, ConnPolicyOptions, Policy, PolicyError};
+use super::turnpermission::{TurnPermissionBudget, new_turn_permission_budget};
 use super::turnquota::new_turn_allocation_quota;
 use super::turnrelay::{
     get_turn_local_ips, get_turn_media_ports, is_restricted_peer_ip,
@@ -120,6 +122,44 @@ pub fn new_turn_server(
         server_config.event_handler = quota.event_handler();
     }
 
+    let mut permission_budget: Option<Arc<TurnPermissionBudget>> = None;
+    if turn_conf.per_allocation_permission_limit > 0 {
+        let permissions =
+            new_turn_permission_budget(turn_conf.per_allocation_permission_limit as usize);
+        let allocation_events = server_config.event_handler.clone();
+        {
+            let (allocation_events, permissions) = (allocation_events.clone(), permissions.clone());
+            server_config.event_handler.on_allocation_created = Some(Arc::new(
+                move |src, dst, protocol, user_id, realm, relay, requested_port| {
+                    if let Some(on_allocation_created) = &allocation_events.on_allocation_created {
+                        on_allocation_created(
+                            src,
+                            dst,
+                            protocol,
+                            user_id,
+                            realm,
+                            relay,
+                            requested_port,
+                        );
+                    }
+                    permissions.on_created(src, dst);
+                },
+            ));
+        }
+        {
+            let permissions = permissions.clone();
+            server_config.event_handler.on_allocation_deleted =
+                Some(Arc::new(move |src, dst, protocol, user_id, realm| {
+                    permissions.on_deleted(src, dst);
+                    if let Some(on_allocation_deleted) = &allocation_events.on_allocation_deleted {
+                        on_allocation_deleted(src, dst, protocol, user_id, realm);
+                    }
+                }));
+        }
+        // Checked after the configured address policy, below.
+        permission_budget = Some(permissions);
+    }
+
     let mut log_values: Vec<(&str, String)> = vec![
         (
             "turn.relay_range_start",
@@ -132,6 +172,10 @@ pub fn new_turn_server(
         (
             "turn.per_user_relay_allocation_limit",
             turn_conf.per_user_relay_allocation_limit.to_string(),
+        ),
+        (
+            "turn.per_allocation_permission_limit",
+            turn_conf.per_allocation_permission_limit.to_string(),
         ),
     ];
 
@@ -163,9 +207,12 @@ pub fn new_turn_server(
             });
 
         let permission_handler: turn::PermissionHandler = {
-            let (allow_restricted_peer_cidrs, deny_peer_cidrs) =
-                (allow_restricted_peer_cidrs.clone(), deny_peer_cidrs.clone());
-            Arc::new(move |_client_addr: Addr, peer_ip: IpAddr| {
+            let (allow_restricted_peer_cidrs, deny_peer_cidrs, permission_budget) = (
+                allow_restricted_peer_cidrs.clone(),
+                deny_peer_cidrs.clone(),
+                permission_budget.clone(),
+            );
+            Arc::new(move |client_addr: Addr, peer_ip: IpAddr| {
                 // restricted peer IP is denied by default, unless allowed by the allow list,
                 if is_restricted_peer_ip(peer_ip) {
                     let mut allowed = false;
@@ -188,7 +235,9 @@ pub fn new_turn_server(
                     }
                 }
 
-                true
+                permission_budget
+                    .as_ref()
+                    .is_none_or(|permission_budget| permission_budget.allow(client_addr, peer_ip))
             })
         };
 

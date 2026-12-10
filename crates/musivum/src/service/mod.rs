@@ -28,10 +28,11 @@
 //!   [`RoomServiceServer`] (`twirp.rs`), a function from a request's parts and body to the
 //!   response, with the hooks that log and count the calls.
 //!
-//! - [`new_turn_server`] (`turn.rs`, with `turnrelay.rs` and `turnquota.rs`): the embedded TURN
-//!   server, pion/turn's (`webrtc::turn`) as LiveKit configures it, and [`TurnAuthHandler`],
-//!   the credentials the room manager hands to clients for it; `proxyproto.rs` (written new)
-//!   the PROXY protocol listener in front of TURN over TLS.
+//! - [`new_turn_server`] (`turn.rs`, with `turnrelay.rs`, `turnquota.rs` and
+//!   `turnpermission.rs`): the embedded TURN server, pion/turn's (`webrtc::turn`) as LiveKit
+//!   configures it, and [`TurnAuthHandler`], the credentials the room manager hands to clients
+//!   for it; `proxyproto.rs` (written new) the PROXY protocol listener in front of TURN over
+//!   TLS.
 //!
 //! [`useragent`] is written new: it stands in for the user agent parser the original uses. So
 //! is `protojson.rs`: the JSON form of the room API's messages as Go's `protojson` writes them.
@@ -48,6 +49,7 @@ mod roomservice;
 mod rtcservice;
 mod signal;
 mod turn;
+mod turnpermission;
 mod turnquota;
 mod turnrelay;
 mod twirp;

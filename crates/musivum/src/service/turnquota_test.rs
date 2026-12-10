@@ -9,7 +9,7 @@ use super::*;
 use crate::service::LIVEKIT_REALM;
 use crate::testutils::eventually_async;
 
-fn udp_addr(port: u16) -> Option<Addr> {
+pub(crate) fn udp_addr(port: u16) -> Option<Addr> {
     Some(Addr::Udp(SocketAddr::new(
         IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
         port,
