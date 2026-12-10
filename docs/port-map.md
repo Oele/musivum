@@ -265,6 +265,7 @@ the code is written against the Rust library. X = left out.
 | Package | Size | In musivum |
 |---|---|---|
 | `pkg/config` | 1220 / 392 | The structs that `pkg/sfu` and `pkg/rtc` read are ported with their defaults (`RTCConfig`, `AudioConfig`, `VideoConfig`, `RoomConfig`, `CongestionControlConfig`, the stream tracker settings, the limits). Loading from LiveKit's YAML file is an open question of the plan. |
+| `pkg/limits` | added after v1.13.11 | Ported: the fixed bounds on client input that upstream gathered in one package with 042900449 (livekit/livekit#5335), without its two files of agent bounds. |
 | `pkg/utils` | 585 / 373 | Ported: `opsqueue`, `changenotifier`, `incrementaldispatcher`, `math`, `slice`. |
 | `pkg/clientconfiguration` | 348 / 189 | Ported: per-client settings (which browsers get which codecs disabled and the like). The rules are written in a script language upstream (tengo); they become Rust conditions. |
 | `pkg/service` | 12820 / 4793 | Written new and small. Read for behaviour: `rtcservice.go` (the WebSocket endpoint and its query parameters), `signal.go`, `wsprotocol.go`, `roommanager.go` (starting a session: 1,261 lines of which the single-node path is a fraction), `auth.go`, `roomservice.go` and `twirp.go` (the room API), `turn.go`. Left out: Redis stores, agents, SIP, ingress, egress, WHIP, WebTransport. |

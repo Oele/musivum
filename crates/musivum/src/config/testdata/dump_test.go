@@ -13,6 +13,12 @@
 // and the same for the other two. A configuration the original does not take is written down
 // as its error.
 //
+// The four lines that upstream's 042900449 (livekit/livekit#5335) changed or added in the
+// defaults after the pin (turn.per_user_relay_allocation_limit, now 24, and
+// turn.per_allocation_permission_limit, limit.max_data_tracks_per_participant and
+// limit.max_agent_dispatches_per_room) are written into go-default.txt, go-sample.txt and
+// go-edge.txt by hand, as is that commit's change to the sample's TURN section.
+//
 // The parts of the configuration that musivum takes from a file and does not read are left
 // out. So are the addresses of the node when the original finds them itself: they are
 // those of the machine the test runs on.

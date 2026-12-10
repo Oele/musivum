@@ -5,6 +5,7 @@
 //!
 //! - [`sfu`], from LiveKit's `pkg/sfu`: receiving, buffering and forwarding media.
 //! - [`rtc`], from LiveKit's `pkg/rtc`: rooms, participants, tracks and subscriptions.
+//! - [`limits`], from LiveKit's `pkg/limits`: the fixed bounds on what clients send.
 //! - [`mediatransportutil`], from `livekit/mediatransportutil`.
 //! - [`protocol`], from `livekit/protocol`.
 //! - [`telemetry`], from LiveKit's `pkg/telemetry`: the interface the ported code reports
@@ -19,6 +20,7 @@
 pub mod clientconfiguration;
 pub mod config;
 pub mod go;
+pub mod limits;
 pub mod mediatransportutil;
 pub mod protocol;
 pub mod routing;

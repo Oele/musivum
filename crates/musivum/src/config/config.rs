@@ -25,6 +25,7 @@
 //   has the text Rust gives it.
 // - An `int` is an `i64`. A slice that is nil and one that is empty are the same `Vec`, so
 //   `bind_addresses: []` is `bind_addresses` left out.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -59,10 +60,15 @@ pub const DEFAULT_TURN_TTL_SECONDS: i64 = 300;
 pub const DEFAULT_EXTERNAL_TURN_TTL_SECONDS: i64 = 14400;
 
 // DefaultTURNPerUserRelayAllocationLimit bounds how many concurrent relay
-// allocations a single participant credential may hold on the embedded TURN
-// server. It prevents one authenticated participant from exhausting the
-// shared relay-port range for everyone else. A value <= 0 disables the quota.
-pub const DEFAULT_TURN_PER_USER_RELAY_ALLOCATION_LIMIT: i64 = 12;
+// allocations a single participant identity in a room may hold on the
+// embedded TURN server. It prevents one authenticated participant from
+// exhausting the shared relay-port range for everyone else. The quota spans
+// rejoins, so it allows about three sessions: after an abrupt disconnect, the
+// allocations of the earlier session stay until they expire (up to 10
+// minutes). A value <= 0 disables the quota.
+pub const DEFAULT_TURN_PER_USER_RELAY_ALLOCATION_LIMIT: i64 = 24;
+
+pub const DEFAULT_TURN_PER_ALLOCATION_PERMISSION_LIMIT: i64 = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -652,12 +658,18 @@ pub struct TurnConfig {
     /// `proxy_protocol_trusted_cidrs` in YAML.
     pub proxy_protocol_trusted_cidrs: Vec<String>,
     // PerUserRelayAllocationLimit caps the number of concurrent relay allocations
-    // a single participant credential may hold, keyed by the participant ID. This
-    // stops one authenticated participant from consuming the shared relay-port
-    // range and denying TURN relays to others. Defaults to
+    // a single participant identity in a room may hold, keyed by its signed
+    // quota principal. This stops one authenticated participant from consuming
+    // the shared relay-port range and denying TURN relays to others. Defaults to
     // DefaultTURNPerUserRelayAllocationLimit; a value <= 0 disables the quota.
     /// `per_user_relay_allocation_limit` in YAML.
     pub per_user_relay_allocation_limit: i64,
+    // PerAllocationPermissionLimit bounds the distinct peer IPs admitted during
+    // an allocation's lifetime. Allocations sharing a client source address
+    // conservatively share this budget because Pion's permission callback omits
+    // the destination. A value <= 0 disables this limit.
+    /// `per_allocation_permission_limit` in YAML.
+    pub per_allocation_permission_limit: i64,
     // TTL of the TURN credentials in seconds - defaults to 300. Values <= 0 fall back to the
     // 300s (5m) default and large values are capped at TURNMaxTTLSeconds.
     /// `ttl_seconds` in YAML.
@@ -689,6 +701,7 @@ yaml_struct!(TurnConfig, "config.TURNConfig", {
     proxy_protocol: "proxy_protocol",
     proxy_protocol_trusted_cidrs: "proxy_protocol_trusted_cidrs",
     per_user_relay_allocation_limit: "per_user_relay_allocation_limit",
+    per_allocation_permission_limit: "per_allocation_permission_limit",
     ttl_seconds: "ttl_seconds",
     allow_restricted_peer_cidrs: "allow_restricted_peer_cidrs",
     deny_peer_cidrs: "deny_peer_cidrs",
@@ -729,6 +742,11 @@ pub struct LimitConfig {
     /// `max_data_track_custom_encoding_length` in YAML.
     pub max_data_track_custom_encoding_length: i64,
 
+    // maximum number of data tracks that one participant can publish. This also
+    // bounds the permission notifications sent for each update. 0 means no limit.
+    /// `max_data_tracks_per_participant` in YAML.
+    pub max_data_tracks_per_participant: i64,
+
     // video subscribes per second on this node at which to measure, in shadow, how long
     // pacing would delay subscribes; empty turns the measurement off
     /// `subscribe_pace_shadow_rates` in YAML.
@@ -750,6 +768,13 @@ pub struct LimitConfig {
     // exhaust memory. A value of 0 disables the limit (unbounded).
     /// `max_api_request_body_size` in YAML.
     pub max_api_request_body_size: i64,
+
+    // maximum number of agent dispatches that one room keeps. At the limit, a new
+    // dispatch replaces the oldest finished room dispatch, which is a dispatch whose
+    // room jobs have all ended. If there is none, the new dispatch is rejected.
+    // 0 means no limit.
+    /// `max_agent_dispatches_per_room` in YAML.
+    pub max_agent_dispatches_per_room: i64,
 }
 
 yaml_struct!(LimitConfig, "config.LimitConfig", {
@@ -765,10 +790,12 @@ yaml_struct!(LimitConfig, "config.LimitConfig", {
     max_data_blob_key_length: "max_data_blob_key_length",
     max_data_blob_size: "max_data_blobs_size",
     max_data_track_custom_encoding_length: "max_data_track_custom_encoding_length",
+    max_data_tracks_per_participant: "max_data_tracks_per_participant",
     subscribe_pace_shadow_rates: "subscribe_pace_shadow_rates",
     signal_message_size_limit: "signal_message_size_limit",
     agent_signal_message_size_limit: "agent_signal_message_size_limit",
     max_api_request_body_size: "max_api_request_body_size",
+    max_agent_dispatches_per_room: "max_agent_dispatches_per_room",
 });
 
 impl LimitConfig {
@@ -852,6 +879,11 @@ impl LimitConfig {
         !custom.is_empty() && self.check_data_track_custom_encoding_length(custom)
     }
 
+    pub fn can_add_data_track(&self, num_published: usize) -> bool {
+        self.max_data_tracks_per_participant == 0
+            || (num_published as i64) < self.max_data_tracks_per_participant
+    }
+
     pub fn check_data_blobs_size(&self, data_blobs: &[Arc<livekit::DataBlob>]) -> bool {
         if self.max_data_blob_size == 0 {
             return true;
@@ -879,6 +911,11 @@ impl LimitConfig {
         }
         (total + data_blob_key_length(to_add.key.as_ref()) + to_add.contents.len()) as u32
             <= self.max_data_blob_size
+    }
+
+    pub fn check_agent_dispatch_count(&self, num_dispatches: usize) -> bool {
+        self.max_agent_dispatches_per_room == 0
+            || num_dispatches as i64 <= self.max_agent_dispatches_per_room
     }
 }
 
@@ -1030,9 +1067,11 @@ pub static DEFAULT_CONFIG: LazyLock<Config> = LazyLock::new(|| Config {
         max_data_blob_key_length: 256,
         max_data_blob_size: 64000,
         max_data_track_custom_encoding_length: 32,
+        max_data_tracks_per_participant: 20,
         signal_message_size_limit: 2 << 20,       // 2 MiB
         agent_signal_message_size_limit: 2 << 20, // 2 MiB
         max_api_request_body_size: 10 << 20,      // 10 MiB
+        max_agent_dispatches_per_room: 100,
         ..Default::default()
     },
     logging: LoggingConfig {
@@ -1045,6 +1084,7 @@ pub static DEFAULT_CONFIG: LazyLock<Config> = LazyLock::new(|| Config {
         proxy_protocol_trusted_cidrs: vec!["127.0.0.0/8".to_string(), "::1/128".to_string()],
         ttl_seconds: DEFAULT_TURN_TTL_SECONDS,
         per_user_relay_allocation_limit: DEFAULT_TURN_PER_USER_RELAY_ALLOCATION_LIMIT,
+        per_allocation_permission_limit: DEFAULT_TURN_PER_ALLOCATION_PERMISSION_LIMIT,
         ..Default::default()
     },
     // NodeSelector, SignalRelay, Agents, PSRPC and NodeStats: not ported
