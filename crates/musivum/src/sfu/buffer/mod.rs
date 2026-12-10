@@ -74,6 +74,10 @@ pub enum Error {
     CouldNotGetExtPacket,
     #[error("invalid H265 packet")]
     InvalidH265Packet,
+    #[error("VP9 packet has no frame payload")]
+    Vp9PacketHasNoFramePayload,
+    #[error("video layer out of range")]
+    VideoLayerOutOfRange,
 
     // errors of what the buffer stands on, which it passes on: of the RTP packet, the
     // bucket, the map of sequence number ranges, and the VP8 and VP9 payload descriptors

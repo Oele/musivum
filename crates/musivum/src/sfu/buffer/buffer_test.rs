@@ -11,7 +11,8 @@
 // differential test at the end and the test of the two ways to wait for a packet are new.
 // Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 9a2693259
 // (livekit/livekit#5114), 031e7bd61 (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213),
-// de817c7d5 (livekit/livekit#5235), d7177c0c2 (livekit/livekit#5322).
+// de817c7d5 (livekit/livekit#5235), d7177c0c2 (livekit/livekit#5322), 042900449
+// (livekit/livekit#5335).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -26,6 +27,7 @@ use super::*;
 use crate::go::atomic;
 use crate::go::time::Duration;
 use crate::mediatransportutil::nack;
+use crate::protocol::codecs::mime;
 use crate::sfu::rtpextension::abscapturetime as act;
 use crate::sfu::rtpextension::dependencydescriptor as dd;
 use crate::testutils;
@@ -1293,6 +1295,106 @@ async fn test_handle_incoming_packet_stream_generation() {
 
     // t.Cleanup(func() { b.Close() })
     let _ = b.close();
+}
+
+#[test]
+fn test_temporal_layer_fps_rejects_negative_spatial() {
+    let b = Buffer::new(123, 1, 1);
+    assert!(b.get_temporal_layer_fps_for_spatial(-1).is_empty());
+    assert!(
+        b.get_temporal_layer_fps_for_spatial(DEFAULT_MAX_LAYER_SPATIAL + 1)
+            .is_empty()
+    );
+}
+
+#[test]
+fn test_vp9_packet_rejects_empty_frame_payload() {
+    let b = Buffer::new(123, 1, 1);
+    let mut lock = b.lock.write();
+    lock.buffer_base.codec_type = webrtc::RtpCodecType::Video;
+    lock.buffer_base.mime = mime::MimeType::Vp9;
+    let mut ep = ExtPacket {
+        packet: rtp::Packet {
+            payload: Bytes::from_static(&[0x08]),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(lock.buffer_base.process_video_packet(&mut ep).is_err());
+}
+
+#[test]
+fn test_video_packet_rejects_unsupported_layers() {
+    struct TestCase {
+        name: &'static str,
+        mime: &'static str,
+        payload: &'static [u8],
+        valid: bool,
+    }
+    for tc in [
+        TestCase {
+            name: "supported temporal",
+            mime: "video/vp9",
+            payload: &[0x28, 3 << 5, 0, 1],
+            valid: true,
+        },
+        TestCase {
+            name: "unsupported temporal",
+            mime: "video/vp9",
+            payload: &[0x28, 7 << 5, 0, 1],
+            valid: false,
+        },
+        TestCase {
+            name: "unsupported spatial",
+            mime: "video/vp9",
+            payload: &[0x28, 3 << 1, 0, 1],
+            valid: false,
+        },
+        TestCase {
+            name: "invalid h265 temporal",
+            mime: "video/h265",
+            payload: &[0, 0],
+            valid: false,
+        },
+        TestCase {
+            name: "unsupported h265 temporal",
+            mime: "video/h265",
+            payload: &[0, 7],
+            valid: false,
+        },
+    ] {
+        let b = Buffer::new(123, 1, 1);
+        let mut lock = b.lock.write();
+        lock.buffer_base.codec_type = webrtc::RtpCodecType::Video;
+        lock.buffer_base.mime = mime::normalize_mime_type(tc.mime);
+        let mut ep = ExtPacket {
+            packet: rtp::Packet {
+                payload: Bytes::from_static(tc.payload),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = lock.buffer_base.process_video_packet(&mut ep);
+        if tc.valid {
+            assert_eq!(Ok(()), result, "{}", tc.name);
+        } else {
+            assert!(result.is_err(), "{}", tc.name);
+        }
+    }
+}
+
+#[test]
+fn test_bind_rejects_empty_negotiated_codecs() {
+    let b = Buffer::new(123, 1, 1);
+    assert_eq!(
+        Err(Error::InvalidCodec),
+        b.bind(
+            webrtc::RtpParameters::default(),
+            &vp8_codec().rtp_codec_capability,
+            0
+        )
+    );
+    assert!(b.lock.read().buffer_base.rtp_stats.is_none());
 }
 
 #[test]

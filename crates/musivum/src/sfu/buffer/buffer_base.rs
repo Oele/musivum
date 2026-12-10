@@ -52,7 +52,7 @@
 //   the error: the original gives the generation with an error too, which nobody reads.
 // - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 031e7bd61
 //   (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235),
-//   d7177c0c2 (livekit/livekit#5322).
+//   d7177c0c2 (livekit/livekit#5322), 042900449 (livekit/livekit#5335).
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -64,10 +64,11 @@ use parking_lot::{Condvar, Mutex, RwLock, RwLockWriteGuard};
 use tokio::sync::Notify;
 
 use super::{
-    Buffer, DEFAULT_MAX_LAYER_SPATIAL, DependencyDescriptorParser, Error, ExtDependencyDescriptor,
-    FrameRateCalculator, FrameRateCalculatorDd, FrameRateCalculatorH26x, FrameRateCalculatorVp8,
-    FrameRateCalculatorVp9, INIT_PACKET_BUFFER_SIZE_AUDIO, INIT_PACKET_BUFFER_SIZE_VIDEO,
-    INVALID_LAYER_SPATIAL, INVALID_LAYER_TEMPORAL, StreamStatsWithLayers, VideoLayer,
+    Buffer, DEFAULT_MAX_LAYER_SPATIAL, DEFAULT_MAX_LAYER_TEMPORAL, DependencyDescriptorParser,
+    Error, ExtDependencyDescriptor, FrameRateCalculator, FrameRateCalculatorDd,
+    FrameRateCalculatorH26x, FrameRateCalculatorVp8, FrameRateCalculatorVp9,
+    INIT_PACKET_BUFFER_SIZE_AUDIO, INIT_PACKET_BUFFER_SIZE_VIDEO, INVALID_LAYER_SPATIAL,
+    INVALID_LAYER_TEMPORAL, StreamStatsWithLayers, VideoLayer,
     extract_dependency_descriptor_video_size,
 };
 use crate::go::atomic;
@@ -298,7 +299,7 @@ pub(super) struct BufferBase {
 
     pub(super) codec_type: webrtc::RtpCodecType,
     clock_rate: u32,
-    mime: mime::MimeType,
+    pub(super) mime: mime::MimeType,
 
     rtp_parameters: webrtc::RtpParameters,
     pub(super) payload_type: u8,
@@ -475,7 +476,7 @@ impl BufferBase {
         bitrate: i64,
     ) -> Result<(), Error> {
         debugw!(self.logger, "binding track");
-        if codec.clock_rate == 0 {
+        if codec.clock_rate == 0 || rtp_parameters.codecs.is_empty() {
             warnw!(self.logger, "invalid codec", nil, "rtpParameters" => rtp_parameters, "codec" => codec, "bitrate" => bitrate);
             return Err(Error::InvalidCodec);
         }
@@ -1446,7 +1447,7 @@ impl BufferBase {
         Some(ep)
     }
 
-    fn process_video_packet(&mut self, ep: &mut ExtPacket) -> Result<(), Error> {
+    pub(super) fn process_video_packet(&mut self, ep: &mut ExtPacket) -> Result<(), Error> {
         if self.codec_type != webrtc::RtpCodecType::Video {
             return Ok(());
         }
@@ -1518,6 +1519,9 @@ impl BufferBase {
                         warnw!(self.logger, "could not unmarshal VP9 packet", err);
                         return Err(err.into());
                     }
+                    if vp9_packet.payload.is_empty() {
+                        return Err(Error::Vp9PacketHasNoFramePayload);
+                    }
                     ep.video_layer = VideoLayer {
                         spatial: vp9_packet.sid as i32,
                         temporal: vp9_packet.tid as i32,
@@ -1579,6 +1583,13 @@ impl BufferBase {
             }
 
             _ => {}
+        }
+
+        if ep.video_layer.temporal < 0
+            || ep.video_layer.temporal > DEFAULT_MAX_LAYER_TEMPORAL
+            || ep.video_layer.spatial > DEFAULT_MAX_LAYER_SPATIAL
+        {
+            return Err(Error::VideoLayerOutOfRange);
         }
 
         if ep.is_key_frame {
