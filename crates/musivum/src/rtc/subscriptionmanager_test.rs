@@ -37,7 +37,12 @@
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 46b81ee00
 //   (livekit/livekit#5265), b80b65978 (livekit/livekit#5250), 383aa6ae7
-//   (livekit/livekit#5312), 4b9f2f75e (livekit/livekit#5274).
+//   (livekit/livekit#5312), 4b9f2f75e (livekit/livekit#5274), 042900449
+//   (livekit/livekit#5335).
+// - Of 042900449: the tests that fill the subscription budget, or read entries that have
+//   only settings, use a manager without a worker (`new_manual_subscription_manager`) where
+//   the original holds `notFoundTimeout` at a minute or makes the manager without its
+//   worker. The checks of unknown fields are left out: prost keeps none.
 // - Of 4b9f2f75e only its change to this file is here: the two helpers that close a track
 //   wait for its close callback, which the manager registers when the install returns. The
 //   wait blocks the test's thread (`eventually`), as the helpers are called from stubs too.
@@ -988,6 +993,7 @@ async fn test_concurrent_first_subscribe() {
                     return false;
                 }
                 let (applied, _) = st.update_subscriber_settings_args_for_call(n - 1);
+                // Settings are copied so client routing/unknown fields cannot remain pinned.
                 applied == settings
             },
             SUB_SETTLE_TIMEOUT,
@@ -1034,6 +1040,7 @@ async fn test_settings_kept_for_subscribe() {
                     return false;
                 }
                 let (applied, _) = st.update_subscriber_settings_args_for_call(n - 1);
+                // Settings are copied so client routing/unknown fields cannot remain pinned.
                 applied == settings
             },
             SUB_SETTLE_TIMEOUT,
@@ -1081,12 +1088,21 @@ async fn test_settings_kept_for_subscribe() {
         )
         .await; // data track should be subscribed
         let ddt = fakes::downcast::<FakeDataDownTrack>(s.get_data_down_track().unwrap());
-        let n = ddt.update_subscription_options_call_count();
-        assert_ne!(0, n, "{name}");
+        // options are applied after the down track is published, so wait for them
+        eventually_async(
+            || ddt.update_subscription_options_call_count() > 0,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // the data down track should get the options
+        let applied = ddt.update_subscription_options_args_for_call(
+            ddt.update_subscription_options_call_count() - 1,
+        );
+        // Not here: `require.NotSame`, the options are a copy (see the header)
         assert_eq!(
             Some(options),
-            ddt.update_subscription_options_args_for_call(n - 1),
-            "{name}"
+            applied,
+            "{name}: all subscription options must be retained"
         );
     }
 }
@@ -2416,3 +2432,83 @@ fn data_down_track_on_close_args_for_call(
 // this manager, with the helpers of this file
 #[path = "subscription_notifier_test.rs"]
 mod subscription_notifier_test;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscription_input_budgets() {
+    // Test admission without the reconciliation worker expiring settings while
+    // the budget is being filled. Expiry is covered by TestSettingsKeptForSubscribe.
+    let sm = new_manual_subscription_manager(None);
+    let oversized = livekit::TrackId::from("x".repeat(limits::MAX_IDENTIFIER_LENGTH + 1));
+    sm.subscribe_to_track(&oversized, false);
+    sm.subscribe_to_data_track(&oversized);
+    sm.update_subscribed_track_settings(&oversized, &livekit::UpdateTrackSettings::default());
+    sm.update_data_track_subscription_options(
+        &oversized,
+        Some(&livekit::DataTrackSubscriptionOptions::default()),
+    );
+    let count = {
+        let m = sm.lock.read();
+        m.subscriptions.len() + m.data_track_subscriptions.len()
+    };
+    assert_eq!(0, count);
+    // Settings can precede subscribe, and media/data must share the same budget.
+    for i in 0..limits::MAX_SUBSCRIPTION_ENTRIES + 10 {
+        let id = livekit::TrackId::from(format!("track-{i}"));
+        if i % 2 == 0 {
+            sm.update_subscribed_track_settings(&id, &livekit::UpdateTrackSettings::default());
+        } else {
+            sm.update_data_track_subscription_options(
+                &id,
+                Some(&livekit::DataTrackSubscriptionOptions::default()),
+            );
+        }
+    }
+    let count = {
+        let m = sm.lock.read();
+        m.subscriptions.len() + m.data_track_subscriptions.len()
+    };
+    assert_eq!(limits::MAX_SUBSCRIPTION_ENTRIES, count);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscription_settings_retain_only_owned_fields() {
+    // the settings-only entries read below must not be reconciled away on a slow run: the
+    // manager has no worker, where the original holds notFoundTimeout at a minute
+    let sm = new_manual_subscription_manager(None);
+    let mut settings = livekit::UpdateTrackSettings {
+        track_sids: vec!["x".repeat(1 << 20)],
+        quality: livekit::VideoQuality::High as i32,
+        fps: 30,
+        ..Default::default()
+    };
+    // Not here: `settings.ProtoReflect().SetUnknown(..)` and the checks that unknown fields
+    // are not kept: prost keeps no unknown fields.
+    sm.update_subscribed_track_settings(&"track".into(), &settings);
+    settings.fps = 99;
+    let retained = sm
+        .subscription("track")
+        .lock
+        .read()
+        .outer
+        .settings
+        .clone()
+        .unwrap();
+    assert!(retained.track_sids.is_empty());
+    assert_eq!(30, retained.fps);
+    let options = livekit::DataTrackSubscriptionOptions {
+        target_fps: Some(10),
+    };
+    sm.update_data_track_subscription_options(&"data".into(), Some(&options));
+    // Not here: `fps = 99`, which changes the value the client's options point to; the
+    // options hold a copy of it here.
+    assert_eq!(
+        10,
+        sm.data_track_subscription("data")
+            .lock
+            .read()
+            .outer
+            .subscription_options
+            .unwrap_or_default()
+            .target_fps()
+    );
+}

@@ -53,10 +53,15 @@
 //   resolver is not optional (the original's tests leave it nil where no data track is
 //   subscribed).
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
+// - `UpdateSubscribedTrackSettings` copies the settings without `Fec`, which musivum's
+//   protocol does not have (upstream's FlexFEC, ee75008be, is not taken); the copy names
+//   every field, so the compiler asks for a new one. `UpdateDataTrackSubscriptionOptions`
+//   makes no copy of its own: the options are `Copy` and prost keeps no unknown fields.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
 //   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 788c418d0
 //   (livekit/livekit#5249), 46b81ee00 (livekit/livekit#5265), b80b65978
-//   (livekit/livekit#5250), 383aa6ae7 (livekit/livekit#5312).
+//   (livekit/livekit#5250), 383aa6ae7 (livekit/livekit#5312), 042900449
+//   (livekit/livekit#5335).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -74,6 +79,7 @@ use crate::go::atomic;
 #[cfg(not(test))]
 use crate::go::time::MINUTE;
 use crate::go::time::{self, Duration, MILLISECOND, SECOND, Time};
+use crate::limits;
 use crate::protocol::livekit;
 use crate::protocol::logger::Logger;
 use crate::protocol::utils;
@@ -294,6 +300,20 @@ impl SubscriptionManager {
         self.close_ch.is_cancelled()
     }
 
+    // Caller holds m.lock. Bound all retained media/data entries together, including
+    // settings received before subscribe. Track SIDs are server-generated short strings.
+    fn can_create_subscription_locked(
+        &self,
+        m: &SubscriptionManagerInner,
+        track_id: &livekit::TrackId,
+    ) -> bool {
+        !self.is_closed()
+            && !track_id.is_empty()
+            && track_id.as_str().len() <= limits::MAX_IDENTIFIER_LENGTH
+            && m.subscriptions.len() + m.data_track_subscriptions.len()
+                < limits::MAX_SUBSCRIPTION_ENTRIES
+    }
+
     pub fn subscribe_to_track(&self, track_id: &livekit::TrackId, is_sync: bool) {
         if self.is_closed() {
             return;
@@ -315,6 +335,9 @@ impl SubscriptionManager {
             let sub = match m.subscriptions.get(track_id) {
                 Some(sub) => sub.clone(),
                 None => {
+                    if !self.can_create_subscription_locked(&m, track_id) {
+                        return;
+                    }
                     let s_logger = self.params.logger.with_values(&[("trackID", track_id)]);
                     let sub =
                         MediaTrackSubscription::new(participant.id(), track_id.clone(), s_logger);
@@ -370,6 +393,9 @@ impl SubscriptionManager {
             let sub = match m.data_track_subscriptions.get(track_id) {
                 Some(sub) => sub.clone(),
                 None => {
+                    if !self.can_create_subscription_locked(&m, track_id) {
+                        return;
+                    }
                     let s_logger = self.params.logger.with_values(&[("trackID", track_id)]);
                     let sub =
                         DataTrackSubscription::new(participant.id(), track_id.clone(), s_logger);
@@ -542,6 +568,9 @@ impl SubscriptionManager {
             let sub = match m.subscriptions.get(track_id) {
                 Some(sub) => sub.clone(),
                 None => {
+                    if !self.can_create_subscription_locked(&m, track_id) {
+                        return;
+                    }
                     // held weakly, see the header: nobody is there to keep settings for
                     let Some(participant) = self.params.participant.upgrade() else {
                         return;
@@ -557,7 +586,18 @@ impl SubscriptionManager {
             sub
         };
 
-        sub.set_settings(settings);
+        // copy field by field, so the client's track list does not stay pinned;
+        // a field added to UpdateTrackSettings must be added here
+        let settings = livekit::UpdateTrackSettings {
+            track_sids: Vec::new(),
+            disabled: settings.disabled,
+            quality: settings.quality,
+            width: settings.width,
+            height: settings.height,
+            fps: settings.fps,
+            priority: settings.priority,
+        };
+        sub.set_settings(&settings);
     }
 
     pub fn update_data_track_subscription_options(
@@ -570,6 +610,9 @@ impl SubscriptionManager {
             let sub = match m.data_track_subscriptions.get(track_id) {
                 Some(sub) => sub.clone(),
                 None => {
+                    if !self.can_create_subscription_locked(&m, track_id) {
+                        return;
+                    }
                     // held weakly, see the header: nobody is there to keep options for
                     let Some(participant) = self.params.participant.upgrade() else {
                         return;
@@ -586,6 +629,8 @@ impl SubscriptionManager {
             sub
         };
 
+        // Not here: upstream's copy of the options, which keeps the client's message from
+        // staying pinned. The options are `Copy` and are copied where they are kept.
         sub.set_subscription_options(subscription_options);
     }
 
