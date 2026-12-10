@@ -1,8 +1,20 @@
 // Ported from LiveKit, pkg/rtc/mediatrack_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests of `TestGetQualityForDimension` are
-// blocks that carry their names in the assertion messages. The tests after the two of the
+// blocks that carry their names in the assertion messages. The tests after the four of the
 // original are new for musivum, and say so.
+// - Not here: `TestUpdateVideoSize`, which upstream added after v1.13.11 with a change of
+//   mediatrack.go (b0789b57, livekit/livekit#5127) that musivum has not taken.
+// - Of 042900449: `TestClearAllReceiversClosesPrimaryREDSubscribers` makes the receiver
+//   with `MediaTrackReceiver::new` and gives it the RED receiver with `setup_receiver`; the
+//   down track gets the buffer factory and the pacer that Rust's parameters require.
+//   `TestConcurrentMediaSubscriberDoesNotCreateDuplicateDownTrack` takes the subscriber of
+//   the helpers of wrappedreceiver_test.rs, which has what a down track is made with; its
+//   channels are a flag with a condition variable, and the second call of the transport's
+//   stub fails the test, as closing the closed channel panics in the original. The four
+//   tests of a failed bind (`TestFailedMediaBind*`, with `unboundAudioTrack`) test a fix of
+//   participant.go and are not here (see at their place).
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::time::Duration as StdDuration;
@@ -13,6 +25,7 @@ use super::*;
 use crate::protocol::logger;
 use crate::rtc::DummyReceiver;
 use crate::rtc::types::MediaTrack as _;
+use crate::rtc::{MediaTrackSubscriptions, MediaTrackSubscriptionsParams};
 use crate::sfu::buffer::BufferPacketType;
 use crate::testutils::eventually_async;
 
@@ -234,6 +247,149 @@ fn test_get_quality_for_dimension() {
             "{name}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_clear_all_receivers_closes_primary_red_subscribers() {
+    let receiver = crate::rtc::wrappedreceiver::wrappedreceiver_test::receiver(
+        &crate::protocol::codecs::OPUS_CODEC_PARAMETERS,
+    );
+    receiver.track_id_returns("track".into());
+    let listener: Arc<dyn sfu::DownTrackListener> = Arc::new(sfu::FakeDownTrackListener::default());
+    let down = sfu::DownTrack::new(sfu::DownTrackParams {
+        codecs: vec![crate::protocol::codecs::OPUS_CODEC_PARAMETERS.clone()],
+        bindable_codecs: Vec::new(),
+        is_encrypted: false,
+        source: Default::default(),
+        receiver: receiver.clone(),
+        buffer_factory: buffer::FactoryOfBufferFactory::new(500, 500).create_buffer_factory(),
+        sub_id: Default::default(),
+        stream_id: String::new(),
+        max_track: 0,
+        playout_delay_limit: None,
+        pacer: sfu::pacer::PassThrough::new(logger::get_logger(), None),
+        logger: logger::get_logger(),
+        trailer: Default::default(),
+        rtcp_writer: None,
+        disable_sender_report_pass_through: false,
+        supports_codec_change: false,
+        strip_packet_trailer: false,
+        enable_start_at_desired_quality: false,
+        rtx_budget: Default::default(),
+        listener: Arc::downgrade(&listener),
+    })
+    .unwrap();
+    // `defer down.CloseWithFlush(false, true)`
+    struct CloseDown(Arc<sfu::DownTrack>);
+    impl Drop for CloseDown {
+        fn drop(&mut self) {
+            self.0.close_with_flush(false, true);
+        }
+    }
+    let _close_down = CloseDown(down.clone());
+    assert_eq!(mime::MimeType::Opus, down.mime());
+    let red = crate::rtc::wrappedreceiver::wrappedreceiver_test::receiver(&red());
+    red.mime_returns(mime::MimeType::Red);
+    let st = Arc::new(types::FakeSubscribedTrack::default());
+    st.down_track_returns(Some(down.clone()));
+    let media = MediaTrackReceiver::new(
+        MediaTrackReceiverParams {
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+        &livekit::TrackInfo::default(),
+    );
+    media.setup_receiver(red, 0, "");
+    media
+        .media_track_subscriptions()
+        .subscribed_tracks_mu
+        .write()
+        .subscribed_tracks
+        .insert("subscriber".into(), st);
+    media.clear_all_receivers(true);
+    assert!(
+        down.is_closed(),
+        "Opus primary downtrack was skipped when clearing RED receiver"
+    );
+    assert_eq!(1, receiver.delete_down_track_call_count());
+}
+
+// Not here: `unboundAudioTrack`, `newUnboundAudioTrack`, `TestFailedMediaBindDoesNotAnnounceTrack`,
+// `TestFailedMediaBindUnpublishesBeforeQueuedReplacement`, `addRecvonlyAudioTransceiver`,
+// `previousSubscriberSdp`, `TestFailedMediaBindSendsNoUnmatchedUnpublish` and
+// `TestFailedMigratedMediaBindClearsPendingTrack` of 042900449: they test what participant.go
+// does with a new track that cannot bind (upstream's #46), and go with that fix.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_concurrent_media_subscriber_does_not_create_duplicate_down_track() {
+    use crate::rtc::wrappedreceiver::wrappedreceiver_test::{
+        new_participant, new_transceiver, wrapped,
+    };
+
+    // a `chan struct{}` that is only ever closed
+    #[derive(Default)]
+    struct Step {
+        closed: PlMutex<bool>,
+        cond: parking_lot::Condvar,
+    }
+    impl Step {
+        fn close(&self) {
+            *self.closed.lock() = true;
+            self.cond.notify_all();
+        }
+        fn is_closed(&self) -> bool {
+            *self.closed.lock()
+        }
+        fn wait(&self) {
+            let mut closed = self.closed.lock();
+            while !*closed {
+                self.cond.wait(&mut closed);
+            }
+        }
+    }
+
+    let publisher_track = crate::rtc::testutils::new_mock_track(livekit::TrackType::Audio, "mic");
+    let media_track: Arc<dyn types::MediaTrack> = publisher_track.clone();
+    let subscriptions = MediaTrackSubscriptions::new(MediaTrackSubscriptionsParams {
+        media_track: Some(Arc::downgrade(&media_track)),
+        logger: logger::get_logger(),
+        ..Default::default()
+    });
+    let subscriber = new_participant("sub", false);
+    let wrapper = wrapped(
+        &[],
+        publisher_track.id().as_str(),
+        "stream",
+        vec![crate::protocol::codecs::OPUS_CODEC_PARAMETERS.clone()],
+        true,
+        false,
+    );
+    let (entered, release) = (Arc::new(Step::default()), Arc::new(Step::default()));
+    subscriber.add_transceiver_from_track_local_calls({
+        let (entered, release) = (entered.clone(), release.clone());
+        move |_, _| {
+            // `close(entered)` of a channel that is closed panics
+            assert!(!entered.is_closed(), "close of closed channel");
+            entered.close();
+            release.wait();
+            let transceiver = new_transceiver();
+            Ok((transceiver.sender().unwrap(), transceiver))
+        }
+    });
+    let done = std::thread::spawn({
+        let (subscriptions, subscriber, wrapper) =
+            (subscriptions.clone(), subscriber.clone(), wrapper.clone());
+        move || subscriptions.add_subscriber(subscriber, wrapper).ok()
+    });
+    entered.wait();
+    let err = subscriptions.add_subscriber(subscriber.clone(), wrapper.clone());
+    assert_eq!(Some(Error::AlreadySubscribed), err.err());
+    release.close();
+    let st = done.join().unwrap();
+    let st = st.expect("the first subscriber is added");
+    assert_eq!(1, subscriber.add_transceiver_from_track_local_call_count());
+    st.down_track().unwrap().close_with_flush(false, true);
+    assert!(subscriptions.get_all_subscribers().is_empty());
 }
 
 // -------------------------------------------------------------------

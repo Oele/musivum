@@ -38,7 +38,8 @@
 //   turns stereo on. That is kept (the update itself, which is borrowed, is not changed).
 // - `GetQualityForDimension`: a size beyond the fourth would give a number that is no
 //   `VideoQuality`; it is `HIGH` here.
-// - Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
+// - Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213), 042900449
+//   (livekit/livekit#5335).
 
 use std::any::Any;
 use std::fmt;
@@ -602,13 +603,15 @@ impl MediaTrackReceiver {
             "isExpectedToResume" => is_expected_to_resume,
         );
         let mut inner = self.lock.write();
-        let receivers = std::mem::take(&mut inner.receivers);
+        inner.receivers = Vec::new();
 
         inner.is_expected_to_resume = is_expected_to_resume;
         drop(inner);
 
-        for r in receivers {
-            self.remove_all_subscribers_for_mime(r.mime(), is_expected_to_resume);
+        // RED primary subscribers negotiate Opus, so their downtrack mime differs
+        // from the RED receiver. Clearing the publication must remove every subscriber.
+        for subscriber_id in self.media_track_subscriptions.get_all_subscribers() {
+            self.remove_subscriber(&subscriber_id, is_expected_to_resume);
         }
     }
 

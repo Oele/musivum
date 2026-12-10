@@ -26,9 +26,15 @@
 //   `existingTransceiver.Stop()`, which the original drops, is dropped.
 // - `GetAllSubscribersForMime` passes over a subscribed track without a down track, where
 //   the original would dereference nil.
+// - What `subscribedTracksMu` guards (`subscribedTracks`, `addingSubscribers`, a map to
+//   `struct{}` that is a set) is in an inner struct. The two `defer`s of `AddSubscriber` are
+//   guards that do their work when they go (`AddingSubscriber`, `CloseDownTrackUnlessAdded`).
+//   The map of subscribed tracks is visible to the package, for a test of mediatrack_test.rs
+//   that puts a subscribed track in it, as the original's does.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use parking_lot::{Mutex, RwLock};
@@ -55,7 +61,7 @@ use crate::{debugw, errorw, warnw};
 pub struct MediaTrackSubscriptions {
     params: MediaTrackSubscriptionsParams,
 
-    subscribed_tracks_mu: RwLock<HashMap<livekit::ParticipantId, Arc<dyn types::SubscribedTrack>>>,
+    pub(super) subscribed_tracks_mu: RwLock<SubscribedTracksInner>,
 
     on_down_track_created: RwLock<Option<OnDownTrackCreated>>,
     on_subscriber_max_quality_change: RwLock<Option<OnSubscriberMaxQualityChange>>,
@@ -63,6 +69,13 @@ pub struct MediaTrackSubscriptions {
 
     // the subscriptions themselves, for the subscribed tracks they make
     this: Weak<MediaTrackSubscriptions>,
+}
+
+// What `subscribedTracksMu` guards.
+#[derive(Default)]
+pub(super) struct SubscribedTracksInner {
+    pub(super) subscribed_tracks: HashMap<livekit::ParticipantId, Arc<dyn types::SubscribedTrack>>,
+    adding_subscribers: HashSet<livekit::ParticipantId>,
 }
 
 #[derive(Default)]
@@ -80,7 +93,7 @@ impl MediaTrackSubscriptions {
     pub fn new(params: MediaTrackSubscriptionsParams) -> Arc<MediaTrackSubscriptions> {
         Arc::new_cyclic(|this| MediaTrackSubscriptions {
             params,
-            subscribed_tracks_mu: RwLock::new(HashMap::new()),
+            subscribed_tracks_mu: RwLock::new(SubscribedTracksInner::default()),
             on_down_track_created: RwLock::new(None),
             on_subscriber_max_quality_change: RwLock::new(None),
             on_subscriber_audio_codec_change: RwLock::new(None),
@@ -114,9 +127,9 @@ impl MediaTrackSubscriptions {
     }
 
     pub fn is_subscriber(&self, sub_id: &livekit::ParticipantId) -> bool {
-        let subscribed_tracks = self.subscribed_tracks_mu.read();
+        let t = self.subscribed_tracks_mu.read();
 
-        subscribed_tracks.contains_key(sub_id)
+        t.subscribed_tracks.contains_key(sub_id)
     }
 
     // AddSubscriber subscribes sub to current mediaTrack
@@ -132,11 +145,18 @@ impl MediaTrackSubscriptions {
         let subscriber_id = sub.id();
 
         // don't subscribe to the same track multiple times
-        let subscribed_tracks = self.subscribed_tracks_mu.write();
-        if subscribed_tracks.contains_key(&subscriber_id) {
+        let mut t = self.subscribed_tracks_mu.write();
+        let adding = t.adding_subscribers.contains(&subscriber_id);
+        if t.subscribed_tracks.contains_key(&subscriber_id) || adding {
             return Err(Error::AlreadySubscribed);
         }
-        drop(subscribed_tracks);
+        t.adding_subscribers.insert(subscriber_id.clone());
+        drop(t);
+        // the `defer` of the original
+        let _adding = AddingSubscriber {
+            subscriptions: self,
+            subscriber_id: subscriber_id.clone(),
+        };
 
         let this = self.this.clone();
         let sub_track = SubscribedTrack::new(SubscribedTrackParams {
@@ -152,7 +172,11 @@ impl MediaTrackSubscriptions {
             on_down_track_created: self.on_down_track_created.read().clone(),
             on_down_track_closed: Some(Box::new(move |subscriber_id| {
                 if let Some(t) = this.upgrade() {
-                    let removed = t.subscribed_tracks_mu.write().remove(subscriber_id);
+                    let removed = t
+                        .subscribed_tracks_mu
+                        .write()
+                        .subscribed_tracks
+                        .remove(subscriber_id);
                     drop(removed);
                 }
             })),
@@ -164,6 +188,11 @@ impl MediaTrackSubscriptions {
         let reusing_transceiver = Arc::new(atomic::Bool::default());
         let dt_state = Arc::new(Mutex::new(sfu::DownTrackState::default()));
         let down_track = sub_track.dt().clone();
+        // the `defer` of the original, with its `added`
+        let mut close_unless_added = CloseDownTrackUnlessAdded {
+            down_track: down_track.clone(),
+            added: false,
+        };
         {
             let sub_track = Arc::downgrade(&sub_track);
             let weak_down_track = Arc::downgrade(&down_track);
@@ -333,9 +362,10 @@ impl MediaTrackSubscriptions {
 
         down_track.set_transceiver(transceiver);
 
-        let mut subscribed_tracks = self.subscribed_tracks_mu.write();
-        subscribed_tracks.insert(subscriber_id, sub_track.clone());
-        drop(subscribed_tracks);
+        let mut t = self.subscribed_tracks_mu.write();
+        t.subscribed_tracks.insert(subscriber_id, sub_track.clone());
+        close_unless_added.added = true;
+        drop(t);
 
         Ok(sub_track)
     }
@@ -381,10 +411,10 @@ impl MediaTrackSubscriptions {
     }
 
     pub fn get_all_subscribers(&self) -> Vec<livekit::ParticipantId> {
-        let subscribed_tracks = self.subscribed_tracks_mu.read();
+        let t = self.subscribed_tracks_mu.read();
 
-        let mut subs = Vec::with_capacity(subscribed_tracks.len());
-        for id in subscribed_tracks.keys() {
+        let mut subs = Vec::with_capacity(t.subscribed_tracks.len());
+        for id in t.subscribed_tracks.keys() {
             subs.push(id.clone());
         }
         subs
@@ -394,10 +424,10 @@ impl MediaTrackSubscriptions {
         &self,
         mime: mime::MimeType,
     ) -> Vec<livekit::ParticipantId> {
-        let subscribed_tracks = self.subscribed_tracks_mu.read();
+        let t = self.subscribed_tracks_mu.read();
 
-        let mut subs = Vec::with_capacity(subscribed_tracks.len());
-        for (id, sub_track) in subscribed_tracks.iter() {
+        let mut subs = Vec::with_capacity(t.subscribed_tracks.len());
+        for (id, sub_track) in t.subscribed_tracks.iter() {
             if sub_track.down_track().is_none_or(|dt| dt.mime() != mime) {
                 continue;
             }
@@ -408,9 +438,9 @@ impl MediaTrackSubscriptions {
     }
 
     pub fn get_num_subscribers(&self) -> usize {
-        let subscribed_tracks = self.subscribed_tracks_mu.read();
+        let t = self.subscribed_tracks_mu.read();
 
-        subscribed_tracks.len()
+        t.subscribed_tracks.len()
     }
 
     pub fn update_video_layers(&self) {
@@ -423,15 +453,15 @@ impl MediaTrackSubscriptions {
         &self,
         subscriber_id: &livekit::ParticipantId,
     ) -> Option<Arc<dyn types::SubscribedTrack>> {
-        let subscribed_tracks = self.subscribed_tracks_mu.read();
+        let t = self.subscribed_tracks_mu.read();
 
-        subscribed_tracks.get(subscriber_id).cloned()
+        t.subscribed_tracks.get(subscriber_id).cloned()
     }
 
     pub(super) fn get_all_subscribed_tracks(&self) -> Vec<Arc<dyn types::SubscribedTrack>> {
-        let subscribed_tracks = self.subscribed_tracks_mu.read();
+        let t = self.subscribed_tracks_mu.read();
 
-        Self::get_all_subscribed_tracks_locked(&subscribed_tracks)
+        Self::get_all_subscribed_tracks_locked(&t.subscribed_tracks)
     }
 
     fn get_all_subscribed_tracks_locked(
@@ -459,6 +489,33 @@ impl MediaTrackSubscriptions {
     // `t.params.MediaTrack`: the media track these are the subscriptions of, if it is there.
     fn media_track(&self) -> Option<Arc<dyn types::MediaTrack>> {
         self.params.media_track.as_ref().and_then(Weak::upgrade)
+    }
+}
+
+// `defer` of `AddSubscriber`: the subscriber is no longer being added.
+struct AddingSubscriber<'a> {
+    subscriptions: &'a MediaTrackSubscriptions,
+    subscriber_id: livekit::ParticipantId,
+}
+
+impl Drop for AddingSubscriber<'_> {
+    fn drop(&mut self) {
+        let mut t = self.subscriptions.subscribed_tracks_mu.write();
+        t.adding_subscribers.remove(&self.subscriber_id);
+    }
+}
+
+// `defer` of `AddSubscriber`: a down track that was not added is closed.
+struct CloseDownTrackUnlessAdded {
+    down_track: Arc<sfu::DownTrack>,
+    added: bool,
+}
+
+impl Drop for CloseDownTrackUnlessAdded {
+    fn drop(&mut self) {
+        if !self.added {
+            self.down_track.close_with_flush(false, true);
+        }
     }
 }
 
