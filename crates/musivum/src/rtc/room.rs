@@ -46,6 +46,10 @@
 // - A request source may be nil (upstream's tests pass nil): the map holds an `Option`, and
 //   `ReplaceParticipantRequestSource` closes the old one only if there is one, where Go would
 //   call `Close` on nil.
+// - `changeUpdateWorker` takes the updates of non-publishers out of `batchedUpdates` with
+//   `HashMap::retain`, where upstream deletes them from the map in its loop over it;
+//   `flushPublisherUpdates` notes the publishers whose update is due in its loop and takes
+//   them out after it.
 // - `connectionDetailsFields` gives pairs of key and value for a log line, which
 //   `infow_fields` writes. `GetOtherParticipantInfo`, `PushAndDequeueUpdates`, `CompareParticipant`
 //   and the broadcast functions take the participants and the room they only read as
@@ -111,6 +115,8 @@ const SIMULATE_DISCONNECT_SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 const DATA_MESSAGE_CACHE_TTL: Duration = Duration::from_secs(10);
 const DATA_MESSAGE_CACHE_SIZE: usize = 100_000;
 
+const PUBLISHER_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
+
 // var to allow unit test override
 // frequency to update room participant counts
 #[cfg(not(test))]
@@ -171,8 +177,7 @@ pub struct Room {
     // Not here: `agentDispatches`, `agentClient` and `agentStore`, agents are not ported.
     buffer_factory: buffer::FactoryOfBufferFactory,
 
-    // batch update participant info for non-publishers
-    batched_updates: Mutex<HashMap<livekit::ParticipantIdentity, ParticipantUpdate>>,
+    batched_updates_mu: Mutex<BatchedUpdates>,
 
     closed: CancellationToken,
 
@@ -203,6 +208,16 @@ struct RoomInner {
     // Not here: `hasPublished` and `launchedTrackEgresses`, which only decide whether agents
     // and egress are launched, and `agentParticpants`.
     trailer: Vec<u8>,
+}
+
+// What `batchedUpdatesMu sync.Mutex` guards upstream.
+#[derive(Default)]
+struct BatchedUpdates {
+    // batch update participant info for non-publishers
+    batched_updates: HashMap<livekit::ParticipantIdentity, ParticipantUpdate>,
+    // publisher updates are sent at most once per publisherUpdateInterval, extra updates are queued in batchedUpdates
+    publisher_updates_sent_at: HashMap<livekit::ParticipantIdentity, Time>,
+    publisher_updates_flush_queued: bool,
 }
 
 // What `simulationLock sync.Mutex` guards upstream.
@@ -284,7 +299,7 @@ impl Room {
             audio_config: *audio_config,
             server_info: server_info.clone(),
             telemetry,
-            batched_updates: Mutex::new(HashMap::new()),
+            batched_updates_mu: Mutex::new(BatchedUpdates::default()),
             closed: CancellationToken::new(),
             on_participant_changed: RwLock::new(None),
             on_room_updated: RwLock::new(None),
@@ -1691,17 +1706,46 @@ impl Room {
                 break 'others;
             }
 
-            let mut batched_updates = self.batched_updates.lock();
-            let updates = push_and_dequeue_updates(
+            let mut b = self.batched_updates_mu.lock();
+            let identity = livekit::ParticipantIdentity::from(&pi.identity);
+            let disconnected = pi.state == livekit::participant_info::State::Disconnected as i32;
+            let throttled = pi.is_publisher
+                && !disconnected
+                && time::since(
+                    b.publisher_updates_sent_at
+                        .get(&identity)
+                        .copied()
+                        .unwrap_or_default(),
+                ) < PUBLISHER_UPDATE_INTERVAL;
+            let updates = push_and_dequeue_updates_internal(
                 pi.clone(),
                 p.close_reason(),
                 opts.immediate,
-                self.get_participant(&livekit::ParticipantIdentity::from(&pi.identity))
+                self.get_participant(&identity)
                     .as_deref()
                     .map(|p| p as &dyn types::Participant),
-                &mut batched_updates,
+                &mut b.batched_updates,
+                throttled,
             );
-            drop(batched_updates);
+            if disconnected {
+                b.publisher_updates_sent_at.remove(&identity);
+            } else if !updates.is_empty() && pi.is_publisher {
+                b.publisher_updates_sent_at.insert(identity, time::now());
+            } else if throttled && !b.publisher_updates_flush_queued {
+                b.publisher_updates_flush_queued = true;
+                let room = self.this.clone();
+                time::after_func(
+                    time::until(
+                        b.publisher_updates_sent_at[&identity].add(PUBLISHER_UPDATE_INTERVAL),
+                    ),
+                    move || {
+                        if let Some(room) = room.upgrade() {
+                            room.flush_publisher_updates();
+                        }
+                    },
+                );
+            }
+            drop(b);
             if !updates.is_empty() {
                 self_sent = true;
                 send_participant_updates(
@@ -1719,6 +1763,54 @@ impl Room {
         {
             errorw!(lp.get_logger(), "could not send update to participant", err);
         }
+    }
+
+    fn flush_publisher_updates(&self) {
+        let mut b = self.batched_updates_mu.lock();
+        b.publisher_updates_flush_queued = false;
+        let mut updates = Vec::new();
+        let now = time::now();
+        let mut next_flush = Duration::ZERO;
+        // the identities whose update is taken out of the map, after the loop over it
+        let mut due = Vec::new();
+        for (identity, update) in &b.batched_updates {
+            if update.participant_info.is_publisher {
+                let remaining = PUBLISHER_UPDATE_INTERVAL
+                    - now.sub(
+                        b.publisher_updates_sent_at
+                            .get(identity)
+                            .copied()
+                            .unwrap_or_default(),
+                    );
+                if remaining > Duration::ZERO {
+                    if next_flush == Duration::ZERO || remaining < next_flush {
+                        next_flush = remaining;
+                    }
+                    continue;
+                }
+                due.push(identity.clone());
+            }
+        }
+        for identity in due {
+            updates.extend(b.batched_updates.remove(&identity));
+            b.publisher_updates_sent_at.insert(identity, now);
+        }
+        if next_flush > Duration::ZERO {
+            b.publisher_updates_flush_queued = true;
+            let room = self.this.clone();
+            time::after_func(next_flush, move || {
+                if let Some(room) = room.upgrade() {
+                    room.flush_publisher_updates();
+                }
+            });
+        }
+        drop(b);
+
+        send_participant_updates(
+            &updates,
+            &self.get_participants(),
+            self.room_config.update_batch_target_size as usize,
+        );
     }
 
     // for protocol 3, send only changed updates
@@ -1780,15 +1872,22 @@ impl Room {
                     let Some(r) = r.upgrade() else {
                         return;
                     };
-                    let mut batched_updates = r.batched_updates.lock();
-                    if batched_updates.is_empty() {
+                    let mut b = r.batched_updates_mu.lock();
+                    if b.batched_updates.is_empty() {
                         continue;
                     }
-                    let updates_map = std::mem::take(&mut *batched_updates);
-                    drop(batched_updates);
+                    let mut updates = Vec::new();
+                    b.batched_updates.retain(|_, update| {
+                        if !update.participant_info.is_publisher {
+                            updates.push(std::mem::take(update));
+                            return false;
+                        }
+                        true
+                    });
+                    drop(b);
 
                     send_participant_updates(
-                        &updates_map.into_values().collect::<Vec<_>>(),
+                        &updates,
                         &r.get_participants(),
                         r.room_config.update_batch_target_size as usize,
                     );
@@ -2729,9 +2828,28 @@ pub fn push_and_dequeue_updates(
     existing_participant: Option<&dyn types::Participant>,
     cache: &mut HashMap<livekit::ParticipantIdentity, ParticipantUpdate>,
 ) -> Vec<ParticipantUpdate> {
+    push_and_dequeue_updates_internal(
+        pi,
+        close_reason,
+        is_immediate,
+        existing_participant,
+        cache,
+        false,
+    )
+}
+
+// `pushAndDequeueUpdates`: the original has two functions whose names differ in case only.
+fn push_and_dequeue_updates_internal(
+    pi: livekit::ParticipantInfo,
+    close_reason: types::ParticipantCloseReason,
+    is_immediate: bool,
+    existing_participant: Option<&dyn types::Participant>,
+    cache: &mut HashMap<livekit::ParticipantIdentity, ParticipantUpdate>,
+    throttled: bool,
+) -> Vec<ParticipantUpdate> {
     let mut updates = Vec::new();
     let identity = livekit::ParticipantIdentity::from(&pi.identity);
-    let mut should_send = is_immediate || pi.is_publisher;
+    let mut should_send = is_immediate || (pi.is_publisher && !throttled);
 
     if let Some(existing) = cache.get(&identity) {
         if pi.sid == existing.participant_info.sid {

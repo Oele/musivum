@@ -371,8 +371,9 @@ async fn test_push_and_dequeue_updates() {
         assert_eq!(a.version, b.version, "{name}");
     }
     let queued = move |rm: &Room| {
-        rm.batched_updates
+        rm.batched_updates_mu
             .lock()
+            .batched_updates
             .get(&livekit::ParticipantIdentity::from(identity))
             .cloned()
     };
@@ -469,7 +470,10 @@ async fn test_push_and_dequeue_updates() {
             existing: Some(update(&subscriber1v1)),
             expected: vec![update(&publisher1v2)],
             validate: Some(Box::new(|name, rm, _| {
-                assert!(rm.batched_updates.lock().is_empty(), "{name}");
+                assert!(
+                    rm.batched_updates_mu.lock().batched_updates.is_empty(),
+                    "{name}"
+                );
             })),
             ..Default::default()
         },
@@ -482,12 +486,12 @@ async fn test_push_and_dequeue_updates() {
             ..Default::default()
         });
         if let Some(existing) = &tc.existing {
-            rm.batched_updates.lock().insert(
+            rm.batched_updates_mu.lock().batched_updates.insert(
                 livekit::ParticipantIdentity::from(&existing.participant_info.identity),
                 existing.clone(),
             );
         }
-        let mut batched_updates = rm.batched_updates.lock();
+        let mut b = rm.batched_updates_mu.lock();
         let updates = push_and_dequeue_updates(
             tc.pi.clone(),
             tc.close_reason,
@@ -495,9 +499,9 @@ async fn test_push_and_dequeue_updates() {
             rm.get_participant(&livekit::ParticipantIdentity::from(&tc.pi.identity))
                 .as_deref()
                 .map(|p| p as &dyn types::Participant),
-            &mut batched_updates,
+            &mut b.batched_updates,
         );
-        drop(batched_updates);
+        drop(b);
         assert_eq!(tc.expected.len(), updates.len(), "{name}");
         for (i, item) in tc.expected.iter().enumerate() {
             require_pi_equals(name, &item.participant_info, &updates[i].participant_info);
@@ -1574,4 +1578,194 @@ fn test_track_published_subscribes_without_room_lock() {
         panic!("subscription called while holding room lock");
     }
     assert_eq!(1, subscriber.subscribe_to_track_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_publisher_updates_throttled() {
+    let rm = new_room_with_participants(TestRoomOpts {
+        num: 2,
+        ..Default::default()
+    });
+    let publisher = downcast(&rm.get_participant(&"p0".into()).unwrap());
+    let sub = downcast(&rm.get_participant(&"p1".into()).unwrap());
+    tokio::time::sleep((PUBLISHER_UPDATE_INTERVAL * 2).to_std()).await;
+    let base = sub.send_participant_update_call_count();
+
+    // first update is sent right away, the rest are coalesced into one
+    for _ in 0..3 {
+        rm.broadcast_participant_state(
+            publisher.clone(),
+            BroadcastOptions {
+                skip_source: true,
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(base + 1, sub.send_participant_update_call_count());
+    eventually_async(
+        || sub.send_participant_update_call_count() == base + 2,
+        StdDuration::from_secs(1),
+        StdDuration::from_millis(10),
+    )
+    .await;
+
+    // disconnect is not throttled
+    let mut pi = publisher.to_proto();
+    pi.state = livekit::participant_info::State::Disconnected as i32;
+    publisher.to_proto_returns(pi);
+    rm.broadcast_participant_state(
+        publisher.clone(),
+        BroadcastOptions {
+            skip_source: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(base + 3, sub.send_participant_update_call_count());
+}
+
+// The original makes a `Room` of its own with only the fields the test needs; here it is the
+// room of `new_room_with_participants`, of no participants, which the test gives its own.
+#[test]
+fn test_publisher_flush_respects_each_publisher_deadline() {
+    let listener: Arc<dyn types::LocalParticipantListener> =
+        Arc::new(types::NullLocalParticipantListener::default());
+    let new_participant = |identity: &str, publisher: bool| {
+        new_mock_participant(
+            identity.into(),
+            types::ProtocolVersion(types::CURRENT_PROTOCOL),
+            false,
+            publisher,
+            listener.clone(),
+        )
+    };
+    let a = new_participant("a", true);
+    let b = new_participant("b", true);
+    let sub = new_participant("sub", false);
+    let mut b_next = b.to_proto();
+    b_next.version += 1;
+    struct Delivery {
+        at: time::Time,
+        info: livekit::ParticipantInfo,
+    }
+    let (sent_b_tx, sent_b) = std::sync::mpsc::sync_channel(1);
+    sub.send_participant_update_calls(move |updates| {
+        for pi in updates {
+            if pi.identity == "b" {
+                sent_b_tx
+                    .send(Delivery {
+                        at: time::now(),
+                        info: pi.clone(),
+                    })
+                    .unwrap();
+            }
+        }
+        Ok(())
+    });
+    let room = new_room_with_participants(TestRoomOpts::default());
+    {
+        let mut r = room.lock.write();
+        for p in [&a, &b, &sub] {
+            r.participants
+                .insert(p.identity(), p.clone() as Arc<dyn types::LocalParticipant>);
+        }
+    }
+    {
+        let mut batched = room.batched_updates_mu.lock();
+        batched.batched_updates.insert(
+            "a".into(),
+            ParticipantUpdate {
+                participant_info: a.to_proto(),
+                ..Default::default()
+            },
+        );
+        batched.batched_updates.insert(
+            "b".into(),
+            ParticipantUpdate {
+                participant_info: b_next.clone(),
+                ..Default::default()
+            },
+        );
+        batched.publisher_updates_sent_at.insert(
+            "a".into(),
+            time::now().add(-(PUBLISHER_UPDATE_INTERVAL * 2)),
+        );
+        batched.publisher_updates_flush_queued = true;
+    }
+    // A is due, while B must remain queued until its own deadline.
+    let last_sent_b = time::now();
+    room.batched_updates_mu
+        .lock()
+        .publisher_updates_sent_at
+        .insert("b".into(), last_sent_b);
+    room.flush_publisher_updates();
+    match sent_b.recv_timeout(StdDuration::from_secs(2)) {
+        Ok(sent) => {
+            assert!(sent.at.sub(last_sent_b) >= PUBLISHER_UPDATE_INTERVAL);
+            assert_eq!(b_next, sent.info);
+        }
+        Err(_) => panic!("publisher B was not flushed"),
+    }
+    let queued = room.batched_updates_mu.lock().batched_updates.len();
+    assert_eq!(0, queued);
+}
+
+// The original runs `changeUpdateWorker` on a `Room` of its own with only the fields the test
+// needs; here the worker is the one of the room of `new_room_with_participants`, of no
+// participants, which the test gives its own. Its first tick, as the original's, is a
+// `SUBSCRIBER_UPDATE_INTERVAL` after it started.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscriber_batch_does_not_flush_publisher_early() {
+    let listener: Arc<dyn types::LocalParticipantListener> =
+        Arc::new(types::NullLocalParticipantListener::default());
+    let publisher = new_mock_participant(
+        "pub".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        true,
+        listener.clone(),
+    );
+    let sub = new_mock_participant(
+        "sub".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        listener,
+    );
+    let room = new_room_with_participants(TestRoomOpts::default());
+    {
+        let mut r = room.lock.write();
+        for p in [&publisher, &sub] {
+            r.participants
+                .insert(p.identity(), p.clone() as Arc<dyn types::LocalParticipant>);
+        }
+    }
+    {
+        let mut batched = room.batched_updates_mu.lock();
+        for p in [&publisher, &sub] {
+            batched.batched_updates.insert(
+                p.identity(),
+                ParticipantUpdate {
+                    participant_info: p.to_proto(),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    // The subscriber batch must leave all publisher entries to their timer.
+    eventually_async(
+        || sub.send_participant_update_call_count() != 0,
+        (SUBSCRIBER_UPDATE_INTERVAL * 2).to_std(),
+        StdDuration::from_millis(10),
+    )
+    .await;
+    assert_eq!(
+        vec![sub.to_proto()],
+        sub.send_participant_update_args_for_call(0)
+    );
+    let batched = room.batched_updates_mu.lock();
+    let publisher_queued = batched.batched_updates.contains_key(&"pub".into());
+    let subscriber_queued = batched.batched_updates.contains_key(&"sub".into());
+    drop(batched);
+    assert!(publisher_queued);
+    assert!(!subscriber_queued);
 }
