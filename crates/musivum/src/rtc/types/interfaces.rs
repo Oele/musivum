@@ -84,7 +84,7 @@
 // - `NullLocalParticipantListener` embeds `NullParticipantListener` upstream and has its
 //   methods written out here. The three null listeners implement their traits.
 // - A parameter the original leaves unnamed has the name it has in the implementation.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::collections::HashMap;
