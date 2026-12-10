@@ -10,10 +10,14 @@
 // the connection without one is a close with 1006); a `SignalWebSocket` hands every frame
 // over and `read_message` does that. A frame comes whole, so the size limit is checked on
 // it where the original reads through a limited reader. The deadlines of control frames are
-// timeouts around the send. `ReadWorkerMessage` and `WriteServerMessage` (agents) are not
+// timeouts around the send, and so is the write deadline of a message (`writeMessage`): a
+// write that does not end in time fails with Go's "i/o timeout". A ping that times out is one
+// that did not end in time. `ReadWorkerMessage` and `WriteServerMessage` (agents) are not
 // here; `SetReadDeadline` has no counterpart (only agents use it upstream: a server bounds a
 // read with a timeout around `read_request`). `NewWSSignalConnection` returns an `Arc`, which
 // the ping worker holds until the connection is closed.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for the decode
+// budgets of `ReadRequest`, which are not yet here.
 
 use std::future::Future;
 use std::io;
@@ -241,11 +245,29 @@ impl WsSignalConnection {
             (WsFrame::Binary(Bytes::from(payload)), size)
         };
 
-        self.conn.send_frame(frame).await?;
+        self.write_message(frame).await?;
         Ok(size)
     }
 
     // WriteServerMessage: not ported (agents are left out).
+
+    async fn write_message(&self, frame: WsFrame) -> Result<(), Error> {
+        // `SetWriteDeadline(time.Now().Add(10 * time.Second))`, which cannot fail here
+        let res = match tokio::time::timeout(
+            Duration::from_secs(10).to_std(),
+            self.conn.send_frame(frame),
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "i/o timeout")),
+        };
+        if let Err(err) = res {
+            let _ = self.close().await;
+            return Err(err.into());
+        }
+        Ok(())
+    }
 
     async fn ping_worker(self: Arc<Self>) {
         let start = tokio::time::Instant::now() + PING_FREQUENCY.to_std();
@@ -260,10 +282,19 @@ impl WsSignalConnection {
 
                 _ = ticker.tick() => {
                     let ping = self.conn.send_frame(WsFrame::Ping(Bytes::new()));
-                    match tokio::time::timeout(PING_TIMEOUT.to_std(), ping).await {
-                        Ok(Ok(())) => {}
-                        _ => return,
+                    let err = match tokio::time::timeout(PING_TIMEOUT.to_std(), ping).await {
+                        Ok(Ok(())) => continue,
+                        Ok(Err(err)) => err,
+                        Err(_) => io::Error::new(io::ErrorKind::TimedOut, "i/o timeout"),
+                    };
+                    // A ping can time out waiting behind a slow data write, which leaves the
+                    // connection usable. A real network timeout poisons the connection, so the
+                    // next data write fails and closes it.
+                    if err.kind() == io::ErrorKind::TimedOut {
+                        continue;
                     }
+                    let _ = self.close().await;
+                    return;
                 }
             }
         }

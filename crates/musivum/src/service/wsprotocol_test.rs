@@ -2,8 +2,11 @@
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The fake WebSocket client of the original, whose
 // `NextReader` returns a message, is an in-memory socket (`pair` below) that the test writes
-// the message into. The tests after the first are new; the JSON in them is what the original
-// writes for the same messages.
+// the message into. The second test is upstream's after v1.13.11; its fake (`WriteSocket`)
+// does what the test sets with a write, and the write deadline it asserts is the time the
+// write takes before it fails. The tests after it are new; the JSON in them is what the
+// original writes for the same messages.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::io;
 use std::sync::Arc;
@@ -121,6 +124,107 @@ async fn test_ws_signal_connection_message_size_limit() {
         let res = c.read_request().await;
         assert!(res.is_ok());
     }
+}
+
+// What a write to a `WriteSocket` does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Write {
+    Pass,
+    Fail,
+    // the write never ends
+    Hang,
+}
+
+// A socket whose writes do what the test sets, a message's and a ping's apart, and which counts
+// the pings and the closes.
+struct WriteSocket {
+    message: std::sync::Mutex<Write>,
+    ping: std::sync::Mutex<Write>,
+    pings: std::sync::atomic::AtomicUsize,
+    closes: std::sync::atomic::AtomicUsize,
+}
+
+impl WriteSocket {
+    fn new(message: Write, ping: Write) -> Arc<WriteSocket> {
+        Arc::new(WriteSocket {
+            message: std::sync::Mutex::new(message),
+            ping: std::sync::Mutex::new(ping),
+            pings: Default::default(),
+            closes: Default::default(),
+        })
+    }
+
+    fn pings(&self) -> usize {
+        self.pings.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn closes(&self) -> usize {
+        self.closes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+// io.ErrClosedPipe
+fn err_closed_pipe() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "io: read/write on closed pipe")
+}
+
+impl SignalWebSocket for WriteSocket {
+    fn next_frame(&self) -> WsFuture<'_, io::Result<Option<WsFrame>>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn send_frame(&self, frame: WsFrame) -> WsFuture<'_, io::Result<()>> {
+        let write = if matches!(frame, WsFrame::Ping(_)) {
+            self.pings.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            *self.ping.lock().unwrap()
+        } else {
+            *self.message.lock().unwrap()
+        };
+        Box::pin(async move {
+            match write {
+                Write::Pass => Ok(()),
+                Write::Fail => Err(err_closed_pipe()),
+                Write::Hang => std::future::pending().await,
+            }
+        })
+    }
+
+    fn close(&self) -> WsFuture<'_, io::Result<()>> {
+        self.closes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_signal_writes_bounded_and_close_failure() {
+    let socket = WriteSocket::new(Write::Fail, Write::Pass);
+    let conn = WsSignalConnection::new(socket.clone(), 1024);
+    let err = conn
+        .write_response(&livekit::SignalResponse::default())
+        .await
+        .unwrap_err();
+    assert_eq!(Error::from(err_closed_pipe()), err);
+    assert!(socket.closes() >= 1);
+    let _ = conn.close().await;
+
+    // the write deadline: a write that does not end fails after ten seconds, and closes too
+    let socket = WriteSocket::new(Write::Hang, Write::Pass);
+    let conn = WsSignalConnection::new(socket.clone(), 1024);
+    let start = tokio::time::Instant::now();
+    let err = conn
+        .write_response(&livekit::SignalResponse::default())
+        .await
+        .unwrap_err();
+    assert_eq!(std::time::Duration::from_secs(10), start.elapsed());
+    assert_eq!(
+        Error::Io {
+            kind: io::ErrorKind::TimedOut,
+            message: "i/o timeout".to_string()
+        },
+        err
+    );
+    assert!(socket.closes() >= 1);
 }
 
 // What the original writes for these two messages (protojson; its spacing varies).
@@ -330,4 +434,27 @@ async fn test_ws_signal_connection_ping_worker() {
     assert_eq!(ToClient::Closed, client.recv().await);
     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     assert!(client.rx.try_recv().is_err());
+}
+
+// New for musivum: a ping that times out leaves the connection open and the worker pinging; a
+// ping that fails closes the connection and ends the worker (upstream's after v1.13.11,
+// 042900449, livekit/livekit#5335).
+#[tokio::test(start_paused = true)]
+async fn test_ws_signal_connection_ping_failures() {
+    let socket = WriteSocket::new(Write::Pass, Write::Hang);
+    let _c = WsSignalConnection::new(socket.clone(), 0);
+
+    // the pings at 10 s and 20 s time out
+    tokio::time::sleep(std::time::Duration::from_secs(25)).await;
+    assert_eq!((2, 0), (socket.pings(), socket.closes()));
+
+    // the one at 30 s goes out, the one at 40 s fails
+    *socket.ping.lock().unwrap() = Write::Pass;
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    assert_eq!((3, 0), (socket.pings(), socket.closes()));
+    *socket.ping.lock().unwrap() = Write::Fail;
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    assert_eq!((4, 1), (socket.pings(), socket.closes()));
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    assert_eq!((4, 1), (socket.pings(), socket.closes()));
 }

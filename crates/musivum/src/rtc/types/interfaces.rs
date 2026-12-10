@@ -122,6 +122,7 @@ pub trait WebsocketClient: Send + Sync {
     fn write_message(&self, message_type: i32, data: &[u8]) -> io::Result<()>;
     fn write_control(&self, message_type: i32, data: &[u8], deadline: Time) -> io::Result<()>;
     fn set_read_deadline(&self, deadline: Time) -> io::Result<()>;
+    fn set_write_deadline(&self, deadline: Time) -> io::Result<()>;
     fn close(&self) -> io::Result<()>;
 }
 
