@@ -32,7 +32,7 @@ use parking_lot::Mutex;
 
 use super::*;
 use crate::config::Config;
-use crate::protocol::auth::{ClaimGrants, VideoGrant};
+use crate::protocol::auth::{ClaimGrants, SimpleKeyProvider, VideoGrant};
 use crate::protocol::signalling::{
     from_proto_session_description, from_proto_trickle, to_proto_session_description,
     to_proto_trickle,
@@ -98,6 +98,10 @@ fn new_test_node(change: impl FnOnce(&mut Config)) -> TestNode {
     let telemetry = Arc::new(FakeTelemetryService::default());
 
     let rtc_conf = Arc::new(rtc::WebRtcConfig::new(&conf).unwrap());
+    // the server's TURN credentials, where the configuration has TURN
+    let turn_auth_handler = conf.turn.enabled.then(|| {
+        super::super::new_turn_auth_handler(Arc::new(SimpleKeyProvider::new("devkey", "secret")))
+    });
     let rm = RoomManager::new_local(
         conf,
         store.clone(),
@@ -106,7 +110,7 @@ fn new_test_node(change: impl FnOnce(&mut Config)) -> TestNode {
         ra,
         telemetry.clone(),
         new_default_timed_version_generator(),
-        None,
+        turn_auth_handler,
         bus.clone(),
         None,
         rtc_conf,
@@ -632,6 +636,54 @@ async fn test_a_second_participant_is_announced_to_the_first() {
             .get_room(&"a-room".into())
             .unwrap()
             .get_participant_count()
+    );
+}
+
+// New for musivum: the TURN credentials of a join are signed for the identity in the room
+// (`turn_quota_principal`), not for the session's participant ID, so that a rejoin of the
+// same identity counts against the same allocation quota (upstream's sub-fix #23 of
+// 042900449, livekit/livekit#5335, in `iceServersForParticipant`).
+#[tokio::test(flavor = "multi_thread")]
+async fn test_turn_credentials_are_signed_for_the_identity_in_the_room() {
+    let node = new_test_node(|conf| {
+        conf.turn.enabled = true;
+        conf.turn.domain = "turn.example.com".to_string();
+        // only a number in the URL the client is given: nothing binds it here
+        conf.turn.tls_port = 39568;
+    });
+    let handler =
+        super::super::new_turn_auth_handler(Arc::new(SimpleKeyProvider::new("devkey", "secret")));
+    let principal_of = |jr: &livekit::JoinResponse| {
+        let server = jr
+            .ice_servers
+            .iter()
+            .find(|s| !s.username.is_empty())
+            .expect("a TURN server with credentials");
+        assert_eq!(
+            vec!["turns:turn.example.com:443?transport=tcp"],
+            server.urls
+        );
+        let (key, principal, _) = handler.parse_username(&server.username).unwrap();
+        assert_eq!("devkey", key);
+        principal
+    };
+
+    let alice = Client::start(&node, participant_init("a-room", "alice", 16));
+    let jr = alice.join_response().await;
+    let alice_principal = principal_of(&jr);
+    assert_eq!(
+        super::super::turn::turn_quota_principal("devkey", &"a-room".into(), &"alice".into()),
+        alice_principal
+    );
+    assert_ne!(jr.participant.unwrap().sid, alice_principal.as_str());
+
+    let bob = Client::start(&node, participant_init("a-room", "bob", 16));
+    assert_ne!(alice_principal, principal_of(&bob.join_response().await));
+
+    let alice_elsewhere = Client::start(&node, participant_init("b-room", "alice", 16));
+    assert_ne!(
+        alice_principal,
+        principal_of(&alice_elsewhere.join_response().await)
     );
 }
 

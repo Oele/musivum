@@ -430,6 +430,7 @@ impl RoomManager {
                     Some(&ice_config),
                     &self.ice_servers_for_participant(
                         &api_key,
+                        &room.name(),
                         &participant,
                         ice_config.preference_subscriber() == livekit::IceCandidateType::IctTls,
                     ),
@@ -689,6 +690,7 @@ impl RoomManager {
         }
         let ice_servers = self.ice_servers_for_participant(
             &api_key,
+            &room.name(),
             &participant,
             ice_config.preference_subscriber() == livekit::IceCandidateType::IctTls,
         );
@@ -1273,6 +1275,7 @@ impl RoomManager {
     fn ice_servers_for_participant(
         &self,
         api_key: &str,
+        room_name: &livekit::RoomName,
         participant: &Arc<dyn types::LocalParticipant>,
         mut tls_only: bool,
     ) -> Vec<livekit::IceServer> {
@@ -1322,12 +1325,14 @@ impl RoomManager {
                     .turn_auth_handler
                     .as_ref()
                     .expect("invalid memory address or nil pointer dereference");
+                let principal =
+                    super::turn::turn_quota_principal(api_key, room_name, &participant.identity());
                 let (username, expiry) = turn_auth_handler.create_username(
                     api_key,
-                    &participant.id(),
+                    &principal,
                     self.config.turn.ttl_seconds,
                 );
-                match turn_auth_handler.create_password(api_key, &participant.id(), expiry) {
+                match turn_auth_handler.create_password(api_key, &principal, expiry) {
                     Err(err) => {
                         warnw!(
                             participant.get_logger(),

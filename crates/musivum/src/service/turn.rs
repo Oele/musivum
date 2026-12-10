@@ -503,9 +503,6 @@ pub fn new_turn_auth_handler(key_provider: Arc<dyn KeyProvider>) -> Arc<TurnAuth
 // credential remains an opaque signed three-field username, so existing TURN
 // nodes can authenticate it without a protocol migration. Length prefixes keep
 // different room/identity tuples distinct even if they contain separators.
-// Until the room manager signs it into the credentials (`roommanager.rs`), only the tests
-// call it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn turn_quota_principal(
     api_key: &str,
     room: &livekit::RoomName,
