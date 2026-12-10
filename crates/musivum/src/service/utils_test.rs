@@ -224,8 +224,10 @@ fn test_validate_connect_request_refusals() {
                 publish: "x".into(),
                 ..Default::default()
             },
-            401,
-            "no permissions to access the room",
+            // 401 "no permissions to access the room" at v1.13.11; refused whatever the grant
+            // since 042900449 (livekit/livekit#5335)
+            400,
+            "publish identity suffix is no longer supported",
         ),
         (
             "room does not exist",
@@ -383,21 +385,11 @@ fn test_validate_connect_request_refusals() {
     assert_eq!((200, None), (code.as_u16(), err.err()));
     assert_eq!("region-a", res.region);
 
-    // publishing on a second connection: subscribing off, the identity marked
+    // the room preset of the token is the create request's
     let mut g = join("r");
-    g.video.as_mut().unwrap().set_can_publish(true);
     g.room_preset = "preset".into();
-    let (res, code, err) = validate(
-        Some(g),
-        ValidateConnectRequestParams {
-            publish: "x".into(),
-            ..Default::default()
-        },
-    );
+    let (res, code, err) = validate(Some(g), no_params());
     assert_eq!((200, None), (code, err));
-    let grants = res.grants.unwrap();
-    assert_eq!("alice#x", grants.identity);
-    assert!(!grants.video.unwrap().get_can_subscribe());
     assert_eq!(
         Some(livekit::CreateRoomRequest {
             name: "r".into(),
@@ -406,6 +398,28 @@ fn test_validate_connect_request_refusals() {
         }),
         res.create_room_request
     );
+
+    // Upstream's subtest of grantlimits_test.go after v1.13.11 (042900449,
+    // livekit/livekit#5335), "signal/reject identity suffix", which replaced the
+    // publishing on a second connection under the identity with a suffix.
+    let mut g = join("r");
+    g.video.as_mut().unwrap().set_can_publish(true);
+    // A client may never choose a second token identity.
+    let (res, code, err) = validate(
+        Some(g.clone()),
+        ValidateConnectRequestParams {
+            publish: "abcd".into(),
+            ..Default::default()
+        },
+    );
+    assert!(
+        err.as_deref()
+            .unwrap()
+            .contains("suffix is no longer supported")
+    );
+    assert_eq!("alice", g.identity);
+    assert_eq!(None, res.grants);
+    assert_eq!(400, code);
 }
 
 // New for musivum: the query a JavaScript SDK sends on /rtc (names from rtcservice.go and

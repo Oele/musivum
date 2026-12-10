@@ -367,22 +367,13 @@ pub fn validate_connect_request(
         );
     }
 
-    // this is new connection for existing participant -  with publish only permissions
-    if !params.publish.is_empty()
-        && let Some(video) = claims.video.as_mut()
-    {
-        // Make sure grant has GetCanPublish set,
-        if !video.get_can_publish() {
-            return (
-                res,
-                StatusCode::UNAUTHORIZED,
-                Err(rtc::Error::PermissionDenied.into()),
-            );
-        }
-        // Make sure by default subscribe is off
-        video.set_can_subscribe(false);
-        claims.identity += "#";
-        claims.identity += &params.publish;
+    // Token identities are authoritative; legacy client suffixes could select another session.
+    if !params.publish.is_empty() {
+        return (
+            res,
+            StatusCode::BAD_REQUEST,
+            Err(Error::PublishIdentitySuffixNotSupported),
+        );
     }
 
     // room allocator validations

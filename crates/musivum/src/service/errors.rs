@@ -14,7 +14,8 @@
 // egress. For the room service (roomservice.rs) there are also an error made as a Twirp error,
 // an error that came back through psrpc (`routing::PsrpcError`), `psrpc_error`, which finds the
 // psrpc error in an error as Go's `errors.As` does, and the conversion of an error into what
-// psrpc carries to a client (`From<Error> for routing::PsrpcError`).
+// psrpc carries to a client (`From<Error> for routing::PsrpcError`). Has upstream's fixes
+// after v1.13.11: 042900449 (livekit/livekit#5335), in the errors of utils.go.
 
 use std::io;
 
@@ -102,6 +103,10 @@ pub enum Error {
     GzipReadFailed(String),
     #[error("decompressed data too large")]
     GzipTooLarge,
+    /// `errors.New` of `ValidateConnectRequest`, after v1.13.11 (042900449,
+    /// livekit/livekit#5335).
+    #[error("publish identity suffix is no longer supported")]
+    PublishIdentitySuffixNotSupported,
 
     // wsprotocol.go
     #[error("signal message exceeds size limit of {0} bytes")]
