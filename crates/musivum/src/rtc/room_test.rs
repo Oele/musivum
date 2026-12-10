@@ -13,7 +13,10 @@
 // Of 042900449: `require.Empty(t, manager.tracks)` of `TestClosedTrackNotRegistered` asks
 // the manager for the one track's info, as the map is private to its module.
 // Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148), ae96b6b8a
-// (livekit/livekit#5175), 042900449 (livekit/livekit#5335).
+// (livekit/livekit#5175), 042900449 (livekit/livekit#5335). Of 042900449, the move of
+// `prometheus.Init` after the logger's in `init()` has nothing to move here, and
+// `TestDeletedDispatchLeavesPersistentStore` and `TestAgentDispatchCountBound`, of the
+// agents' dispatches, are not here.
 
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -1197,9 +1200,13 @@ async fn test_room_update() {
             "{name}"
         );
 
-        // p1 should have received an update
-        tokio::time::sleep(2 * DEFAULT_DELAY).await;
-        assert!(1 <= p1.send_room_update_call_count(), "{name}");
+        // Wait for the asynchronous room-update callback.
+        eventually_async(
+            || p1.send_room_update_call_count() >= 1,
+            StdDuration::from_secs(1),
+            StdDuration::from_millis(1),
+        )
+        .await;
         assert_eq!(
             2,
             p1.send_room_update_args_for_call(p1.send_room_update_call_count() - 1)
@@ -1286,6 +1293,7 @@ pub(in crate::rtc) fn new_room_with_participants(opts: TestRoomOpts) -> TestRoom
             departure_timeout: 1,
             ..Default::default()
         },
+        config::DEFAULT_CONFIG.limit.clone(),
         &sfu::AudioConfig {
             audio_level_config: audio::AudioLevelConfig {
                 update_interval: AUDIO_UPDATE_INTERVAL,

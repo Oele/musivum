@@ -53,7 +53,11 @@
 // - The workers end at the first chance once the room is closed or gone. New: a room that
 //   is dropped without having been closed cancels `closed` too, so its workers end.
 // - Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148), ae96b6b8a
-// (livekit/livekit#5175).
+// (livekit/livekit#5175), 042900449 (livekit/livekit#5335). Of 042900449, not here: what it
+// changes of the agents' dispatches (`agentDispatchMu`, `hasPendingJobs`, the store in
+// `DeleteAgentDispatch`, the bound of `createAgentDispatch` with
+// `oldestFinishedAgentDispatchLocked`, `isAgentDispatchFinishedLocked` and
+// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`.
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -157,6 +161,8 @@ pub struct Room {
     #[allow(dead_code)] // not read upstream either
     config: WebRtcConfig,
     room_config: config::RoomConfig,
+    #[allow(dead_code)] // read upstream only by the agents' dispatches, which are not here
+    limit_config: config::LimitConfig,
     audio_config: sfu::AudioConfig,
     server_info: livekit::ServerInfo,
     telemetry: Arc<dyn telemetry::TelemetryService>,
@@ -224,6 +230,7 @@ impl Room {
         internal: Option<&livekit::RoomInternal>,
         config: WebRtcConfig,
         room_config: config::RoomConfig,
+        limit_config: config::LimitConfig,
         audio_config: &sfu::AudioConfig,
         server_info: &livekit::ServerInfo,
         telemetry: Arc<dyn telemetry::TelemetryService>,
@@ -273,6 +280,7 @@ impl Room {
             ),
             config,
             room_config,
+            limit_config,
             audio_config: *audio_config,
             server_info: server_info.clone(),
             telemetry,

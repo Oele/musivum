@@ -854,6 +854,7 @@ impl RoomManager {
             internal.as_ref(),
             (*self.rtc_config).clone(),
             self.config.room.clone(),
+            self.config.limit.clone(),
             &self.config.audio,
             &self.server_info,
             self.telemetry.clone(),
