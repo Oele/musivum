@@ -8,6 +8,7 @@ mod incrementaldispatcher;
 mod logging;
 mod math;
 mod opsqueue;
+mod protobudget;
 mod protocol;
 mod slice;
 
@@ -17,5 +18,6 @@ pub use incrementaldispatcher::*;
 pub use logging::*;
 pub use math::*;
 pub use opsqueue::*;
+pub use protobudget::*;
 pub use protocol::*;
 pub use slice::*;

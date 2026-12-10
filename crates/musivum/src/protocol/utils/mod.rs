@@ -17,6 +17,7 @@ mod timed_version;
 mod timeoutqueue;
 
 pub mod base62;
+pub mod decodebudget;
 pub mod guid;
 pub mod hwstats;
 pub mod mono;

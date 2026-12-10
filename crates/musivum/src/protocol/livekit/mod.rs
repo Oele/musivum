@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use prost_reflect::DescriptorPool;
+use prost_reflect::{DescriptorPool, MessageDescriptor};
 
 mod types;
 
@@ -19,6 +19,18 @@ pub fn descriptor_pool() -> &'static DescriptorPool {
         DescriptorPool::decode(musivum_protocol::FILE_DESCRIPTOR_SET)
             .expect("the protocol's descriptors are those its types are generated from")
     })
+}
+
+/// The descriptor of a message of the protocol, by its full name (`livekit.SignalRequest`): what
+/// Go's `msg.ProtoReflect().Descriptor()` gives. Written new.
+///
+/// # Panics
+///
+/// When the protocol has no such message.
+pub fn message_descriptor(full_name: &str) -> MessageDescriptor {
+    descriptor_pool()
+        .get_message_by_name(full_name)
+        .unwrap_or_else(|| panic!("the protocol has no message {full_name}"))
 }
 
 /// The names of an enum's values by number, as Go's generated `<Enum>_name` map has them
