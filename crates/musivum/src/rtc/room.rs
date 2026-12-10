@@ -1303,6 +1303,17 @@ impl Room {
     }
 
     fn on_state_change(&self, p: Arc<dyn types::LocalParticipant>) {
+        // ignore sessions that are not (or no longer) the room's participant for this identity.
+        // DISCONNECTED of a removed session is still handled: RemoveParticipant does not broadcast
+        // for an already disconnected participant and relies on this callback.
+        let current = self.get_participant(&p.identity());
+        if current
+            .as_ref()
+            .is_none_or(|current| current.id() != p.id())
+            && (current.is_some() || p.state() != livekit::participant_info::State::Disconnected)
+        {
+            return;
+        }
         let on_participant_changed = self.on_participant_changed.read().clone();
         if let Some(on_participant_changed) = on_participant_changed {
             on_participant_changed(p.clone());

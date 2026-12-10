@@ -1455,3 +1455,42 @@ async fn test_unknown_tracks_do_not_create_room_notifiers() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_replaced_participant_state_is_ignored() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        ..Default::default()
+    });
+    let changed: Arc<Mutex<Vec<Arc<dyn types::Participant>>>> = Arc::default();
+    room.on_participant_changed({
+        let changed = changed.clone();
+        move |p| changed.lock().push(p)
+    });
+
+    // replaced session of p0
+    let stale = new_mock_participant(
+        "p0".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    stale.state_returns(livekit::participant_info::State::Active);
+    room.on_state_change(stale);
+    assert!(changed.lock().is_empty());
+
+    // removed session still reports DISCONNECTED
+    let removed = new_mock_participant(
+        "p1".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    removed.state_returns(livekit::participant_info::State::Disconnected);
+    room.on_state_change(removed.clone());
+    let changed = changed.lock();
+    assert_eq!(1, changed.len());
+    assert!(same(&changed[0], &removed));
+}
