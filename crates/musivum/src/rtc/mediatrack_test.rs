@@ -13,7 +13,7 @@
 //   channels are a flag with a condition variable, and the second call of the transport's
 //   stub fails the test, as closing the closed channel panics in the original. The four
 //   tests of a failed bind (`TestFailedMediaBind*`, with `unboundAudioTrack`) test a fix of
-//   participant.go and are not here (see at their place).
+//   participant.go and are in participant_internal_test.rs (see at their place).
 // - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
@@ -318,7 +318,8 @@ async fn test_clear_all_receivers_closes_primary_red_subscribers() {
 // `TestFailedMediaBindUnpublishesBeforeQueuedReplacement`, `addRecvonlyAudioTransceiver`,
 // `previousSubscriberSdp`, `TestFailedMediaBindSendsNoUnmatchedUnpublish` and
 // `TestFailedMigratedMediaBindClearsPendingTrack` of 042900449: they test what participant.go
-// does with a new track that cannot bind (upstream's #46), and go with that fix.
+// does with a new track that cannot bind (upstream's #46), and are in
+// participant_internal_test.rs, as they call the participant's own functions.
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_concurrent_media_subscriber_does_not_create_duplicate_down_track() {
