@@ -7,6 +7,10 @@
 // asks the wrapper's own refusals. TestNewTurnServer_RejectsTCPRelay sends the Allocate of a TCP
 // relay itself (pion's client has `AllocateTCP`). The tests that make servers on the fixed
 // relay range take turns (`testutils::lock_fixed_turn_ports`), as do pion's tests of it.
+// TestNoBroadcastRelayAddressGenerator asks the port range generator itself (see
+// `turnrelay.rs`), its relay on that range and its peer on port 39565;
+// TestNoBroadcastRelayAddressGenerator_FailsClosed, of the wrapper, is not here. Has
+// upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -225,6 +229,47 @@ async fn test_reject_tcp_relay_address_generator() {
     let relay: Arc<dyn PacketConn> = relay;
     assert!(Arc::ptr_eq(&relay, &conn));
 }
+
+// Upstream wraps the generator in noBroadcastRelayAddressGenerator, which clears the
+// SO_BROADCAST Go sets on every UDP socket. Rust's sockets do not set it, so the relay
+// sockets the port range generator makes refuse broadcasts as they are: this asks that of
+// the generator itself.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_no_broadcast_relay_address_generator() {
+    let _ports = crate::testutils::lock_fixed_turn_ports().await;
+    let base = turn::RelayAddressGeneratorPortRange {
+        relay_address: Some("127.0.0.1".parse().unwrap()),
+        address: "127.0.0.1".to_string(),
+        min_port: 39545,
+        max_port: 39559,
+        ..Default::default()
+    };
+    base.validate().unwrap();
+    let (conn, _) = base
+        .allocate_packet_conn(AllocateListenerConfig {
+            network: "udp4".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
+
+    // the kernel refuses broadcasts, without sending them
+    let err = conn
+        .write_to(b"x", Addr::Udp("255.255.255.255:9".parse().unwrap()))
+        .await
+        .unwrap_err();
+    assert_eq!(Some(nix::errno::Errno::EACCES as i32), err.raw_os_error());
+
+    // unicast is unchanged
+    let peer = net::listen_packet("udp4", "127.0.0.1:39565").unwrap();
+    conn.write_to(b"unicast", peer.local_addr()).await.unwrap();
+    let (got, _) = read_from(&peer, Duration::from_secs(2)).await.unwrap();
+    assert_eq!(b"unicast", &got[..]);
+
+    let _ = conn.close();
+}
+
+// Not here: TestNoBroadcastRelayAddressGenerator_FailsClosed, of the wrapper that is not here.
 
 // allocateTestTurnRelay starts a TURN server on loopback, with the RTC media
 // port set to mediaPort, and returns a relay allocated through it.

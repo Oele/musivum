@@ -8,6 +8,12 @@
 // - Go's `net.IP` predicates are written out for `IpAddr` (`is_restricted_peer_ip`), with an
 //   IPv4 address in an IPv6 one taken as the IPv4 address, as Go's are.
 // - `net.InterfaceAddrs` is `getifaddrs` of the crate `nix`.
+// - `noBroadcastRelayAddressGenerator` and `disableBroadcast`, with `setNoBroadcast` of
+//   `turnrelay_unix.go` (and `turnrelay_windows.go`), are not here: they clear the SO_BROADCAST
+//   that Go sets on every UDP socket, and Rust's sockets (`std::net::UdpSocket`, which
+//   `webrtc::turn::net::listen_packet` binds) do not set it, so a relay socket refuses
+//   broadcasts as it is. TestNoBroadcastRelayAddressGenerator asks that of the generator.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashSet;
 use std::io;
