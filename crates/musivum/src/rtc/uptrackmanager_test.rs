@@ -3,7 +3,11 @@
 // Changes: translated from Go to Rust; the subtests are blocks; `defaultUptrackManagerParams`
 // is a function, as the params are not copied; what the tests read and write of the
 // manager's fields is behind its lock, which `has_permission_locked` is called with as well.
-// Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208).
+// `capturedClientLogs`, a logger that counts the warnings and the bytes of their fields as
+// JSON, is the log capture of `testutils`: the warnings are the lines it captured, and the
+// bytes those of the lines.
+// Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208), 042900449
+// (livekit/livekit#5335).
 
 use super::*;
 
@@ -445,4 +449,26 @@ fn test_subscription_permission() {
         assert!(!has_permission_locked("screen", "p3"));
         assert!(!has_permission_locked("watch", "p3"));
     }
+}
+
+#[test]
+fn test_permission_update_diagnostics_are_bounded() {
+    let manager = UpTrackManager::new(default_uptrack_manager_params());
+    let mut permission = livekit::SubscriptionPermission::default();
+    for _ in 0..16 {
+        permission.track_permissions.push(livekit::TrackPermission {
+            participant_sid: "x".repeat(2000),
+            ..Default::default()
+        });
+    }
+    let capture = crate::testutils::capture_log(tracing::Level::WARN, || {
+        let mut u = manager.lock.write();
+        assert_eq!(
+            Ok(()),
+            manager.parse_subscription_permissions_locked(&mut u, &permission, |_, _| None)
+        );
+    });
+    assert_eq!(16, capture.lines().count());
+    // each warning carries its own entry, not the whole permission message
+    assert!(capture.len() < 2 * 16 * 2000);
 }

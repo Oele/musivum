@@ -16,7 +16,8 @@
 // branch for a `*MediaTrack`, which asks the track for its own debug info, is not here
 // yet: `mediatrack.go` is not ported, so every track is described by its ID, kind and mute
 // state. `ErrSubscriptionPermissionNeedsId` is `Error::SubscriptionPermissionNeedsId` in
-// `errors.rs`. Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208).
+// `errors.rs`. Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208),
+// 042900449 (livekit/livekit#5335).
 // Who holds whom: the manager holds its published tracks. The callback it gives a track
 // (`add_on_close`) holds the manager and the track weakly, since the track keeps the
 // callback. The manager keeps the callbacks of `on_up_track_manager_close` and
@@ -407,7 +408,6 @@ impl UpTrackManager {
                         self.params.logger,
                         "could not find subscriber for permissions update", nil,
                         "subscriberID" => track_perms.participant_sid,
-                        "subscriptionPermission" => subscription_permission,
                     );
                     continue;
                 };
@@ -426,7 +426,6 @@ impl UpTrackManager {
                         "participant identity mismatch", nil,
                         "expected" => subscriber_identity,
                         "got" => sub.identity(),
-                        "subscriptionPermission" => subscription_permission,
                     );
                 }
                 if sub.is_none() {
@@ -434,7 +433,6 @@ impl UpTrackManager {
                         self.params.logger,
                         "could not find subscriber for permissions update", nil,
                         "subscriberID" => track_perms.participant_sid,
-                        "subscriptionPermission" => subscription_permission,
                     );
                 }
             }
