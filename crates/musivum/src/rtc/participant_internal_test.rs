@@ -32,6 +32,13 @@
 //   original calls `require` inside the stub (on the transport's thread).
 // - An unknown field set on a message (`ProtoReflect().SetUnknown`): prost's messages keep
 //   none, so a field the message has, of the same size, stands for it.
+// - The tests of a failed media bind, which upstream added to mediatrack_test.go with
+//   042900449, are here: they call the participant's own functions, which a test of
+//   mediatrack.rs cannot reach. `addRecvonlyAudioTransceiver` adds the transceiver to the
+//   publisher's peer connection and sets its mid "0"; the layer gives a transceiver its mid in
+//   a negotiation, so a client offers the publisher an audio section, which gives the
+//   publisher a receiving transceiver with mid "0" (the migration is set complete first, so
+//   that the offer is not held).
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
@@ -3304,6 +3311,311 @@ async fn test_track_source_kind_and_pending_match() {
             .read()
             .get_pending_track("cid", livekit::TrackType::Audio, false);
     assert!(ti.is_some());
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+// Upstream's tests of a failed media bind, from mediatrack_test.go (see the header).
+
+// unboundAudioTrack carries a codec that its receiver negotiated, so it passes the codec
+// check, but it cannot bind: the buffer factory has no buffer for its SSRC.
+struct UnboundAudioTrack {
+    codec: RtpCodecParameters,
+}
+
+fn new_unbound_audio_track(receiver: &Arc<dyn webrtc::RtpReceiver>) -> Arc<UnboundAudioTrack> {
+    for c in receiver.get_parameters().codecs {
+        if mime::is_mime_type_string_opus(&c.mime_type) {
+            return Arc::new(UnboundAudioTrack { codec: c });
+        }
+    }
+    panic!("opus is not negotiated on the receiver");
+}
+
+impl sfu::TrackRemote for UnboundAudioTrack {
+    fn id(&self) -> String {
+        "cid".to_string()
+    }
+
+    fn rid(&self) -> String {
+        String::new()
+    }
+
+    fn msid(&self) -> String {
+        "stream cid".to_string()
+    }
+
+    fn ssrc(&self) -> webrtc::Ssrc {
+        1
+    }
+
+    fn rtx_ssrc(&self) -> webrtc::Ssrc {
+        0
+    }
+
+    fn stream_id(&self) -> String {
+        "stream".to_string()
+    }
+
+    fn kind(&self) -> RtpCodecType {
+        RtpCodecType::Audio
+    }
+
+    fn codec(&self) -> RtpCodecParameters {
+        self.codec.clone()
+    }
+
+    // `nil` upstream
+    fn rtc_track(&self) -> Arc<dyn webrtc::TrackRemote> {
+        panic!("the unbound track has no webrtc track")
+    }
+}
+
+// the index of the last TrackUnpublished of the track that the publisher was sent
+fn track_unpublished_at(sink: &FakeMessageSink, sid: &str) -> Option<usize> {
+    let mut at = None;
+    for i in 0..sink.write_message_call_count() {
+        if let Some(livekit::signal_response::Message::TrackUnpublished(u)) =
+            response_message(&sink.write_message_args_for_call(i))
+            && u.track_sid == sid
+        {
+            at = Some(i);
+        }
+    }
+    at
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_failed_media_bind_does_not_announce_track() {
+    let p = new_participant_for_test_with_opts(
+        "publisher",
+        Some(ParticipantOpts {
+            protocol_version: types::ProtocolVersion(types::CURRENT_PROTOCOL),
+            ..Default::default()
+        }),
+    );
+    let (pc, receiver) = add_recvonly_audio_transceiver(&p).await;
+    p.add_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Audio as i32,
+        ..Default::default()
+    });
+    let sid = pending_track_infos(&p, "cid")[0].sid.clone();
+
+    let (track, is_new, added, _) =
+        p.media_track_received(new_unbound_audio_track(&receiver), receiver);
+    assert!(track.is_none());
+    assert!(!is_new);
+    assert!(!added);
+    assert_eq!(0, fake_listener(&p).on_track_published_call_count());
+    assert!(p.up_track_manager.get_published_tracks().is_empty());
+    assert!(
+        p.pending_tracks_lock
+            .read()
+            .pending_publishing_tracks
+            .is_empty()
+    );
+
+    // the publisher was told the track was published, so it must be told that it is removed
+    assert!(
+        track_unpublished_at(&fake_sink(&p), &sid).is_some(),
+        "publisher not told that the track was removed"
+    );
+    let _ = pc.close();
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_failed_media_bind_unpublishes_before_queued_replacement() {
+    let p = new_participant_for_test_with_opts(
+        "publisher",
+        Some(ParticipantOpts {
+            protocol_version: types::ProtocolVersion(types::CURRENT_PROTOCOL),
+            ..Default::default()
+        }),
+    );
+    let (pc, receiver) = add_recvonly_audio_transceiver(&p).await;
+    p.add_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Audio as i32,
+        name: "first".to_string(),
+        ..Default::default()
+    });
+    p.add_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Audio as i32,
+        name: "replacement".to_string(),
+        ..Default::default()
+    });
+    let infos = pending_track_infos(&p, "cid");
+    let sid = infos[0].sid.clone();
+    assert_eq!(sid, infos[1].sid);
+
+    let (track, _, _, _) = p.media_track_received(new_unbound_audio_track(&receiver), receiver);
+    assert!(track.is_none());
+
+    let sink = fake_sink(&p);
+    let unpublished_at = track_unpublished_at(&sink, &sid);
+    let mut replacement_at = None;
+    for i in 0..sink.write_message_call_count() {
+        if let Some(livekit::signal_response::Message::TrackPublished(published)) =
+            response_message(&sink.write_message_args_for_call(i))
+            && published
+                .track
+                .as_ref()
+                .is_some_and(|t| t.name == "replacement")
+        {
+            replacement_at = Some(i);
+        }
+    }
+    let unpublished_at = unpublished_at.expect("no TrackUnpublished");
+    let replacement_at = replacement_at.expect("no TrackPublished of the replacement");
+    assert!(
+        unpublished_at < replacement_at,
+        "do not unpublish the SID after acknowledging its replacement"
+    );
+    let _ = pc.close();
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+// `p.TransportManager.publisher.pc.AddTransceiverFromKind(audio, recvonly)` with
+// `transceiver.SetMid("0")`, whose receiver is returned: a client offers the publisher an
+// audio section (see the header). The client's connection is returned to be closed.
+async fn add_recvonly_audio_transceiver(
+    p: &ParticipantImpl,
+) -> (PeerConnection, Arc<dyn webrtc::RtpReceiver>) {
+    let pc = new_pion_default_peer_connection();
+    pc.add_transceiver_from_kind(
+        RtpCodecType::Audio,
+        Some(RtpTransceiverInit {
+            direction: RtpTransceiverDirection::Sendonly,
+        }),
+    )
+    .unwrap();
+    let offer = pc.create_offer(None).unwrap();
+    pc.set_local_description(offer.clone()).unwrap();
+    // an offer before the migration is complete is held
+    p.set_migrate_state(types::MigrateState::Complete);
+    p.handle_offer(&livekit::SessionDescription {
+        r#type: "offer".to_string(),
+        sdp: offer.sdp,
+        ..Default::default()
+    })
+    .unwrap();
+    eventually_async(
+        || {
+            p.transport_manager
+                .get_publisher_rtp_receiver("0")
+                .is_some()
+        },
+        FIVE_SECONDS,
+        TEN_MS,
+    )
+    .await;
+    let receiver = p.transport_manager.get_publisher_rtp_receiver("0").unwrap();
+    (pc, receiver)
+}
+
+fn previous_subscriber_sdp() -> (SessionDescription, SessionDescription) {
+    let offerer = new_pion_default_peer_connection();
+    let answerer = new_pion_default_peer_connection();
+
+    offerer.create_data_channel("_reliable", None).unwrap();
+    let offer = offerer.create_offer(None).unwrap();
+    offerer.set_local_description(offer.clone()).unwrap();
+    answerer.set_remote_description(offer.clone()).unwrap();
+    let answer = answerer.create_answer().unwrap();
+    let _ = offerer.close();
+    let _ = answerer.close();
+    (offer, answer)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_failed_media_bind_sends_no_unmatched_unpublish() {
+    let p = new_participant_for_test("publisher");
+    let (pc, receiver) = add_recvonly_audio_transceiver(&p).await;
+    p.add_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Audio as i32,
+        ..Default::default()
+    });
+
+    let (track, _, _, _) = p.media_track_received(new_unbound_audio_track(&receiver), receiver);
+    assert!(track.is_none());
+
+    let tl = fakes::downcast::<FakeParticipantTelemetryListener>(p.get_telemetry_listener());
+    eventually_async(
+        || tl.on_track_unpublished_call_count() > 0,
+        StdDuration::from_secs(2),
+        TEN_MS,
+    )
+    .await;
+    assert_eq!(0, tl.on_track_published_call_count());
+    for i in 0..tl.on_track_unpublished_call_count() {
+        let (_, _, ti, was_published, should_send_event) = tl.on_track_unpublished_args_for_call(i);
+        assert!(
+            !was_published,
+            "track_unpublished reported for {}, which was never announced as published",
+            ti.sid
+        );
+        assert!(
+            !should_send_event,
+            "track_unpublished event sent for {}, which was never announced as published",
+            ti.sid
+        );
+    }
+    let _ = pc.close();
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_failed_migrated_media_bind_clears_pending_track() {
+    let p = new_participant_for_test("publisher");
+    let (pc, receiver) = add_recvonly_audio_transceiver(&p).await;
+
+    const SID: &str = "TR_migrated";
+    let (prev_offer, prev_answer) = previous_subscriber_sdp();
+    p.set_migrate_info(
+        Some(&prev_offer),
+        Some(&prev_answer),
+        &[livekit::TrackPublishedResponse {
+            cid: "cid".to_string(),
+            track: Some(livekit::TrackInfo {
+                sid: SID.to_string(),
+                r#type: livekit::TrackType::Audio as i32,
+                ..Default::default()
+            }),
+        }],
+        &[],
+        &[],
+        &[],
+    );
+    assert!(p.has_pending_migrated_track());
+
+    let (track, _, _, _) = p.media_track_received(new_unbound_audio_track(&receiver), receiver);
+    assert!(track.is_none());
+
+    let tl = fakes::downcast::<FakeParticipantTelemetryListener>(p.get_telemetry_listener());
+    eventually_async(
+        || tl.on_track_unpublished_call_count() > 0,
+        StdDuration::from_secs(2),
+        TEN_MS,
+    )
+    .await;
+    // the previous node announced the migrated track, so its end is reported, but it was
+    // not counted as published on this node
+    let (_, _, ti, was_published, should_send_event) = tl.on_track_unpublished_args_for_call(0);
+    assert_eq!(SID, ti.sid);
+    assert!(!was_published);
+    assert!(should_send_event);
+
+    for ti in p.to_proto().tracks {
+        assert_ne!(
+            SID, ti.sid,
+            "closed migrated track still advertised in participant info"
+        );
+    }
+    assert!(!p.has_pending_migrated_track());
+    let _ = pc.close();
     let _ = p.close(false, types::ParticipantCloseReason::None, false);
 }
 

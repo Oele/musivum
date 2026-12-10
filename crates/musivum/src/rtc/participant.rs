@@ -4589,6 +4589,10 @@ impl ParticipantImpl {
         drop(pt);
 
         let (_, is_receiver_added) = mt.add_receiver(rtp_receiver, track.clone(), &mid);
+        if is_new_track && !is_receiver_added {
+            self.remove_unbound_track(&mt, is_migrated);
+            return (None, false, false, buffer::VideoLayersRid::default());
+        }
 
         if is_new_track {
             let p = self.arc();
@@ -4870,7 +4874,8 @@ impl ParticipantImpl {
                 &p.identity(),
                 &mt.to_proto(),
                 mt.published(),
-                !is_expected_to_resume,
+                // a track that is neither published here nor migrated in was never announced
+                !is_expected_to_resume && (mt.published() || mt.migrated()),
             );
 
             {
@@ -4903,6 +4908,35 @@ impl ParticipantImpl {
         })));
 
         mt
+    }
+
+    // removeUnboundTrack removes a new track whose first receiver could not bind. This node did
+    // not announce the track, so it is marked unpublished before it closes: the close handler
+    // then does not count it as published here, and sends track_unpublished only for a
+    // migrated track, which the previous node announced. The publisher was told that the track
+    // was published, so it is told that the track is removed.
+    fn remove_unbound_track(&self, mt: &Arc<MediaTrack>, is_migrated: bool) {
+        warnw!(
+            self.pub_logger,
+            "removing track, receiver could not bind", nil,
+            "trackID" => mt.id(),
+            "isMigrated" => is_migrated,
+        );
+
+        {
+            let mut pt = self.pending_tracks_lock.write();
+            mt.set_published(false);
+            mt.set_migrated(is_migrated);
+            pt.pending_publishing_tracks.remove(&mt.id());
+        }
+
+        // Notify before closing, which can acknowledge a queued replacement with the same SID.
+        if self.protocol_version().supports_unpublish() {
+            self.send_track_unpublished(&mt.id());
+        } else {
+            self.send_track_muted(&mt.id(), true);
+        }
+        types::Participant::remove_published_track(self, mt.clone(), false);
     }
 
     pub(super) fn handle_track_published(
