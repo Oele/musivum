@@ -1738,6 +1738,9 @@ impl Room {
         room.num_publishers = 0;
         room.num_participants = 0;
         for p in self.get_participants() {
+            if p.hidden() {
+                continue;
+            }
             if !p.is_dependent() {
                 room.num_participants += 1;
             }

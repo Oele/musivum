@@ -1523,3 +1523,19 @@ async fn test_hidden_participant_data_blob_lookup() {
     let (_, publisher) = hidden.process_get_data_blob_request_args_for_call(0);
     assert!(same(&publisher.unwrap(), &hidden));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_hidden_participant_counts() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        num_hidden: 1,
+        ..Default::default()
+    });
+    let visible = downcast(&room.get_participant(&"p0".into()).unwrap());
+    let hidden = downcast(&room.get_participant(&"p1".into()).unwrap());
+    visible.is_publisher_returns(true);
+    hidden.is_publisher_returns(true);
+    let info = room.update_proto();
+    assert_eq!(1, info.num_participants);
+    assert_eq!(1, info.num_publishers);
+}
