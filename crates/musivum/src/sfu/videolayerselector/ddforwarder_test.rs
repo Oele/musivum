@@ -9,7 +9,7 @@
 // - `TestDDForwarderAllocations`: the assertion on allocations per call is left out, see
 //   there. The calls are made as often as `testing.AllocsPerRun` makes them.
 // - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), 9a2693259
-//   (livekit/livekit#5114).
+//   (livekit/livekit#5114), 042900449 (livekit/livekit#5335).
 
 use super::super::dependencydescriptor::dependencydescriptor_test::{
     DEPENDENCY_DESCRIPTOR_FIXTURE, hex_decode_string,
@@ -20,14 +20,14 @@ use crate::webrtc::rtp;
 
 // ddForwarderTest builds packets with the L3T3 fixture descriptor and decodes what a
 // DDForwarder writes
-struct DdForwarderTest {
+pub(in super::super) struct DdForwarderTest {
     key_frame_descriptor: dd::DependencyDescriptor,
     structure: Option<Arc<dd::FrameDependencyStructure>>,
     decode_targets: Vec<buffer::DependencyDescriptorDecodeTarget>,
 }
 
 impl DdForwarderTest {
-    fn new() -> Self {
+    pub(in super::super) fn new() -> Self {
         let raw = hex_decode_string(DEPENDENCY_DESCRIPTOR_FIXTURE);
         let mut ext = dd::DependencyDescriptorExtension::default();
         ext.unmarshal(&raw).unwrap();
@@ -63,7 +63,7 @@ impl DdForwarderTest {
         }
     }
 
-    fn packet(
+    pub(in super::super) fn packet(
         &self,
         ssrc: u32,
         ext_frame_num: u64,
@@ -505,4 +505,63 @@ fn test_dd_forwarder_allocations() {
     }
     // The original asserts here that forwarding a delta frame does not allocate. Counting
     // allocations needs an allocator of the test binary's own, which needs `unsafe`.
+}
+
+#[test]
+fn test_dd_forwarder_drops_unseen_structure() {
+    let fixture = DdForwarderTest::new();
+    let mut f = DdForwarder::new(logger::get_logger());
+    let mut first = fixture.packet(1, 10, true, 0);
+    first
+        .dependency_descriptor
+        .as_mut()
+        .unwrap()
+        .ext_key_frame_num = 10;
+    assert!(fixture.forward(&mut f, &first, 0).is_some());
+    let mut delta = fixture.packet(1, 12, false, 0);
+    {
+        let ddwdt = delta.dependency_descriptor.as_mut().unwrap();
+        ddwdt.ext_key_frame_num = 11; // frame 11's structure was filtered upstream
+        ddwdt.descriptor.as_mut().unwrap().frame_dependencies =
+            Some(Arc::new(dd::FrameDependencyTemplate::default()));
+    }
+    assert!(fixture.forward(&mut f, &delta, 0).is_none());
+    let mut key = fixture.packet(1, 13, true, 0);
+    key.dependency_descriptor
+        .as_mut()
+        .unwrap()
+        .ext_key_frame_num = 13;
+    assert!(fixture.forward(&mut f, &key, 0).is_some());
+}
+
+// New for musivum: the delta frame of the test above has an empty template, which the check
+// of the number of chains drops also without the check of the structure's key frame. Here
+// the delta frames fit the structure the forwarder has, and only that check drops the one
+// whose structure was not seen.
+#[test]
+fn a_frame_of_a_structure_that_was_not_seen_is_not_forwarded() {
+    let fixture = DdForwarderTest::new();
+    let mut f = DdForwarder::new(logger::get_logger());
+    let mut first = fixture.packet(1, 10, true, 0);
+    first
+        .dependency_descriptor
+        .as_mut()
+        .unwrap()
+        .ext_key_frame_num = 10;
+    assert!(fixture.forward(&mut f, &first, 0).is_some());
+    let mut delta = fixture.packet(1, 11, false, 0);
+    delta
+        .dependency_descriptor
+        .as_mut()
+        .unwrap()
+        .ext_key_frame_num = 10;
+    assert!(fixture.forward(&mut f, &delta, 0).is_some());
+    // frame 12's structure was filtered upstream
+    let mut delta = fixture.packet(1, 13, false, 0);
+    delta
+        .dependency_descriptor
+        .as_mut()
+        .unwrap()
+        .ext_key_frame_num = 12;
+    assert!(fixture.forward(&mut f, &delta, 0).is_none());
 }

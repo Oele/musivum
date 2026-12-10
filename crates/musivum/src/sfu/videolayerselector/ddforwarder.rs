@@ -9,7 +9,7 @@
 //   `Option<&..>` where the original takes a pointer that may be nil, `get_state` gives an
 //   `Option`.
 // - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), 9a2693259
-//   (livekit/livekit#5114).
+//   (livekit/livekit#5114), 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -47,6 +47,7 @@ pub struct DdForwarder {
     ssrc: u32,
     restart_generation: i64,
     structure: Option<Arc<dd::FrameDependencyStructure>>,
+    structure_ext_frame_num: u64,
 
     frame_num_offset: u64, // added to the incoming extended frame number
     has_last: bool,
@@ -61,6 +62,7 @@ impl DdForwarder {
             ssrc: 0,
             restart_generation: 0,
             structure: None,
+            structure_ext_frame_num: 0,
             frame_num_offset: 0,
             has_last: false,
             ext_last_frame_num: 0,
@@ -143,8 +145,15 @@ impl DdForwarder {
         }
         if has_structure {
             self.structure = descriptor.attached_structure.clone();
+            self.structure_ext_frame_num = ddwdt.ext_key_frame_num;
         }
-        let Some(structure) = &self.structure else {
+        // A structure-bearing packet can be filtered before it reaches Forward.
+        // Never serialize a later packet against the previous structure.
+        let Some(structure) = self
+            .structure
+            .as_ref()
+            .filter(|_| ddwdt.ext_key_frame_num == self.structure_ext_frame_num)
+        else {
             return false;
         };
         // the publisher can switch to a structure with other chains on a packet this forwarder dropped
@@ -213,4 +222,4 @@ impl DdForwarder {
 
 #[cfg(test)]
 #[path = "ddforwarder_test.rs"]
-mod ddforwarder_test;
+pub(super) mod ddforwarder_test;
