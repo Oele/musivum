@@ -6,12 +6,14 @@
 // `dynacastQualityNull` it embeds passed on to one. The listener is the manager that owns
 // the quality and is held as a `Weak`: a quality whose manager is gone notifies nobody.
 // `regress_to` with `None`: the original panics on a nil interface there, after the same
-// change of state.
+// change of state. `lock`, its guarded struct and `subscriber_enables` are visible to the
+// package, for dynacastquality_order_test.rs, which reads them as the original's test does.
+// Has upstream's fixes after v1.13.11: 578a1e934 (livekit/livekit#5334).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 use crate::debugw;
 use crate::protocol::codecs::mime::MimeType;
@@ -30,16 +32,21 @@ pub(super) struct DynacastQualityAudioParams {
 pub(super) struct DynacastQualityAudio {
     params: DynacastQualityAudioParams,
 
+    // serializes computing enabled with delivering it, so concurrent subscriber updates
+    // reach the listener in the order they were computed. Never taken while holding the
+    // manager lock, which the listener takes.
+    notify_lock: Mutex<()>,
+
     // quality level enable/disable
-    lock: RwLock<DynacastQualityAudioInner>,
+    pub(super) lock: RwLock<DynacastQualityAudioInner>,
 
     dynacast_quality_null: DynacastQualityNull,
 }
 
 // What `lock` guards.
-struct DynacastQualityAudioInner {
+pub(super) struct DynacastQualityAudioInner {
     initialized: bool,
-    subscriber_enables: HashMap<livekit::ParticipantId, bool>,
+    pub(super) subscriber_enables: HashMap<livekit::ParticipantId, bool>,
     subscriber_node_enables: HashMap<livekit::NodeId, bool>,
     enabled: bool,
     regress_to: Option<Arc<dyn DynacastQuality>>,
@@ -49,6 +56,7 @@ impl DynacastQualityAudio {
     pub(super) fn new(params: DynacastQualityAudioParams) -> Arc<DynacastQualityAudio> {
         Arc::new(DynacastQualityAudio {
             params,
+            notify_lock: Mutex::new(()),
             lock: RwLock::new(DynacastQualityAudioInner {
                 initialized: false,
                 subscriber_enables: HashMap::new(),
@@ -153,6 +161,11 @@ impl DynacastQualityAudio {
     }
 
     fn update_quality_change(&self, force: bool) {
+        // held across computing the value and delivering it, so the listener receives values in
+        // the order they were computed and ends on the latest one, which the unchanged-enabled
+        // check below relies on
+        let _notify_lock = self.notify_lock.lock();
+
         let mut inner = self.lock.write();
         let enabled =
             !inner.subscriber_enables.is_empty() || !inner.subscriber_node_enables.is_empty();

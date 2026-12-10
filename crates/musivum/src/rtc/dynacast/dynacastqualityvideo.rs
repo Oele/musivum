@@ -7,12 +7,15 @@
 // the quality and is held as a `Weak`; the function of the max quality timer holds a `Weak`
 // of the quality too. So a quality whose manager is gone notifies nobody, where upstream a
 // running timer keeps both alive until it has fired. `regress_to` with `None`: the original
-// panics on a nil interface there, after the same changes of state.
+// panics on a nil interface there, after the same changes of state. `lock`, its guarded
+// struct, `max_subscriber_quality` and `stop_max_quality_timer` are visible to the package,
+// for dynacastquality_order_test.rs, which uses them as the original's test does.
+// Has upstream's fixes after v1.13.11: 578a1e934 (livekit/livekit#5334).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 use crate::debugw;
 use crate::go::time::{self, Duration, Timer};
@@ -34,8 +37,13 @@ pub(super) struct DynacastQualityVideoParams {
 pub(super) struct DynacastQualityVideo {
     params: DynacastQualityVideoParams,
 
+    // serializes computing the max subscribed quality with delivering it, so concurrent subscriber updates
+    // reach the listener in the order they were computed. Never taken while holding the
+    // manager lock, which the listener takes.
+    notify_lock: Mutex<()>,
+
     // quality level enable/disable
-    lock: RwLock<DynacastQualityVideoInner>,
+    pub(super) lock: RwLock<DynacastQualityVideoInner>,
 
     dynacast_quality_null: DynacastQualityNull,
 
@@ -44,9 +52,9 @@ pub(super) struct DynacastQualityVideo {
 }
 
 // What `lock` guards.
-struct DynacastQualityVideoInner {
+pub(super) struct DynacastQualityVideoInner {
     initialized: bool,
-    max_subscriber_quality: HashMap<livekit::ParticipantId, livekit::VideoQuality>,
+    pub(super) max_subscriber_quality: HashMap<livekit::ParticipantId, livekit::VideoQuality>,
     max_subscriber_node_quality: HashMap<livekit::NodeId, livekit::VideoQuality>,
     max_subscribed_quality: livekit::VideoQuality,
     max_quality_timer: Option<Timer>,
@@ -57,6 +65,7 @@ impl DynacastQualityVideo {
     pub(super) fn new(params: DynacastQualityVideoParams) -> Arc<DynacastQualityVideo> {
         Arc::new_cyclic(|this| DynacastQualityVideo {
             params,
+            notify_lock: Mutex::new(()),
             lock: RwLock::new(DynacastQualityVideoInner {
                 initialized: false,
                 max_subscriber_quality: HashMap::new(),
@@ -217,6 +226,11 @@ impl DynacastQualityVideo {
     }
 
     fn update_quality_change(&self, force: bool) {
+        // held across computing the value and delivering it, so the listener receives values in
+        // the order they were computed and ends on the latest one, which the unchanged-quality
+        // check below relies on
+        let _notify_lock = self.notify_lock.lock();
+
         let mut inner = self.lock.write();
         let mut max_subscribed_quality = livekit::VideoQuality::Off;
         for &sub_quality in inner.max_subscriber_quality.values() {
@@ -274,7 +288,7 @@ impl DynacastQualityVideo {
         }));
     }
 
-    fn stop_max_quality_timer(&self) {
+    pub(super) fn stop_max_quality_timer(&self) {
         let mut inner = self.lock.write();
 
         if let Some(max_quality_timer) = inner.max_quality_timer.take() {

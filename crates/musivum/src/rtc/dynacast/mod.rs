@@ -22,3 +22,7 @@ use dynacastqualityvideo::*;
 #[cfg(test)]
 #[path = "dynacastmanager_test.rs"]
 mod dynacastmanager_test;
+
+#[cfg(test)]
+#[path = "dynacastquality_order_test.rs"]
+mod dynacastquality_order_test;
