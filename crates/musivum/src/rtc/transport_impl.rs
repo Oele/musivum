@@ -69,7 +69,10 @@
 // - The bounds on client input of 042900449 (livekit/livekit#5335, after v1.13.11): the size
 //   check after an ICE restart fragment is patched in uses pion's `MarshalSize`, which the SDP
 //   crate of `rtc` does not have; `marshal_size` at the end of this file counts what
-//   `marshal` would write without writing it.
+//   `marshal` would write without writing it. The ICE fragment handlers read the current
+//   remote description through `current_remote_description`, as upstream since then, so as
+//   not to let pion's `Unmarshal` replace the parse pion caches in its own description while
+//   pion reads it; the layer gives a copy and caches no parse, so that race is not there.
 // - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117),
 // 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276), 05318853f
 // (livekit/livekit#5333), 042900449 (livekit/livekit#5335).
@@ -343,6 +346,7 @@ pub struct PcTransport {
     local_answer_id: atomic::Uint32,
 
     events_queue: utils::TypedOpsQueue<Event>,
+    one_shot_mu: Mutex<()>,
     pending_remote_descriptions: atomic::Int32,
 
     connection_details: types::IceConnectionDetails,
@@ -785,6 +789,7 @@ impl PcTransport {
                     logger: params.logger.clone(),
                     ..Default::default()
                 }),
+                one_shot_mu: Mutex::new(()),
                 pending_remote_descriptions: atomic::Int32::new(0),
                 pc,
                 me,
@@ -2003,6 +2008,7 @@ impl PcTransport {
             validate_remote_sdp(parsed)?;
         }
         if self.params.use_one_shot_signalling_mode {
+            let _one_shot = self.one_shot_mu.lock();
             if sd.r#type == SdpType::Offer {
                 let remote_offer_id = self.remote_offer_id.load();
                 if remote_offer_id != 0 && remote_offer_id != self.local_answer_id.load() {
@@ -2105,6 +2111,7 @@ impl PcTransport {
     }
 
     pub fn get_answer(&self) -> Result<(SessionDescription, u32), Error> {
+        let _one_shot = self.one_shot_mu.lock();
         if !self.params.use_one_shot_signalling_mode {
             return Err(Error::NotSynchronousLocalCandidatesMode);
         }
@@ -2149,6 +2156,7 @@ impl PcTransport {
     }
 
     pub fn get_ice_session_ufrag(&self) -> Result<String, Error> {
+        let _one_shot = self.one_shot_mu.lock();
         let cld = self
             .pc
             .current_local_description()
@@ -2171,6 +2179,8 @@ impl PcTransport {
             return Err(Error::InvalidSdpFragment);
         }
 
+        let _one_shot = self.one_shot_mu.lock();
+
         let mut parsed_fragment = lksdp::SdpFragment::default();
         if let Err(err) = parsed_fragment.unmarshal(sdp_fragment) {
             warnw!(self.params.logger, "could not parse SDP fragment", err, "sdpFragment" => sdp_fragment);
@@ -2179,7 +2189,9 @@ impl PcTransport {
 
         validate_ice_fragment(&parsed_fragment)?;
 
-        let Some(crd) = self.pc.current_remote_description() else {
+        // Unmarshal must not replace Pion's cached parse while it is in use.
+        // (`t.CurrentRemoteDescription()`, a copy, as the layer's is: see the header)
+        let Some(crd) = self.current_remote_description() else {
             warnw!(self.params.logger, "no remote description", nil);
             return Err(Error::NoRemoteDescription);
         };
@@ -2275,6 +2287,8 @@ impl PcTransport {
             return Err(Error::InvalidSdpFragment);
         }
 
+        let _one_shot = self.one_shot_mu.lock();
+
         let mut parsed_fragment = lksdp::SdpFragment::default();
         if let Err(err) = parsed_fragment.unmarshal(sdp_fragment) {
             warnw!(self.params.logger, "could not parse SDP fragment", err, "sdpFragment" => sdp_fragment);
@@ -2283,7 +2297,9 @@ impl PcTransport {
 
         validate_ice_fragment(&parsed_fragment)?;
 
-        let Some(crd) = self.pc.current_remote_description() else {
+        // Unmarshal must not replace Pion's cached parse while it is in use.
+        // (`t.CurrentRemoteDescription()`, a copy, as the layer's is: see the header)
+        let Some(crd) = self.current_remote_description() else {
             warnw!(self.params.logger, "no remote description", nil);
             return Err(Error::NoRemoteDescription);
         };

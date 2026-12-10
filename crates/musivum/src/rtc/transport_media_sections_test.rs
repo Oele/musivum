@@ -685,10 +685,10 @@ fn test_remote_description_resource_limits() {
 }
 
 // What `newOneShotMediaSectionsOffer` gives; `t.Cleanup` is its `Drop`.
-struct OneShotMediaSectionsOffer {
-    tr: Arc<PcTransport>,
+pub(super) struct OneShotMediaSectionsOffer {
+    pub(super) tr: Arc<PcTransport>,
     client: PeerConnection,
-    offer: SessionDescription,
+    pub(super) offer: SessionDescription,
 }
 
 impl Drop for OneShotMediaSectionsOffer {
@@ -698,7 +698,9 @@ impl Drop for OneShotMediaSectionsOffer {
     }
 }
 
-fn new_one_shot_media_sections_offer(num_media_sections: usize) -> OneShotMediaSectionsOffer {
+pub(super) fn new_one_shot_media_sections_offer(
+    num_media_sections: usize,
+) -> OneShotMediaSectionsOffer {
     let codecs = vec![codec(MIME_TYPE_VP8)];
     let handler = Arc::new(FakeHandler::default());
     let mut params = transport_params(&handler);

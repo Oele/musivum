@@ -26,6 +26,7 @@ use std::time::Duration as StdDuration;
 
 use parking_lot::Mutex;
 
+use super::transport_media_sections_test::new_one_shot_media_sections_offer;
 use super::*;
 use crate::rtc::transport::FakeHandler;
 use crate::testutils::{CONNECT_TIMEOUT, eventually, eventually_async};
@@ -1846,6 +1847,108 @@ async fn test_ice_restart_offer_with_rejected_section() {
 
     tr.close();
     let _ = client.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_concurrent_one_shot_ice_fragments() {
+    let codecs = vec![codec(MIME_TYPE_VP8)];
+    let handler = Arc::new(FakeHandler::default());
+    let mut params = transport_params(&handler);
+    let mut config = (*web_rtc_config()).clone();
+    config.buffer_factory =
+        Some(buffer::FactoryOfBufferFactory::new(500, 200).create_buffer_factory());
+    params.config = Arc::new(config);
+    params.enabled_publish_codecs = codecs.clone();
+    params.use_one_shot_signalling_mode = true;
+    let tr = PcTransport::new(params).unwrap();
+    let me = register_codecs(&codecs, RtcpFeedbackConfig::default());
+    let client = new_peer_connection_with(me);
+    client
+        .add_transceiver_from_kind(
+            RtpCodecType::Video,
+            Some(RtpTransceiverInit {
+                direction: RtpTransceiverDirection::Sendonly,
+            }),
+        )
+        .unwrap();
+    let offer = client.create_offer(None).unwrap();
+    client.set_local_description(offer.clone()).unwrap();
+    tr.handle_remote_description(offer, 1).unwrap();
+    tr.get_answer().unwrap();
+    let mid = client.get_transceivers()[0].mid();
+    let fragment = format!(
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{mid}\r\na=ice-ufrag:restartUfrag\r\na=ice-pwd:restartPwd0123456789abcdef\r\na=candidate:1 1 udp 2122260223 192.0.2.1 61764 typ host\r\n"
+    );
+    let errs = std::thread::scope(|s| {
+        let mut restarts = Vec::new();
+        for _ in 0..12 {
+            restarts.push(s.spawn(|| tr.handle_ice_restart_sdp_fragment(&fragment).err()));
+            s.spawn(|| {
+                let _ = tr.handle_ice_trickle_sdp_fragment(&fragment);
+            });
+        }
+        restarts
+            .into_iter()
+            .map(|r| r.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    for err in errs {
+        assert_eq!(None, err);
+    }
+
+    tr.close();
+    let _ = client.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_one_shot_ice_fragments_with_concurrent_pion_candidate() {
+    for restart in [false, true] {
+        let name = format!("restart={restart}");
+        let o = new_one_shot_media_sections_offer(1);
+        let tr = &o.tr;
+        tr.handle_remote_description(o.offer.clone(), 1).unwrap();
+        tr.get_answer().unwrap();
+        let (ufrag, pwd) =
+            lksdp::extract_ice_credential(&tr.remote_offer_parsed().unwrap()).unwrap();
+        let fragment = format!(
+            "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{}\r\na=ice-ufrag:{ufrag}\r\na=ice-pwd:{pwd}\r\n",
+            tr.pc.get_transceivers()[0].mid()
+        );
+
+        // The ufrag extension makes Pion read its cached remote parse while
+        // the fragment handler parses the same description.
+        let candidate = IceCandidateInit {
+            candidate: format!(
+                "candidate:1 1 udp 2122260223 192.0.2.1 61764 typ host ufrag {ufrag}"
+            ),
+            ..Default::default()
+        };
+        let stop = AtomicBool::new(false);
+        let (added, results) = std::thread::scope(|s| {
+            let adder = s.spawn(|| -> Result<(), webrtc::Error> {
+                while !stop.load(Ordering::SeqCst) {
+                    tr.pc.add_ice_candidate(candidate.clone())?;
+                }
+                Ok(())
+            });
+            let results: Vec<_> = (0..20)
+                .map(|_| {
+                    if restart {
+                        tr.handle_ice_restart_sdp_fragment(&fragment).map(|_| ())
+                    } else {
+                        tr.handle_ice_trickle_sdp_fragment(&fragment)
+                    }
+                })
+                .collect();
+            // `t.Cleanup`
+            stop.store(true, Ordering::SeqCst);
+            (adder.join().unwrap(), results)
+        });
+        assert_eq!(Ok(()), added, "{name}");
+        for res in results {
+            assert_eq!(Ok(()), res, "{name}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
