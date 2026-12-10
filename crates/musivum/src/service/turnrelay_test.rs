@@ -207,6 +207,52 @@ async fn test_turn_relay_policy_packet_conn() {
     assert_eq!(b"allowed", &got[..]);
 }
 
+#[test]
+fn test_turn_relay_policy_local_aliases() {
+    // localIPs lists only 127.0.0.1, as from the interface addresses
+    let local = HashSet::from(["127.0.0.1".parse::<IpAddr>().unwrap()]);
+    let policy = new_turn_relay_policy(
+        None,
+        local,
+        vec![PortRange {
+            start: 7882,
+            end: 7882,
+        }],
+    );
+    for ip in [
+        "127.0.0.1",
+        "127.0.0.2",
+        "127.255.255.254",
+        "::ffff:127.0.0.2",
+        "::1",
+        "0.0.0.0",
+        "::ffff:0.0.0.0",
+        "::",
+    ] {
+        let ip: IpAddr = ip.parse().unwrap();
+        assert!(
+            !policy.allows(Addr::Udp(SocketAddr::new(ip, 443))),
+            "{ip} non-media port"
+        );
+        assert!(
+            policy.allows(Addr::Udp(SocketAddr::new(ip, 7882))),
+            "{ip} media port"
+        );
+    }
+    for ip in [
+        "126.255.255.254",
+        "128.0.0.1",
+        "198.51.100.7",
+        "2001:db8::7",
+    ] {
+        let ip: IpAddr = ip.parse().unwrap();
+        assert!(
+            policy.allows(Addr::Udp(SocketAddr::new(ip, 443))),
+            "{ip} is not local"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_reject_tcp_relay_address_generator() {
     let relay = listen_udp();

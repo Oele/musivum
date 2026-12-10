@@ -146,7 +146,10 @@ impl TurnRelayPolicy {
         let Addr::Udp(udp_addr) = addr else {
             return false;
         };
-        if !self.local_ips.contains(&udp_addr.ip().to_canonical()) {
+        let peer = udp_addr.ip().to_canonical();
+        // every loopback address and the unspecified address are delivered to
+        // this host too, not only the interface addresses in localIPs
+        if !self.local_ips.contains(&peer) && !peer.is_loopback() && !peer.is_unspecified() {
             return true;
         }
         for r in &self.media_ports {
