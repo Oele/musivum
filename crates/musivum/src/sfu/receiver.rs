@@ -27,7 +27,7 @@
 //   `Time` where the original gives a zero `time.Time`, as the provider's trait has them.
 // - `notify_max_expected_layer`: a track info is never nil here.
 // - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121), 1d0bae0f7
-//   (livekit/livekit#5213).
+//   (livekit/livekit#5213), 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -263,7 +263,7 @@ impl WebRtcReceiver {
                 Some(&self.receiver_base.track_info()),
             );
         }
-        if layer < 0 {
+        if layer < 0 || layer as usize >= NUM_SPATIAL_LAYERS {
             warnw!(
                 self.receiver_base.logger(),
                 "invalid layer", nil,

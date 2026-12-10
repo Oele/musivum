@@ -7,10 +7,12 @@
 // sender is dropped. `BenchmarkWriteRTP` and its helpers (the worker pool among them) are
 // left out, as benchmarks are. The buffers that the tests of livekit/livekit#5335 make by
 // embedding `buffer.BufferProvider` (or a `*buffer.Buffer`) and overriding a method are
-// `FakeBufferProvider`s with that method stubbed. The tests after the ones ported from the
-// original are new for musivum, each marked so: they run a real `Buffer` behind a receiver.
-// Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), 1d0bae0f7
-// (livekit/livekit#5213), 042900449 (livekit/livekit#5335).
+// `FakeBufferProvider`s with that method stubbed; `TestReceiverRejectsOutOfRangeSpatialLayer`
+// makes its receiver with `new` from a fake track whose RID is "custom", as the first test
+// does. The tests after the ones ported from the original are new for musivum, each marked
+// so: they run a real `Buffer` behind a receiver. Has upstream's fixes after v1.13.11:
+// 2f7337b75 (livekit/livekit#5087), 1d0bae0f7 (livekit/livekit#5213), 042900449
+// (livekit/livekit#5335).
 
 use std::sync::mpsc;
 use std::time::Duration as StdDuration;
@@ -336,6 +338,37 @@ fn test_receiver_skips_sender_report_reset_by_restart() {
     assert_eq!(0, dt.handle_rtcp_sender_report_data_call_count());
     // defer r.streamTrackerManager.Close()
     r.stream_tracker_manager.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_receiver_rejects_out_of_range_spatial_layer() {
+    for layer in [-5i32, 3, 100] {
+        // &WebRTCReceiver{ReceiverBase: r} with a track whose RID is "custom": see the header
+        let track = fake_track_remote(webrtc::RtpCodecType::Video, vp8_codec(), "custom", 1234);
+        let w = WebRtcReceiver::new(
+            Arc::new(TestRtpReceiver),
+            track.as_ref(),
+            &livekit::TrackInfo {
+                r#type: livekit::TrackType::Video as i32,
+                layers: vec![livekit::VideoLayer {
+                    rid: "custom".to_string(),
+                    spatial_layer: layer,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            logger::get_logger(),
+            None,
+            StreamTrackerManagerConfig::default(),
+            Vec::new(),
+        );
+        assert_eq!(
+            Err(Error::InvalidLayer),
+            w.add_up_track(track, buffer::Buffer::new(1234, 500, 200)),
+            "layer {layer}"
+        );
+        w.receiver_base().stream_tracker_manager.close();
+    }
 }
 
 // -----------------------------------------------------------
