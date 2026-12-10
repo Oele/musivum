@@ -3201,6 +3201,45 @@ fn test_add_track_description_limits() {
     );
 }
 
+#[test]
+fn test_media_track_requires_negotiated_codec_and_kind() {
+    let opus = RtpCodecParameters {
+        rtp_codec_capability: RtpCodecCapability {
+            mime_type: "audio/opus".to_string(),
+            clock_rate: 48000,
+            ..Default::default()
+        },
+        payload_type: 111,
+    };
+    let params = webrtc::RtpParameters {
+        codecs: vec![opus.clone()],
+        ..Default::default()
+    };
+    assert!(valid_media_track_codec(RtpCodecType::Audio, &params, &opus));
+    assert!(!valid_media_track_codec(
+        RtpCodecType::Video,
+        &params,
+        &opus
+    ));
+    // `webrtc.RTPCodecType(0)`
+    assert!(!valid_media_track_codec(
+        RtpCodecType::Unknown,
+        &params,
+        &opus
+    ));
+    assert!(!valid_media_track_codec(
+        RtpCodecType::Audio,
+        &webrtc::RtpParameters::default(),
+        &opus
+    ));
+    let mut bad = opus.clone();
+    bad.payload_type = 112;
+    assert!(!valid_media_track_codec(RtpCodecType::Audio, &params, &bad));
+    let mut bad = opus.clone();
+    bad.rtp_codec_capability.clock_rate = 0;
+    assert!(!valid_media_track_codec(RtpCodecType::Audio, &params, &bad));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_track_source_kind_and_pending_match() {
     for (source, kind, valid) in [

@@ -4399,6 +4399,17 @@ impl ParticipantImpl {
         track: Arc<dyn sfu::TrackRemote>,
         rtp_receiver: Arc<dyn webrtc::RtpReceiver>,
     ) -> (Option<Arc<MediaTrack>>, bool, bool, buffer::VideoLayersRid) {
+        if !valid_media_track_codec(track.kind(), &rtp_receiver.get_parameters(), &track.codec()) {
+            warnw!(
+                self.pub_logger,
+                "media track codec not negotiated for its kind", nil,
+                "kind" => track.kind().to_string(),
+                "trackID" => track.id(),
+                "mime" => track.codec().mime_type,
+                "payloadType" => track.codec().payload_type,
+            );
+            return (None, false, false, buffer::VideoLayersRid::default());
+        }
         let mut pt = self.pending_tracks_lock.write();
 
         let mid = self.get_publisher_mid(&rtp_receiver);
@@ -6302,6 +6313,33 @@ fn valid_add_track_request(req: &livekit::AddTrackRequest) -> bool {
         }
     }
     true
+}
+
+fn valid_media_track_codec(
+    kind: webrtc::RtpCodecType,
+    params: &webrtc::RtpParameters,
+    codec: &webrtc::RtpCodecParameters,
+) -> bool {
+    if kind != webrtc::RtpCodecType::Audio && kind != webrtc::RtpCodecType::Video {
+        return false;
+    }
+    if codec.clock_rate == 0
+        || (kind == webrtc::RtpCodecType::Audio
+            && !mime::is_mime_type_string_audio(&codec.mime_type))
+        || (kind == webrtc::RtpCodecType::Video
+            && !mime::is_mime_type_string_video(&codec.mime_type))
+    {
+        return false;
+    }
+    for negotiated in &params.codecs {
+        if negotiated.payload_type == codec.payload_type
+            && negotiated.clock_rate == codec.clock_rate
+            && mime::is_mime_type_string_equal(&negotiated.mime_type, &codec.mime_type)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn valid_track_source_kind(source: livekit::TrackSource, kind: livekit::TrackType) -> bool {
