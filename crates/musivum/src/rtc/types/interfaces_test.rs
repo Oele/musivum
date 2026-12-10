@@ -762,6 +762,7 @@ fn a_fake_room_resolves_a_track_with_the_change_notifier_of_utils() {
         sender_id: participant_id("PA_1"),
         seq: 3,
         dest_identities: Vec::new(),
+        dest_sids: Vec::new(),
     });
     fake_helper.get_cached_reliable_data_message_returns(vec![cached.clone()]);
     let seqs = HashMap::from([(participant_id("PA_1"), 2)]);

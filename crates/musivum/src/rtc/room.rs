@@ -1385,6 +1385,12 @@ impl Room {
                     seq: dp.sequence,
                     data: Bytes::from(data),
                     dest_identities: livekit::strings_as_ids(&dp.destination_identities),
+                    dest_sids: match &dp.value {
+                        Some(livekit::data_packet::Value::User(u)) => {
+                            livekit::strings_as_ids(&u.destination_sids)
+                        }
+                        _ => Vec::new(),
+                    },
                 }),
                 size,
             );

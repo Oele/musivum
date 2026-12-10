@@ -84,6 +84,7 @@
 // - `NullLocalParticipantListener` embeds `NullParticipantListener` upstream and has its
 //   methods written out here. The three null listeners implement their traits.
 // - A parameter the original leaves unnamed has the name it has in the implementation.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -537,6 +538,7 @@ pub struct DataMessageCache {
     pub sender_id: livekit::ParticipantId,
     pub seq: u32,
     pub dest_identities: Vec<livekit::ParticipantIdentity>,
+    pub dest_sids: Vec<livekit::ParticipantId>,
 }
 
 #[cfg_attr(test, musivum_fakes::fake)]
