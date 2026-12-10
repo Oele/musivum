@@ -45,6 +45,9 @@ pub enum Error {
     // io.EOF
     #[error("EOF")]
     Eof,
+    // io.ErrClosedPipe, which a buffer the factory rejected gives a write (factory.go)
+    #[error("io: read/write on closed pipe")]
+    ClosedPipe,
 
     // dependencydescriptorparser.go
     #[error("frame is earlier than current keyframe")]

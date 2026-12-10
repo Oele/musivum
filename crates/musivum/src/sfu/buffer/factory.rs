@@ -6,7 +6,10 @@
 // `write` and `close`, and `into_buffer` and `into_rtcp_reader` where the original asserts
 // the type; neither a buffer nor an RTCP reader has pion's `Read`); a factory is made as an
 // `Arc`, and the buffers and readers it makes point back to it weakly from their `OnClose`;
-// what the lock guards is `FactoryInner`.
+// what the lock guards is `FactoryInner`. `rejectedPacketBuffer` is the variant `Rejected` of
+// `ReadWriteCloser` (its `Read` is not there, as above), and `go fn()` of the overflow
+// callbacks is `time::spawn`.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -15,6 +18,8 @@ use bytes::Bytes;
 use parking_lot::RwLock;
 
 use super::{Buffer, Error, RtcpReader, StreamInfoProbe};
+use crate::go::time;
+use crate::limits;
 
 /// pion's `packetio.BufferPacketType`: the type of the packets a buffer of the factory is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,6 +36,9 @@ pub enum BufferPacketType {
 pub enum ReadWriteCloser {
     Buffer(Arc<Buffer>),
     RtcpReader(Arc<RtcpReader>),
+    /// `rejectedPacketBuffer`: what the factory gives over its bound, a buffer that takes
+    /// nothing.
+    Rejected,
 }
 
 impl ReadWriteCloser {
@@ -38,6 +46,7 @@ impl ReadWriteCloser {
         match self {
             ReadWriteCloser::Buffer(buffer) => buffer.write(p),
             ReadWriteCloser::RtcpReader(reader) => reader.write(&p),
+            ReadWriteCloser::Rejected => Err(Error::ClosedPipe),
         }
     }
 
@@ -45,6 +54,7 @@ impl ReadWriteCloser {
         match self {
             ReadWriteCloser::Buffer(buffer) => buffer.close(),
             ReadWriteCloser::RtcpReader(reader) => reader.close(),
+            ReadWriteCloser::Rejected => Ok(()),
         }
     }
 
@@ -52,15 +62,15 @@ impl ReadWriteCloser {
     pub fn into_buffer(self) -> Option<Arc<Buffer>> {
         match self {
             ReadWriteCloser::Buffer(buffer) => Some(buffer),
-            ReadWriteCloser::RtcpReader(_) => None,
+            _ => None,
         }
     }
 
     /// `.(*RTCPReader)`
     pub fn into_rtcp_reader(self) -> Option<Arc<RtcpReader>> {
         match self {
-            ReadWriteCloser::Buffer(_) => None,
             ReadWriteCloser::RtcpReader(reader) => Some(reader),
+            _ => None,
         }
     }
 }
@@ -88,6 +98,8 @@ impl FactoryOfBufferFactory {
                 rtcp_readers: HashMap::new(),
                 rtx_pair: HashMap::new(),
                 fec_pair: HashMap::new(),
+                overflowed: false,
+                on_overflow: Vec::new(),
             }),
         })
     }
@@ -106,15 +118,34 @@ struct FactoryInner {
     rtcp_readers: HashMap<u32, Arc<RtcpReader>>,
     rtx_pair: HashMap<u32, u32>, // repair -> base
     fec_pair: HashMap<u32, u32>, // fec -> base
+    overflowed: bool,
+    on_overflow: Vec<Box<dyn FnOnce() + Send + Sync>>,
 }
 
 impl Factory {
+    // OnOverflow registers transport cleanup. All transports sharing the factory
+    // must terminate on overflow; capping these maps alone would leave SRTP stream
+    // state retained outside this package. Callbacks run outside the factory lock.
+    pub fn on_overflow(&self, f: impl FnOnce() + Send + Sync + 'static) {
+        // `if fn == nil`: a function is never nil here
+        let mut inner = self.lock.write();
+        if inner.overflowed {
+            drop(inner);
+            time::spawn(async move { f() });
+            return;
+        }
+        inner.on_overflow.push(Box::new(f));
+    }
+
     pub fn get_or_new(&self, packet_type: BufferPacketType, ssrc: u32) -> ReadWriteCloser {
         let mut f = self.lock.write();
         match packet_type {
             BufferPacketType::Rtcp => {
                 if let Some(reader) = f.rtcp_readers.get(&ssrc) {
                     return ReadWriteCloser::RtcpReader(reader.clone());
+                }
+                if f.reject_new_buffer_locked() {
+                    return ReadWriteCloser::Rejected;
                 }
                 let reader = RtcpReader::new(ssrc);
                 f.rtcp_readers.insert(ssrc, reader.clone());
@@ -130,6 +161,9 @@ impl Factory {
             BufferPacketType::Rtp => {
                 if let Some(reader) = f.rtp_buffers.get(&ssrc) {
                     return ReadWriteCloser::Buffer(reader.clone());
+                }
+                if f.reject_new_buffer_locked() {
+                    return ReadWriteCloser::Rejected;
                 }
                 let buffer = Buffer::new(
                     ssrc,
@@ -252,3 +286,24 @@ impl Factory {
         }
     }
 }
+
+impl FactoryInner {
+    fn reject_new_buffer_locked(&mut self) -> bool {
+        if !self.overflowed
+            && self.rtp_buffers.len() + self.rtcp_readers.len() < limits::MAX_MEDIA_BUFFERS
+        {
+            return false;
+        }
+        if !self.overflowed {
+            self.overflowed = true;
+            for f in self.on_overflow.drain(..) {
+                time::spawn(async move { f() });
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "factory_limits_test.rs"]
+mod factory_limits_test;

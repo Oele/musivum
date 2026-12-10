@@ -50,6 +50,9 @@
 //   recycles the m-line of a stopped transceiver (JSEP 5.2.2) ahead of answered ones, as a
 //   client on a single connection makes when it publishes again (the Swift SDK stops the
 //   transceiver of an unpublished track): its codec preferences were never set.
+// - The `*sync.Once` the two transports share (`bufferFactoryOverflowOnce`) is an
+//   `Arc<std::sync::Once>`.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 //
 // Who holds whom: the participant holds the manager. The manager holds its transports, its
 // media loss proxy and, in its params, the participant's two handlers. Each transport holds
@@ -258,7 +261,7 @@ pub struct TransportManager {
     lock: RwLock<TransportManagerInner>,
 
     pub(super) publisher: Arc<PcTransport>,
-    subscriber: Option<Arc<PcTransport>>,
+    pub(super) subscriber: Option<Arc<PcTransport>>,
     signal_source_valid: atomic::Bool,
 
     media_loss_proxy: Arc<MediaLossProxy>,
@@ -296,6 +299,8 @@ impl TransportManager {
         // `t`, as the transports' handlers hold it (see the header)
         let this = Arc::new(OnceLock::new());
 
+        // Both transports report overflow through the same participant handler.
+        let buffer_factory_overflow_once = Arc::new(std::sync::Once::new());
         let lgr = logger_with_pc_target(&params.logger, livekit::SignalTarget::Publisher);
         // In single-PC mode the one PC carries both directions, so it needs both
         // codec lists registered on its MediaEngine. In dual-PC mode the publisher
@@ -334,6 +339,7 @@ impl TransportManager {
             enable_data_tracks: params.enable_data_tracks,
             exclude_ipv6_local_candidates: params.exclude_ipv6_local_candidates,
             enable_warp: params.enable_warp,
+            buffer_factory_overflow_once: Some(buffer_factory_overflow_once.clone()),
             node: params.node.clone(),
         })?;
 
@@ -370,6 +376,7 @@ impl TransportManager {
                 enable_data_tracks: params.enable_data_tracks,
                 exclude_ipv6_local_candidates: params.exclude_ipv6_local_candidates,
                 enable_warp: params.enable_warp,
+                buffer_factory_overflow_once: Some(buffer_factory_overflow_once.clone()),
                 node: params.node.clone(),
             })?);
         }

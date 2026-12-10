@@ -44,6 +44,10 @@
 //   042900449: releasing the channel's admission slot, and taking an unlabeled channel's
 //   writer out of the list) is done when the channel tells that it has closed.
 // - `go f()` (`failOnLimit`, and the buffer factory's overflow callbacks) is `time::spawn`.
+//   The callback a transport gives its buffer factory (`OnOverflow`, since 042900449) holds
+//   the transport weakly, where Go's method value holds it: the factory is in the
+//   configuration the transport holds. `bufferFactoryOverflowOnce` is visible to the crate,
+//   so that whoever writes out `TransportParams` can leave it `None`.
 // - Migration between nodes. `SetMid` and `SetSender` are not in the layer, and a single
 //   node never takes a participant's connection over from another. `SetPreviousSdp` is
 //   kept; `initPCWithPreviousAnswer` stops where it would set the mid of a media section
@@ -453,6 +457,9 @@ pub struct TransportParams {
     pub enable_data_tracks: bool,
     pub enable_warp: bool,
 
+    // Shared by the publisher and subscriber transports of one participant.
+    pub(crate) buffer_factory_overflow_once: Option<Arc<std::sync::Once>>,
+
     // New: the node the connection is on (see the header).
     pub node: Node,
 }
@@ -706,8 +713,11 @@ fn new_peer_connection(
 }
 
 impl PcTransport {
-    pub fn new(params: TransportParams) -> Result<Arc<PcTransport>, Error> {
+    pub fn new(mut params: TransportParams) -> Result<Arc<PcTransport>, Error> {
         // `if params.Logger == nil`: a `Logger` is never nil here
+        if params.buffer_factory_overflow_once.is_none() {
+            params.buffer_factory_overflow_once = Some(Arc::new(std::sync::Once::new()));
+        }
 
         let mut bwe: Option<Arc<dyn bwe::Bwe>> = None;
         let mut pacer: Option<Arc<dyn pacer::Pacer>> = None;
@@ -844,6 +854,17 @@ impl PcTransport {
             stream_allocator.start();
 
             // `SetSendSideBWEInterceptor(bwe)`: not carried over (see the header)
+        }
+
+        if let Some(buffer_factory) = &t.params.config.buffer_factory {
+            // Factory callbacks run asynchronously once per owner, outside the
+            // factory lock and Pion callbacks, so cleanup can re-enter either.
+            let this = Arc::downgrade(&t);
+            buffer_factory.on_overflow(move || {
+                if let Some(t) = this.upgrade() {
+                    t.on_buffer_factory_overflow();
+                }
+            });
         }
 
         t.events_queue.start();
@@ -3801,6 +3822,15 @@ impl PcTransport {
         {
             let reason = reason.to_string();
             time::spawn(async move { t.on_negotiation_failed(true, &reason) });
+        }
+    }
+
+    fn on_buffer_factory_overflow(&self) {
+        if let Some(buffer_factory_overflow_once) = &self.params.buffer_factory_overflow_once {
+            buffer_factory_overflow_once.call_once(|| {
+                warnw!(self.params.logger, "RTP/RTCP stream limit exceeded", nil);
+                self.params.handler.on_negotiation_failed();
+            });
         }
     }
 

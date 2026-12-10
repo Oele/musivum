@@ -382,6 +382,7 @@ fn client_params(handler: &Arc<FakeHandler>) -> TransportParams {
         datachannel_max_receiver_buffer_size: 0,
         enable_data_tracks: false,
         enable_warp: false,
+        buffer_factory_overflow_once: None,
         node: Node::new(NodeConfig::default()).unwrap(),
     }
 }

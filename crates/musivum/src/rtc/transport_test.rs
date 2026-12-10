@@ -29,7 +29,9 @@ use parking_lot::Mutex;
 use super::transport_media_sections_test::new_one_shot_media_sections_offer;
 use super::*;
 use crate::rtc::transport::FakeHandler;
-use crate::testutils::{CONNECT_TIMEOUT, eventually, eventually_async};
+use crate::rtc::{BytesTrackStats, TransportManager, TransportManagerParams};
+use crate::sfu::buffer::BufferPacketType;
+use crate::testutils::{CONNECT_TIMEOUT, LogCapture, eventually, eventually_async};
 use crate::webrtc::peerconnection::{
     DataChannelState, DtlsRole, NodeConfig, SignalingState, register_codec,
 };
@@ -88,6 +90,7 @@ pub(super) fn transport_params(handler: &Arc<FakeHandler>) -> TransportParams {
         datachannel_max_receiver_buffer_size: 0,
         enable_data_tracks: false,
         enable_warp: false,
+        buffer_factory_overflow_once: None,
         node: new_node(),
     }
 }
@@ -1900,6 +1903,141 @@ async fn test_concurrent_one_shot_ice_fragments() {
 
     tr.close();
     let _ = client.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_factory_overflow_closes_owning_transport() {
+    let factory = buffer::FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let handler = Arc::new(FakeHandler::default());
+    let mut params = transport_params(&handler);
+    let mut config = (*web_rtc_config()).clone();
+    config.buffer_factory = Some(factory.clone());
+    params.config = Arc::new(config);
+    let tr = PcTransport::new(params).unwrap();
+    // the handler holds the transport weakly: the transport holds the handler
+    let weak_tr = Arc::downgrade(&tr);
+    handler.on_negotiation_failed_calls(move || {
+        if let Some(tr) = weak_tr.upgrade() {
+            tr.close();
+        }
+    });
+    for i in 0..=limits::MAX_MEDIA_BUFFERS as u32 {
+        factory.get_or_new(BufferPacketType::Rtcp, i);
+    }
+    eventually_async(
+        || tr.pc.connection_state() == PeerConnectionState::Closed,
+        SECOND,
+        StdDuration::from_millis(1),
+    )
+    .await;
+    assert_eq!(1, handler.on_negotiation_failed_call_count());
+    tr.close();
+}
+
+// Each of the concurrent callbacks captures what it logs on its own thread (`LogCapture`),
+// where the original gives the transports a logger that writes to one observer.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_factory_overflow_notifies_once_without_sdps() {
+    for mode in ["standalone", "dual", "single", "one-shot"] {
+        let mut config = (*web_rtc_config()).clone();
+        config.set_buffer_factory(
+            buffer::FactoryOfBufferFactory::new(500, 200).create_buffer_factory(),
+        );
+        let conf = Arc::new(config);
+        let publisher_handler = Arc::new(FakeHandler::default());
+        let subscriber_handler = Arc::new(FakeHandler::default());
+        let mut transports = Vec::new();
+        let mut manager = None;
+        if mode == "standalone" {
+            let mut params = transport_params(&publisher_handler);
+            params.config = conf.clone();
+            transports.push(PcTransport::new(params).unwrap());
+        } else {
+            let m = TransportManager::new(TransportManagerParams {
+                subscriber_as_primary: false,
+                use_single_peer_connection: mode == "single",
+                config: conf.clone(),
+                twcc: None,
+                protocol_version: Default::default(),
+                congestion_control_config: Default::default(),
+                enabled_subscribe_codecs: Vec::new(),
+                enabled_publish_codecs: Vec::new(),
+                sim_tracks: HashMap::new(),
+                client_info: Default::default(),
+                migration: false,
+                allow_tcp_fallback: false,
+                tcp_fallback_rtt_threshold: 0,
+                allow_udp_unstable_fallback: false,
+                turns_enabled: false,
+                allow_playout_delay: false,
+                data_channel_max_buffered_amount: 0,
+                datachannel_slow_threshold: 0,
+                datachannel_lossy_target_latency: Duration::ZERO,
+                datachannel_data_track_target_latency: Duration::ZERO,
+                logger: Default::default(),
+                publisher_handler: publisher_handler.clone(),
+                subscriber_handler: subscriber_handler.clone(),
+                data_channel_stats: BytesTrackStats::new(
+                    "",
+                    &"TR_data".into(),
+                    &"PA_1".into(),
+                    || {
+                        let l: Arc<dyn types::ParticipantTelemetryListener> =
+                            Arc::new(types::FakeParticipantTelemetryListener::default());
+                        l
+                    },
+                ),
+                use_one_shot_signalling_mode: mode == "one-shot",
+                fire_on_track_by_sdp: false,
+                enable_data_tracks: false,
+                exclude_ipv6_local_candidates: false,
+                enable_warp: false,
+                node: new_node(),
+            })
+            .unwrap();
+            transports.push(m.publisher.clone());
+            if let Some(subscriber) = &m.subscriber {
+                transports.push(subscriber.clone());
+            }
+            manager = Some(m);
+        }
+
+        // Factory callbacks for both owners may run at the same time.
+        let logs: Vec<String> = std::thread::scope(|s| {
+            let calls: Vec<_> = transports
+                .iter()
+                .map(|tr| {
+                    s.spawn(|| {
+                        let capture = LogCapture::start(tracing::Level::WARN);
+                        tr.on_buffer_factory_overflow();
+                        capture.text()
+                    })
+                })
+                .collect();
+            calls.into_iter().map(|c| c.join().unwrap()).collect()
+        });
+        assert_eq!(
+            1,
+            publisher_handler.on_negotiation_failed_call_count()
+                + subscriber_handler.on_negotiation_failed_call_count(),
+            "{mode}"
+        );
+        let entries: Vec<&str> = logs.iter().flat_map(|l| l.lines()).collect();
+        assert_eq!(1, entries.len(), "{mode}: {entries:?}");
+        for key in [
+            "localCurrent",
+            "localPending",
+            "remoteCurrent",
+            "remotePending",
+        ] {
+            assert!(!entries[0].contains(key), "{mode}: {}", entries[0]);
+        }
+
+        match manager {
+            Some(m) => m.close(),
+            None => transports[0].close(),
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
