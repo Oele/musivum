@@ -1278,15 +1278,15 @@ impl ParticipantImpl {
         key: &str,
         callback: Option<Box<dyn Fn(Arc<dyn LocalParticipant>) + Send + Sync>>,
     ) {
+        let mut inner = self.lock.write();
         if self.is_closed.load() {
+            drop(inner);
             if let Some(callback) = callback {
                 let p: Arc<dyn LocalParticipant> = self.arc();
                 time::spawn(async move { callback(p) });
             }
             return;
         }
-
-        let mut inner = self.lock.write();
         match callback {
             None => {
                 inner.on_close.remove(key);

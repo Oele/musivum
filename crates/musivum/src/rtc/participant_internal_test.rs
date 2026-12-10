@@ -39,6 +39,11 @@
 //   a negotiation, so a client offers the publisher an audio section, which gives the
 //   publisher a receiving transceiver with mid "0" (the migration is set complete first, so
 //   that the offer is not held).
+// - TestCloseCallbackRegistrationDuringClose runs on a test participant, not a zero one, and
+//   waits until the registering goroutine is in `AddOnClose` by looking at the stacks of all
+//   goroutines (`runtime.Stack`), which Rust cannot: the thread is given 100 ms to get to the
+//   lock. The test cannot fail with the fix; without it, it fails unless the thread takes
+//   longer than that.
 // - The psrpc code of the limit errors of `UpdateMetadata` (`psrpc.InvalidArgument`,
 //   TestUpdateMetadataLimitErrors): psrpc is not ported, and the error has no code here; the
 //   assertion is on the error itself.
@@ -3558,6 +3563,41 @@ async fn test_track_source_kind_and_pending_match() {
             .read()
             .get_pending_track("cid", livekit::TrackType::Audio, false);
     assert!(ti.is_some());
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_close_callback_registration_during_close() {
+    let p = new_participant_for_test("test");
+    let inner = p.lock.write();
+    let (callback_tx, callback) = std::sync::mpsc::channel::<()>();
+    let runtime = tokio::runtime::Handle::current();
+    let registering = {
+        let p = p.clone();
+        std::thread::spawn(move || {
+            let _runtime = runtime.enter();
+            p.add_on_close(
+                "callback",
+                Some(Box::new(move |_| {
+                    let _ = callback_tx.send(());
+                })),
+            );
+        })
+    };
+    // `runtime.Stack` shows when the goroutine is in AddOnClose, waiting for the lock: there
+    // is no such look here, the thread is given the time to get there (see the header)
+    std::thread::sleep(StdDuration::from_millis(100));
+    p.is_closed.store(true);
+    drop(inner);
+    registering.join().unwrap();
+    assert!(
+        callback.recv_timeout(StdDuration::from_secs(1)).is_ok(),
+        "callback registered during close was lost"
+    );
+    assert!(p.lock.read().on_close.is_empty());
+
+    // the participant was not closed, only marked so
+    p.is_closed.store(false);
     let _ = p.close(false, types::ParticipantCloseReason::None, false);
 }
 
