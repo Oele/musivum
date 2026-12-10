@@ -804,15 +804,14 @@ impl Room {
         let mut res = types::MediaResolverResult::default();
 
         let info = self.track_manager.get_track_info(track_id);
-        res.track_changed_notifier = Some(
-            self.track_manager
-                .get_or_create_track_change_notifier(track_id),
-        );
-
         let Some(info) = info else {
             return res;
         };
 
+        res.track_changed_notifier = Some(
+            self.track_manager
+                .get_or_create_track_change_notifier(track_id),
+        );
         res.track = Some(info.track);
         res.track_removed_notifier = Some(
             self.track_manager
@@ -839,15 +838,14 @@ impl Room {
         let mut res = types::DataResolverResult::default();
 
         let info = self.track_manager.get_data_track_info(track_id);
-        res.track_changed_notifier = Some(
-            self.track_manager
-                .get_or_create_track_change_notifier(track_id),
-        );
-
         let Some(info) = info else {
             return res;
         };
 
+        res.track_changed_notifier = Some(
+            self.track_manager
+                .get_or_create_track_change_notifier(track_id),
+        );
         res.data_track = Some(info.data_track);
         res.track_removed_notifier = Some(
             self.track_manager

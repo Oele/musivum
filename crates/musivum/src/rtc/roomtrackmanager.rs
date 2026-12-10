@@ -7,7 +7,8 @@
 // same allocation. The loops that take a track out of its list in place are `Vec::retain`.
 // The notifiers are `Arc`s, as `utils::ChangeNotifierManager` hands them out. The tests are
 // new: the original has none; of 042900449, upstream's test of `AddTrack` is in room_test.rs.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// The notifiers of changes are visible to the package, for a test of room_test.rs, as they
+// are upstream. Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 // Who holds whom: the manager holds the tracks that were added until they are removed, and
 // its notifiers; a notifier holds its observers, which is whoever waits for the track.
 
@@ -27,7 +28,7 @@ pub struct RoomTrackManager {
     logger: Logger,
 
     lock: RwLock<RoomTrackManagerInner>,
-    changed_notifier: utils::ChangeNotifierManager,
+    pub(super) changed_notifier: utils::ChangeNotifierManager,
     removed_notifier: utils::ChangeNotifierManager,
 }
 

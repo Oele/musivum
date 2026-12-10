@@ -1424,3 +1424,34 @@ fn test_closed_track_not_registered() {
     manager.add_track(track.clone(), &"publisher".into(), &"pubID".into());
     assert!(manager.get_track_info(&track.id()).is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_unknown_tracks_do_not_create_room_notifiers() {
+    let room = new_room_with_participants(TestRoomOpts::default());
+    let sub: Arc<dyn types::LocalParticipant> = new_mock_participant(
+        "sub".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    for i in 0..1000 {
+        let id = livekit::TrackId::from(format!("unknown-{i}"));
+        assert!(
+            room.resolve_media_track_for_subscriber(sub.clone(), &id)
+                .track_changed_notifier
+                .is_none()
+        );
+        assert!(
+            room.resolve_data_track_for_subscriber(sub.clone(), &id)
+                .track_changed_notifier
+                .is_none()
+        );
+        assert!(
+            room.track_manager
+                .changed_notifier
+                .get_notifier(id.as_str())
+                .is_none()
+        );
+    }
+}
