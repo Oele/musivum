@@ -3,7 +3,7 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Where the original compares pointers (`require.Same`,
 // `require.NotSame`) the `Arc`s are compared. Has upstream's fixes after v1.13.11: 9a2693259
-// (livekit/livekit#5114), 23ebcc2d4 (livekit/livekit#5302).
+// (livekit/livekit#5114), 23ebcc2d4 (livekit/livekit#5302), 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -257,4 +257,37 @@ fn test_dependency_descriptor_marshal_template_of_frame_layer() {
     .marshal()
     .unwrap();
     assert_eq!(3, buf.len());
+}
+
+#[test]
+fn test_writer_rejects_missing_active_chain_diffs() {
+    let template = Arc::new(FrameDependencyTemplate {
+        decode_target_indications: vec![DecodeTargetIndication::Required],
+        chain_diffs: vec![0],
+        ..Default::default()
+    });
+    let structure = Arc::new(FrameDependencyStructure {
+        num_chains: 1,
+        num_decode_targets: 1,
+        templates: vec![template],
+        ..Default::default()
+    });
+    let descriptor = DependencyDescriptor {
+        frame_dependencies: Some(Arc::new(FrameDependencyTemplate {
+            decode_target_indications: vec![DecodeTargetIndication::Required],
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let mut ext = DependencyDescriptorExtension {
+        structure: Some(structure),
+        descriptor,
+    };
+    let err = ext.marshal().unwrap_err();
+    assert!(err.to_string().contains("no chain diff for chain"), "{err}");
+    // An inactive chain is serialized as zero and requires no diff from the frame.
+    assert!(ext.marshal_with_active_chains(0).is_ok());
+    // descriptor.FrameDependencies.ChainDiffs = []int{1}, which ext shares in the original
+    Arc::make_mut(ext.descriptor.frame_dependencies.as_mut().unwrap()).chain_diffs = vec![1];
+    assert!(ext.marshal().is_ok());
 }
