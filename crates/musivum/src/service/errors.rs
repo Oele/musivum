@@ -344,6 +344,8 @@ impl Error {
                 rtc::Error::MoveOldClientVersion | rtc::Error::CannotBeMoved { .. } => {
                     PsrpcErrorCode::FailedPrecondition
                 }
+                // the errors of pkg/rtc/signalling that are psrpc errors
+                rtc::Error::Signalling(err) => err.psrpc_code()?,
                 _ => return None,
             },
             _ => return None,

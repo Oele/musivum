@@ -1,6 +1,11 @@
 // Ported from LiveKit, pkg/rtc/signalling/errors.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust; the errors are one enum, the one of the package.
+// Changes: translated from Go to Rust; the errors are one enum, the one of the package. Those
+// that are psrpc errors upstream say their code with `psrpc_code`, which the service's
+// `psrpc_error` takes (as Go's `errors.As` finds the psrpc error).
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+
+use crate::routing::PsrpcErrorCode;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -14,4 +19,42 @@ pub enum Error {
     AttributesExceedsLimits,
     #[error("update own metadata not allowed")]
     UpdateOwnMetadataNotAllowed,
+}
+
+impl Error {
+    /// The code of the psrpc error the error is upstream (`psrpc.NewErrorf`); `None` for an
+    /// error that is not one (`errors.New`).
+    pub fn psrpc_code(&self) -> Option<PsrpcErrorCode> {
+        match self {
+            Error::NameExceedsLimits
+            | Error::MetadataExceedsLimits
+            | Error::AttributesExceedsLimits => Some(PsrpcErrorCode::InvalidArgument),
+            Error::InvalidMessageType | Error::UpdateOwnMetadataNotAllowed => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // New for musivum: the limits a participant's update exceeds are invalid arguments, which
+    // psrpc carries to the room service (and its client) as such.
+    #[test]
+    fn exceeded_limits_are_invalid_arguments() {
+        for err in [
+            Error::NameExceedsLimits,
+            Error::MetadataExceedsLimits,
+            Error::AttributesExceedsLimits,
+        ] {
+            assert_eq!(Some(PsrpcErrorCode::InvalidArgument), err.psrpc_code());
+            // as the room manager returns it
+            let service_err = crate::service::Error::from(crate::rtc::Error::from(err.clone()));
+            assert_eq!(
+                crate::routing::PsrpcError::new(PsrpcErrorCode::InvalidArgument, err.to_string()),
+                crate::routing::PsrpcError::from(service_err)
+            );
+        }
+        assert_eq!(None, Error::UpdateOwnMetadataNotAllowed.psrpc_code());
+    }
 }
