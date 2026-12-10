@@ -1494,3 +1494,32 @@ async fn test_replaced_participant_state_is_ignored() {
     assert_eq!(1, changed.len());
     assert!(same(&changed[0], &removed));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_hidden_participant_data_blob_lookup() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        num_hidden: 1,
+        ..Default::default()
+    });
+    let visible = downcast(&room.get_participant(&"p0".into()).unwrap());
+    let hidden = downcast(&room.get_participant(&"p1".into()).unwrap());
+    room.on_get_data_blob(
+        visible.clone(),
+        &livekit::GetDataBlobRequest {
+            participant_identity: "p1".to_string(),
+            ..Default::default()
+        },
+    );
+    let (_, publisher) = visible.process_get_data_blob_request_args_for_call(0);
+    assert!(publisher.is_none());
+    room.on_get_data_blob(
+        hidden.clone(),
+        &livekit::GetDataBlobRequest {
+            participant_identity: "p1".to_string(),
+            ..Default::default()
+        },
+    );
+    let (_, publisher) = hidden.process_get_data_blob_request_args_for_call(0);
+    assert!(same(&publisher.unwrap(), &hidden));
+}

@@ -1527,9 +1527,15 @@ impl Room {
         participant: Arc<dyn types::LocalParticipant>,
         req: &livekit::GetDataBlobRequest,
     ) {
-        let publisher = self.get_participant(&livekit::ParticipantIdentity::from(
+        let mut publisher = self.get_participant(&livekit::ParticipantIdentity::from(
             &req.participant_identity,
         ));
+        if publisher
+            .as_ref()
+            .is_some_and(|publisher| publisher.hidden() && publisher.id() != participant.id())
+        {
+            publisher = None;
+        }
         participant.process_get_data_blob_request(
             req,
             publisher.map(|p| p as Arc<dyn types::Participant>),
