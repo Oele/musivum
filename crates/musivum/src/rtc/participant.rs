@@ -1777,6 +1777,21 @@ impl ParticipantImpl {
             return;
         }
 
+        if !valid_track_source_kind(req.source(), req.r#type()) {
+            warnw!(self.pub_logger, "track source does not match kind", nil, "trackID" => req.sid, "source" => req.source(), "kind" => track_type_string(req.r#type));
+            let _ = self.send_request_response(livekit::RequestResponse {
+                reason: livekit::request_response::Reason::InvalidRequest as i32,
+                message: format!(
+                    "track source {} does not match kind {}",
+                    req.source().as_str_name(),
+                    req.r#type().as_str_name()
+                ),
+                request: Some(livekit::request_response::Request::AddTrack(req.clone())),
+                ..Default::default()
+            });
+            return;
+        }
+
         if !buffer::valid_video_layers(req) {
             warnw!(self.pub_logger, "invalid video layer quality", nil, "trackID" => req.sid);
             let _ = self.send_request_response(livekit::RequestResponse {
@@ -4418,6 +4433,16 @@ impl ParticipantImpl {
             .get_published_track_by_sdp_cid(&track.id())
             .and_then(downcast_media_track)
         {
+            Some(mt) if mt.kind() != to_proto_track_kind(track.kind()) => {
+                drop(pt);
+                warnw!(
+                    self.pub_logger,
+                    "media kind does not match published track", nil,
+                    "trackID" => mt.id(),
+                    "kind" => track.kind().to_string(),
+                );
+                return (None, false, false, buffer::VideoLayersRid::default());
+            }
             Some(mt) => mt,
             None => {
                 if pt.is_released_track_cid_locked(&track.id()) {
@@ -6136,7 +6161,9 @@ impl PendingTracks {
         }
 
         // if still not found, we are done
-        let Some(pending_info) = pending_info.filter(|pi| !(skip_queued && pi.queued)) else {
+        let Some(pending_info) = pending_info
+            .filter(|pi| pi.track_infos[0].r#type == kind as i32 && !(skip_queued && pi.queued))
+        else {
             return (
                 signal_cid,
                 None,
@@ -6275,6 +6302,18 @@ fn valid_add_track_request(req: &livekit::AddTrackRequest) -> bool {
         }
     }
     true
+}
+
+fn valid_track_source_kind(source: livekit::TrackSource, kind: livekit::TrackType) -> bool {
+    match source {
+        livekit::TrackSource::Microphone | livekit::TrackSource::ScreenShareAudio => {
+            kind == livekit::TrackType::Audio
+        }
+        livekit::TrackSource::Camera | livekit::TrackSource::ScreenShare => {
+            kind == livekit::TrackType::Video
+        }
+        _ => true,
+    }
 }
 
 // --------------------------------------------------------------------------

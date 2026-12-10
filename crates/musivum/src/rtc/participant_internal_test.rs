@@ -3201,6 +3201,73 @@ fn test_add_track_description_limits() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_track_source_kind_and_pending_match() {
+    for (source, kind, valid) in [
+        (
+            livekit::TrackSource::Microphone,
+            livekit::TrackType::Video,
+            false,
+        ),
+        (
+            livekit::TrackSource::Camera,
+            livekit::TrackType::Audio,
+            false,
+        ),
+        (
+            livekit::TrackSource::ScreenShareAudio,
+            livekit::TrackType::Audio,
+            true,
+        ),
+        (
+            livekit::TrackSource::ScreenShare,
+            livekit::TrackType::Video,
+            true,
+        ),
+    ] {
+        assert_eq!(valid, valid_track_source_kind(source, kind));
+    }
+
+    let mismatched = new_participant_for_test("mismatched");
+    let sink = fake_sink(&mismatched);
+    mismatched.add_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        source: livekit::TrackSource::Microphone as i32,
+        ..Default::default()
+    });
+    assert_eq!(1, sink.write_message_call_count());
+    let res = signal_response(sink.write_message_args_for_call(0));
+    let Some(livekit::signal_response::Message::RequestResponse(rr)) = res.message else {
+        panic!("expected a RequestResponse, got {res:?}");
+    };
+    assert_eq!(
+        livekit::request_response::Reason::InvalidRequest,
+        rr.reason()
+    );
+    assert_eq!(0, num_pending_tracks(&mismatched));
+    let _ = mismatched.close(false, types::ParticipantCloseReason::None, false);
+
+    let p = new_participant_for_test("publisher");
+    p.add_track(&livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Audio as i32,
+        source: livekit::TrackSource::Microphone as i32,
+        ..Default::default()
+    });
+    let (_, ti, _, _, _) =
+        p.pending_tracks_lock
+            .read()
+            .get_pending_track("cid", livekit::TrackType::Video, false);
+    assert!(ti.is_none(), "a matching cid must not override media kind");
+    let (_, ti, _, _, _) =
+        p.pending_tracks_lock
+            .read()
+            .get_pending_track("cid", livekit::TrackType::Audio, false);
+    assert!(ti.is_some());
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
 // ---- helpers of this file, new
 
 // A node of its own, as a pion connection has sockets of its own.
