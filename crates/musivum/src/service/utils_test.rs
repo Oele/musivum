@@ -4,7 +4,8 @@
 // the Redis store's tests) are not ported, nor is `TestRemoveDoubleSlashes`: there is no
 // `RemoveDoubleSlashes` (middleware of Go's net/http). The tests after
 // `test_decompress_gzip` are new; their expected values are what the original gave in a run
-// on the same inputs.
+// on the same inputs; but the last, which are upstream's after v1.13.11 and say so.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -528,4 +529,25 @@ fn test_domain_ip_and_query() {
 
     assert!(bool_value("1") && bool_value("true"));
     assert!(!bool_value("True") && !bool_value("0") && !bool_value(""));
+}
+
+// Upstream's test of utils_test.go after v1.13.11 (042900449, livekit/livekit#5335).
+#[test]
+fn test_augment_client_info_bounds_sdk() {
+    let r = request("/rtc", &[]);
+
+    for (sdk, want) in [
+        (Sdk::Go as i32, Sdk::Go as i32),
+        (*MAX_CLIENT_SDK - 1, *MAX_CLIENT_SDK - 1), // newer SDK, passes through
+        (*MAX_CLIENT_SDK, Sdk::Unknown as i32),
+        (-1, Sdk::Unknown as i32),
+        (1 << 30, Sdk::Unknown as i32),
+    ] {
+        let mut ci = livekit::ClientInfo {
+            sdk,
+            ..Default::default()
+        };
+        augment_client_info(&mut ci, &r);
+        assert_eq!(want, ci.sdk, "sdk {sdk}");
+    }
 }

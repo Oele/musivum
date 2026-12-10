@@ -16,11 +16,14 @@
 // original changes the grants in the request's context; its result has public fields, so
 // that a server can call it. `form_value` and `Values` are new: what Go's `r.FormValue`
 // and `url.ParseQuery` do with a URL's query. The errors of the file are in errors.rs.
+// `MaxClientSDK` is a static made at its first use. Has upstream's fixes after v1.13.11:
+// 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
 use std::net::SocketAddr;
+use std::sync::LazyLock;
 
 use flate2::read::MultiGzDecoder;
 use http::request::Parts;
@@ -37,6 +40,7 @@ use crate::protocol::livekit::client_info::{Capability, Sdk};
 use crate::protocol::logger::{self, Logger};
 use crate::routing::selector;
 use crate::rtc;
+use crate::utils::enum_bound;
 use crate::warnw;
 
 // Go's http.DefaultMaxHeaderBytes, the bound on a decompressed payload.
@@ -229,7 +233,18 @@ pub fn parse_client_info(r: &Parts) -> livekit::ClientInfo {
 // recogniser of useragent.rs needs nothing made in advance; LiveKit's rule for OBS Studio is
 // part of it.
 
+// MaxClientSDK bounds client-sent SDK values. SDKs below it pass through,
+// including ones that this server does not know.
+pub static MAX_CLIENT_SDK: LazyLock<i32> =
+    LazyLock::new(|| enum_bound(&livekit::enum_value_names("livekit.ClientInfo.SDK")));
+
 pub fn augment_client_info(ci: &mut livekit::ClientInfo, req: &Parts) {
+    // a client can send any SDK value in a join request. Keep values from newer
+    // SDKs, but bound them for metric labels
+    if ci.sdk < 0 || ci.sdk >= *MAX_CLIENT_SDK {
+        ci.sdk = Sdk::Unknown as i32;
+    }
+
     // get real address (forwarded http header) - check Cloudflare headers first, fall back to X-Forwarded-For
     ci.address = get_client_ip(req);
 
