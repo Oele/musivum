@@ -188,6 +188,47 @@ impl Logger {
     }
 }
 
+/// Go's `logger.ProtoWithLimit(val, maxBytes)`: a message logged by its `Debug`, as
+/// `logger.Proto` is here, unless its encoded size is over `max_bytes`; then by a summary of
+/// its type and size (`truncatedProto`, `protoBytes`). For messages of unbounded size that
+/// clients send. Go's summary also has the top-level scalar fields and the lengths of lists
+/// and maps, which it finds by reflection; prost's messages have none, so the summary here is
+/// the two values only.
+pub fn proto_with_limit<M>(val: &M, max_bytes: usize) -> ProtoWithLimit<'_, M>
+where
+    M: musivum_protocol::Message + fmt::Debug,
+{
+    ProtoWithLimit { val, max_bytes }
+}
+
+/// What [`proto_with_limit`] gives, to be logged.
+pub struct ProtoWithLimit<'a, M> {
+    val: &'a M,
+    max_bytes: usize,
+}
+
+impl<M> fmt::Debug for ProtoWithLimit<'_, M>
+where
+    M: musivum_protocol::Message + fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let size = self.val.encoded_len();
+        if self.max_bytes == 0 || size <= self.max_bytes {
+            return self.val.fmt(f);
+        }
+        // the name protobuf gives the message, `livekit.AddTrackRequest`
+        let type_name = std::any::type_name::<M>();
+        let full_name = type_name
+            .strip_prefix("musivum_protocol::")
+            .unwrap_or(type_name)
+            .replace("::", ".");
+        f.debug_struct(full_name.rsplit('.').next().unwrap_or_default())
+            .field("truncatedProto", &full_name)
+            .field("protoBytes", &size)
+            .finish()
+    }
+}
+
 /// Go's `logger.Debugw(msg, "key", value, ...)`, as `debugw!(logger, msg, "key" => value, ...)`.
 #[macro_export]
 macro_rules! debugw {
@@ -329,5 +370,33 @@ mod tests {
             crate::infow!(logger, "heard");
         });
         assert_eq!(out.lines().count(), 1, "{out}");
+    }
+
+    #[test]
+    fn a_message_over_the_limit_is_logged_as_its_type_and_size() {
+        use crate::protocol::livekit;
+
+        let small = livekit::AddTrackRequest {
+            cid: "cid".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            format!("{small:?}"),
+            format!("{:?}", proto_with_limit(&small, 1024))
+        );
+
+        let large = livekit::AddTrackRequest {
+            cid: "x".repeat(2000),
+            ..Default::default()
+        };
+        assert_eq!(
+            "AddTrackRequest { truncatedProto: \"livekit.AddTrackRequest\", protoBytes: 2003 }",
+            format!("{:?}", proto_with_limit(&large, 1024))
+        );
+        // 0 means no limit, as upstream
+        assert_eq!(
+            format!("{large:?}"),
+            format!("{:?}", proto_with_limit(&large, 0))
+        );
     }
 }
