@@ -256,12 +256,12 @@ impl ParticipantImpl {
     pub fn get_next_subscribed_data_track_handle(&self) -> u16 {
         let mut inner = self.lock.write();
 
-        inner.next_subscribed_data_track_handle =
-            inner.next_subscribed_data_track_handle.wrapping_add(1);
-        if inner.next_subscribed_data_track_handle == 0 {
-            inner.next_subscribed_data_track_handle =
-                inner.next_subscribed_data_track_handle.wrapping_add(1);
+        // Handles remain unambiguous for the lifetime of the session. Returning
+        // zero signals exhaustion; zero must never be installed on a downtrack.
+        if inner.next_subscribed_data_track_handle == 65535 {
+            return 0;
         }
+        inner.next_subscribed_data_track_handle += 1;
 
         inner.next_subscribed_data_track_handle
     }

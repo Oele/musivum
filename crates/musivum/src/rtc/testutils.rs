@@ -4,6 +4,7 @@
 // listener hold the fake weakly: the fake keeps its stubs, and a stub that held the fake
 // would keep it alive. `GetReporterReturns` is left out with the reporter (the trait has no
 // `GetReporter` here).
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -28,6 +29,7 @@ pub fn new_mock_participant(
     p.state_returns(livekit::participant_info::State::Joined);
     p.protocol_version_returns(protocol);
     p.can_subscribe_returns(true);
+    p.get_next_subscribed_data_track_handle_returns(1);
     p.can_publish_source_returns(!hidden);
     p.can_publish_data_returns(!hidden);
     p.hidden_returns(hidden);

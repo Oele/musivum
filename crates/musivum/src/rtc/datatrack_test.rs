@@ -22,6 +22,7 @@ use crate::go::time::{MILLISECOND, SECOND};
 use crate::protocol::livekit::request_response::Reason;
 use crate::protocol::logger;
 use crate::rtc::datatrack_stats::DataTrackStatsInner;
+use crate::rtc::participant::participant_internal_test::new_participant_for_test;
 use crate::rtc::types::{
     FakeDataTrack, FakeDataTrackTransport, FakeLocalParticipant, FakeLocalParticipantListener,
     FakeParticipant, FakeParticipantTelemetryListener, Participant,
@@ -40,6 +41,7 @@ fn new_test_data_track_subscriber(
     sub.identity_returns(identity.into());
     sub.is_recorder_returns(is_recorder);
     sub.get_logger_returns(logger::get_logger());
+    sub.get_next_subscribed_data_track_handle_returns(1);
     // `sub.GetReporterReturns(roomobs.NewNoopParticipantSessionReporter())`: the reporters
     // are not ported
     sub.get_telemetry_listener_returns(Arc::new(FakeParticipantTelemetryListener::default()));
@@ -401,6 +403,37 @@ fn a_down_track_does_not_keep_its_data_track() {
 }
 
 // Upstream's tests from here on came with 042900449 (livekit/livekit#5335), after v1.13.11.
+
+// `ParticipantImpl{nextSubscribedDataTrackHandle: 65534}`: a participant of the tests whose
+// counter is set so; the participant needs the runtime.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_track_handle_exhaustion() {
+    let p = new_participant_for_test("test");
+    p.lock.write().next_subscribed_data_track_handle = 65534;
+    assert_eq!(65535, p.get_next_subscribed_data_track_handle());
+    assert_eq!(0, p.get_next_subscribed_data_track_handle());
+    assert_eq!(0, p.get_next_subscribed_data_track_handle());
+    let dt = DataTrack::new(
+        DataTrackParams {
+            logger: logger::get_logger(),
+            participant_id: Box::new(|| "pub".into()),
+            participant_identity: Default::default(),
+            bytes_track_stats: None,
+        },
+        &livekit::DataTrackInfo {
+            sid: "DTR_test".into(),
+            ..Default::default()
+        },
+    );
+    let sub = Arc::new(FakeLocalParticipant::default());
+    sub.id_returns("sub".into());
+    let err = dt.add_subscriber(sub).err();
+    assert_eq!(Some(Error::DataTrackSubscriberHandlesExhausted), err);
+    assert!(err.unwrap().to_string().contains("handles exhausted"));
+    assert!(!dt.is_subscriber(&"sub".into()));
+    dt.close();
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
 
 fn new_up_data_track_manager_with_listener(
     limit_config: config::LimitConfig,

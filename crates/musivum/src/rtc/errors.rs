@@ -5,6 +5,7 @@
 // New: a variant for each other package whose errors the interfaces of `pkg/rtc/types` pass
 // on, where the original returns that package's `error` as it is. The test at the end is
 // new: the original has none.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -64,6 +65,10 @@ pub enum Error {
     // datatrack.go (`errReceiverClosed`)
     #[error("datatrack is closed")]
     ReceiverClosed,
+    // the error datatrack.go makes where it returns it (`errors.New`), since 042900449
+    // (livekit/livekit#5335) upstream
+    #[error("data track subscriber handles exhausted")]
+    DataTrackSubscriberHandlesExhausted,
 
     // mediatrackreceiver.go (`ErrNotOpen`, `ErrNoReceiver`). subscriptionmanager.go defines no
     // errors of its own: it tells these two apart,

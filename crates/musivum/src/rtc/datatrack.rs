@@ -7,7 +7,8 @@
 // a cancellation token. The spreader holds `Arc<dyn DataTrackSender>`s, for which the two
 // lines after the track say that a data track sender is a sender of `sfu/utils`.
 // `errAlreadySubscribed` and `errReceiverClosed` are `Error::AlreadySubscribed` and
-// `Error::ReceiverClosed`. The `BytesTrackStats` of the params, a pointer that may be nil,
+// `Error::ReceiverClosed`, and the error `add_subscriber` makes when the subscriber has no
+// handle left is `Error::DataTrackSubscriberHandlesExhausted`. The `BytesTrackStats` of the params, a pointer that may be nil,
 // is an `Option`; the one `add_subscriber` makes for a down track is made without the
 // subscriber's `Kind()`, `KindDetails()` and reporter (see signalanddatastats.rs), and with a
 // function that asks the subscriber for its telemetry listener through a `Weak` (the stats
@@ -19,6 +20,7 @@
 // upstream. A down track holds the track weakly. The callback `participant_id` of the
 // params is held for as long as the track: the publisher hands in one that does not hold
 // the publisher strongly. The byte statistics of a down track hold its subscriber weakly.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -146,6 +148,10 @@ impl DataTrack {
             return Err(Error::AlreadySubscribed);
         }
 
+        let handle = sub.get_next_subscribed_data_track_handle();
+        if handle == 0 {
+            return Err(Error::DataTrackSubscriberHandlesExhausted);
+        }
         let bytes_stats = BytesTrackStats::new(&sub.get_country(), &self.id(), &sub.id(), {
             // `sub.GetTelemetryListener`: see the header
             let sub = Arc::downgrade(&sub);
@@ -160,7 +166,7 @@ impl DataTrack {
             logger: sub.get_logger().with_values(&[("trackID", &self.id())]),
             subscriber_id: sub.id(),
             publish_data_track: self.this.clone(),
-            handle: sub.get_next_subscribed_data_track_handle(),
+            handle,
             transport: sub.get_data_track_transport(),
             bytes_track_stats: Some(bytes_stats.clone()),
         }) {
