@@ -116,7 +116,7 @@ use crate::rtc::{
 };
 use crate::sfu::buffer;
 use crate::sfu::bwe::{self, remotebwe, sendsidebwe};
-use crate::sfu::datachannel::{BLOCK_WRITE_BUFFERED_AMOUNT, DataChannelWriter};
+use crate::sfu::datachannel::{self, BLOCK_WRITE_BUFFERED_AMOUNT, DataChannelWriter};
 use crate::sfu::interceptor::{
     BufferFactorySink, BufferFactorySinkParams, OnStreamFound, RtcpWriter, RttFromXrFactory,
     SimulcastTrackInfo,
@@ -1991,8 +1991,15 @@ impl PcTransport {
         {
             return Err(Error::DataChannelBufferFull);
         }
-        dc.write(data)?;
-        Ok(())
+        match dc.write_with_buffer_limit(data, limits::MAX_DATA_CHANNEL_BUFFERED_AMOUNT as u64) {
+            Err(datachannel::Error::DataChannelBufferFull) => {
+                // fail the connection instead of silently dropping reliable data
+                self.fail_on_limit("data channel send buffer limit exceeded");
+                Err(Error::DataChannelBufferFull)
+            }
+            Err(err) => Err(err.into()),
+            Ok(_) => Ok(()),
+        }
     }
 
     pub fn close(&self) {

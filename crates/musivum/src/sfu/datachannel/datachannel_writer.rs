@@ -37,6 +37,9 @@
 // - `write` blocks the calling thread, as the original blocks its goroutine. It must not
 //   be called where it may wait from a callback of the channel's own connection: that
 //   connection's task is what takes in the acknowledgements.
+// - The unexported `write` that `Write` and `WriteWithBufferLimit` call with the writer's
+//   lock held is `do_write`: Rust has one `write` for both spellings.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -73,6 +76,9 @@ pub enum Error {
         target_latency_limit: u64,
         min_buffered_amount: u64,
     },
+    /// ErrDataChannelBufferFull
+    #[error("data channel send buffer limit exceeded")]
+    DataChannelBufferFull,
     /// Go's `context.DeadlineExceeded`, which a write that could not go out in time fails
     /// with.
     #[error("context deadline exceeded")]
@@ -105,6 +111,7 @@ pub trait RawDataChannel: BufferedAmountGetter + Send + Sync {
 }
 
 pub struct DataChannelWriter<T: RawDataChannel> {
+    write_mu: Mutex<()>,
     // `bufferGetter` and `rawDC` upstream
     raw_dc: Arc<T>,
     // the buffered amount up to which a write goes out, when writes wait
@@ -138,6 +145,7 @@ impl<T: RawDataChannel> DataChannelWriter<T> {
             ));
         }
         Self {
+            write_mu: Mutex::new(()),
             buffered_amount_low: BufferedAmountLow::watch(&*raw_dc, block_write),
             raw_dc,
             block_write,
@@ -171,6 +179,7 @@ impl<T: RawDataChannel> DataChannelWriter<T> {
             ));
         }
         Self {
+            write_mu: Mutex::new(()),
             buffered_amount_low: BufferedAmountLow::watch(&*raw_dc, block_write),
             raw_dc,
             block_write,
@@ -188,6 +197,25 @@ impl<T: RawDataChannel> DataChannelWriter<T> {
     }
 
     pub fn write(&self, p: &[u8]) -> Result<usize, Error> {
+        let _write = self.write_mu.lock();
+        self.do_write(p)
+    }
+
+    // WriteWithBufferLimit checks the buffered amount and writes under the same per-channel lock.
+    pub fn write_with_buffer_limit(
+        &self,
+        p: &[u8],
+        max_buffered_amount: u64,
+    ) -> Result<usize, Error> {
+        let _write = self.write_mu.lock();
+        if self.raw_dc.buffered_amount().wrapping_add(p.len() as u64) > max_buffered_amount {
+            return Err(Error::DataChannelBufferFull);
+        }
+        self.do_write(p)
+    }
+
+    // `write`
+    fn do_write(&self, p: &[u8]) -> Result<usize, Error> {
         if self.reliable {
             self.write_reliable(p)
         } else {

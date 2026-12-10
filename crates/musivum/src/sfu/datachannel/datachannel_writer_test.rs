@@ -8,12 +8,16 @@
 // its low-threshold callback, and the waiting and the deadline are the writer's, which is
 // made to wait for a buffered amount of 0 as the original's mock makes it wait for its own
 // write. The mock counts what it was sent, so that the original's "0 bytes written" can be
-// asserted of a write that failed. The three tests of the original are followed by tests
-// that are new and say so.
+// asserted of a write that failed. The tests of the original are followed by tests that are
+// new and say so. The channels of `TestDataChannelWriterConcurrentBufferLimit` are
+// `std::sync::mpsc` channels, and the one the original closes to let the gated writes go on
+// is a flag with a condition variable; its `gatedDataChannelWriter` does block in `send`.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
+use std::sync::mpsc;
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use super::*;
 use crate::go::atomic;
@@ -64,6 +68,106 @@ fn test_data_channel_writer_no_slow_threshold() {
     assert_eq!(Err(Error::DeadlineExceeded), res);
     // require.Equal(t, 0, n)
     assert_eq!(2010, mock_dc.written.load());
+}
+
+#[test]
+fn test_data_channel_writer_concurrent_buffer_limit() {
+    let (entered_tx, entered) = mpsc::sync_channel(2);
+    let raw = Arc::new(GatedDataChannelWriter {
+        buffered: atomic::Uint64::default(),
+        entered: entered_tx,
+        release: Mutex::new(false),
+        released: Condvar::new(),
+    });
+    raw.buffered.store(7);
+    let w = Arc::new(DataChannelWriter::new_reliable(raw.clone(), None, 0));
+    let (results_tx, results) = mpsc::channel();
+    let write = {
+        let w = w.clone();
+        move || {
+            let res = w.write_with_buffer_limit(b"xxx", 10);
+            let _ = results_tx.send(res);
+        }
+    };
+    std::thread::spawn(write.clone());
+    entered.recv().unwrap();
+    let other_raw = MockDataChannelWriter::new();
+    let other = DataChannelWriter::new_reliable(other_raw, Some(0), 0);
+    let (other_done_tx, other_done) = mpsc::channel();
+    std::thread::spawn(move || {
+        let res = other.write_with_buffer_limit(b"xx", 10);
+        let _ = other_done_tx.send(res);
+    });
+    match other_done.recv_timeout((time::SECOND).to_std()) {
+        Ok(res) => assert_eq!(Ok(2), res),
+        Err(_) => {
+            raw.release();
+            panic!("blocked write held up another data channel");
+        }
+    }
+    std::thread::spawn(write);
+
+    // Give the second write a chance to reach the raw channel while the first is blocked.
+    let _ = entered.recv_timeout((50 * time::MILLISECOND).to_std());
+    raw.release();
+    let (mut accepted, mut rejected) = (0, 0);
+    for _ in 0..2 {
+        match results.recv().unwrap() {
+            Ok(_) => accepted += 1,
+            Err(err) => {
+                assert_eq!(Error::DataChannelBufferFull, err);
+                rejected += 1;
+            }
+        }
+    }
+    assert_eq!(1, accepted);
+    assert_eq!(1, rejected);
+    assert_eq!(10, raw.buffered_amount());
+}
+
+// gatedDataChannelWriter
+struct GatedDataChannelWriter {
+    buffered: atomic::Uint64,
+    entered: mpsc::SyncSender<()>,
+    // `release`, closed by the test: what it was closed, and the wait for it
+    release: Mutex<bool>,
+    released: Condvar,
+}
+
+impl GatedDataChannelWriter {
+    // `close(raw.release)`
+    fn release(&self) {
+        *self.release.lock() = true;
+        self.released.notify_all();
+    }
+}
+
+impl BufferedAmountGetter for GatedDataChannelWriter {
+    fn buffered_amount(&self) -> u64 {
+        self.buffered.load()
+    }
+}
+
+impl RawDataChannel for GatedDataChannelWriter {
+    fn send(&self, p: &[u8]) -> Result<(), webrtc::Error> {
+        let _ = self.entered.send(());
+        let mut release = self.release.lock();
+        while !*release {
+            self.released.wait(&mut release);
+        }
+        drop(release);
+        self.buffered.add(p.len() as u64);
+        Ok(())
+    }
+
+    // `SetWriteDeadline` and what the original's embedded interface would have had: nothing
+    fn set_buffered_amount_low_threshold(&self, _th: u64) {}
+
+    fn on_buffered_amount_low(&self, _f: Box<dyn Fn() + Send + Sync>) {}
+
+    fn close(&self) -> Result<(), webrtc::Error> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -334,6 +438,10 @@ fn the_errors_have_the_texts_of_the_original() {
             min_buffered_amount: 2000
         }
         .to_string()
+    );
+    assert_eq!(
+        "data channel send buffer limit exceeded",
+        Error::DataChannelBufferFull.to_string()
     );
     assert_eq!(
         "context deadline exceeded",

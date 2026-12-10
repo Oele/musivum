@@ -2147,3 +2147,28 @@ async fn test_rejected_data_track_channels_release_admission_slots() {
     transport_a.close();
     transport_b.close();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_channel_buffer_limit_fails_connection() {
+    let handler = Arc::new(FakeHandler::default());
+    let tr = PcTransport::new(transport_params(&handler)).unwrap();
+    let dc = tr
+        .pc
+        .create_data_channel(RELIABLE_DATA_CHANNEL, None)
+        .unwrap();
+    let writer = DataChannelWriter::new_reliable(dc, None, 0);
+    assert_eq!(
+        Err(Error::DataChannelBufferFull),
+        tr.send_data_message_to(
+            Some(&writer),
+            &vec![0u8; limits::MAX_DATA_CHANNEL_BUFFERED_AMOUNT + 1]
+        )
+    );
+    eventually_async(
+        || handler.on_negotiation_failed_call_count() == 1,
+        SECOND,
+        StdDuration::from_millis(1),
+    )
+    .await;
+    tr.close();
+}
