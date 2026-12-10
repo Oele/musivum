@@ -2434,6 +2434,53 @@ fn data_down_track_on_close_args_for_call(
 mod subscription_notifier_test;
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_subscribed_track_cleared_close_callback() {
+    // `&SubscribedTrack{}`: here the track is made with its constructor, as in
+    // test_subscribed_track_close_during_install, and its down track is closed at the end
+    let mt = Arc::new(FakeMediaTrack::default());
+    mt.id_returns("track".into());
+    mt.kind_returns(livekit::TrackType::Audio);
+    let c = opus();
+    let tr = crate::rtc::SubscribedTrack::new(crate::rtc::SubscribedTrackParams {
+        receiver_config: Default::default(),
+        subscriber_config: Default::default(),
+        subscriber: new_participant("PA_sub", false),
+        media_track: mt,
+        adaptive_stream: false,
+        enable_start_at_desired_quality: false,
+        telemetry_listener: Arc::new(FakeParticipantTelemetryListener::default()),
+        wrapped_receiver: wrapped(
+            &[(&receiver(&c), 0)],
+            "track",
+            "PA_pub|track",
+            vec![c],
+            true,
+            false,
+        ),
+        is_relayed: false,
+        on_down_track_created: None,
+        on_down_track_closed: None,
+        on_subscriber_max_quality_change: None,
+        on_subscriber_audio_codec_change: None,
+    })
+    .unwrap();
+    tr.close(false);
+    let calls = Arc::new(atomic::Int32::default());
+    // registration delivers the earlier close, the next close is the second call
+    tr.on_close(Some(Box::new({
+        let calls = calls.clone();
+        move |_| {
+            calls.inc();
+        }
+    })));
+    tr.close(false);
+    tr.on_close(None);
+    tr.close(false);
+    assert_eq!(2, calls.load());
+    tr.down_track().unwrap().close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_subscription_input_budgets() {
     // Test admission without the reconciliation worker expiring settings while
     // the budget is being filled. Expiry is covered by TestSettingsKeptForSubscribe.
@@ -2600,6 +2647,76 @@ async fn test_synchronous_subscription_permission_and_capacity() {
         sm.subscribe_synchronous(&participant, &"track".into())
     );
     assert_eq!(0, track.add_subscriber_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_observer_removal_completes_before_replacement() {
+    let sub = MediaTrackSubscription::new("sub".into(), "track".into(), logger::get_logger());
+    let notifier = crate::utils::ChangeNotifier::new();
+    notifier.add_observer("sub", || {});
+    sub.set_changed_notifier(Some(notifier.clone()));
+    sub.set_changed_notifier(None);
+    assert!(!notifier.has_observers());
+    notifier.add_observer("sub", || {});
+    assert!(notifier.has_observers());
+}
+
+// The removed-notifier observer unsubscribes, which removes that same observer
+// from the notifier that is notifying. ChangeNotifier must not hold its lock
+// while it runs observers, or this deadlocks.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_source_removal_observer_does_not_deadlock() {
+    // not deferred: Close needs the subscription lock, which a deadlocked observer holds.
+    // The test manager closes its manager when it goes, also when the test fails: it is
+    // kept from going until the end.
+    let sm = std::mem::ManuallyDrop::new(new_test_subscription_manager());
+    let (changed, removed) = (
+        crate::utils::ChangeNotifier::new(),
+        crate::utils::ChangeNotifier::new(),
+    );
+    let published = Arc::new(atomic::Bool::new(true));
+    let resolver = new_test_resolver(true, true, "pub", "pubID");
+    sm.set_track_resolver({
+        let (changed, removed) = (changed.clone(), removed.clone());
+        let published = published.clone();
+        move |sub, track_id| {
+            let mut res = resolver.resolve(sub, track_id);
+            res.track_changed_notifier = Some(changed.clone());
+            res.track_removed_notifier = Some(removed.clone());
+            if !published.load() {
+                res.track = None;
+            }
+            res
+        }
+    });
+
+    sm.subscribe_to_track(&"track".into(), false);
+    eventually_async(
+        || removed.has_observers(),
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    )
+    .await;
+    let s = sm.subscription("track");
+
+    published.store(false);
+    let notified = tokio::task::spawn_blocking({
+        let removed = removed.clone();
+        move || removed.notify_changed()
+    });
+    tokio::time::timeout(SUB_SETTLE_TIMEOUT, notified)
+        .await
+        .expect("NotifyChanged blocked on an observer that removes itself")
+        .unwrap();
+
+    eventually_async(
+        || !(s.is_desired() || removed.has_observers() || changed.has_observers()),
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    )
+    .await; // source removal did not unsubscribe and remove observers
+    sm.close(false);
+    drop(std::mem::ManuallyDrop::into_inner(sm));
 }
 
 #[tokio::test(flavor = "multi_thread")]
