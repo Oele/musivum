@@ -357,6 +357,7 @@ impl fmt::Display for SignallingCloseReason {
 
 pub const PARTICIPANT_CLOSE_KEY_NORMAL: &str = "normal";
 pub const PARTICIPANT_CLOSE_KEY_WHIP: &str = "whip";
+pub const PARTICIPANT_CLOSE_KEY_JOIN_TIMER: &str = "joinTimer";
 
 // ---------------------------------------------
 
