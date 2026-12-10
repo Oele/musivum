@@ -15,7 +15,7 @@
 // `lastLayerLockPli` is the zero `Time` (see `rtpstats_base.rs`). The snapshots in the delta
 // warnings are logged with `Debug`, so upstream's change to pass them by pointer, which makes
 // zap log them, has nothing to change here. Has upstream's fixes after v1.13.11: e55b16039
-// (livekit/livekit#5238).
+// (livekit/livekit#5238), 042900449 (livekit/livekit#5335).
 
 use std::fmt;
 
@@ -1768,18 +1768,18 @@ impl RtpStatsSenderInner {
         }
     }
 
-    fn get_sn_info_out_of_order_slot(&self, esn: u64, ehsn: u64) -> i64 {
+    pub(super) fn get_sn_info_out_of_order_slot(&self, esn: u64, ehsn: u64) -> i64 {
         let offset = ehsn.wrapping_sub(esn) as i64;
         if offset >= self.sn_infos.len() as i64 || offset < 0 {
             // too old OR too new (i. e. ahead of highest)
             return -1;
         }
 
-        esn as i64 % self.sn_infos.len() as i64
+        (esn % self.sn_infos.len() as u64) as i64
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn set_sn_info(
+    pub(super) fn set_sn_info(
         &mut self,
         esn: u64,
         ehsn: u64,
@@ -1796,7 +1796,7 @@ impl RtpStatsSenderInner {
                 return;
             }
         } else {
-            slot = esn as i64 % self.sn_infos.len() as i64;
+            slot = (esn % self.sn_infos.len() as u64) as i64;
         }
 
         let sn_info = &mut self.sn_infos[slot as usize];
@@ -1814,7 +1814,7 @@ impl RtpStatsSenderInner {
         }
     }
 
-    fn clear_sn_infos(&mut self, ext_start_inclusive: u64, ext_end_exclusive: u64) {
+    pub(super) fn clear_sn_infos(&mut self, ext_start_inclusive: u64, ext_end_exclusive: u64) {
         if ext_end_exclusive <= ext_start_inclusive {
             return;
         }
@@ -1826,13 +1826,13 @@ impl RtpStatsSenderInner {
 
         let mut esn = ext_start_inclusive;
         while esn != ext_end_exclusive {
-            let slot = (esn as i64 % self.sn_infos.len() as i64) as usize;
+            let slot = (esn % self.sn_infos.len() as u64) as usize;
             self.sn_infos[slot] = SnInfo::default();
             esn = esn.wrapping_add(1);
         }
     }
 
-    fn is_sn_info_lost(&self, esn: u64, ehsn: u64) -> bool {
+    pub(super) fn is_sn_info_lost(&self, esn: u64, ehsn: u64) -> bool {
         let slot = self.get_sn_info_out_of_order_slot(esn, ehsn);
         if slot < 0 {
             return false;
@@ -1865,7 +1865,7 @@ impl RtpStatsSenderInner {
 
         let mut esn = ext_start_inclusive_clamped;
         while esn != ext_end_exclusive_clamped {
-            let sn_info = &self.sn_infos[(esn as i64 % self.sn_infos.len() as i64) as usize];
+            let sn_info = &self.sn_infos[(esn % self.sn_infos.len() as u64) as usize];
             if sn_info.pkt_size == 0 {
                 interval_stats.packets_lost_feed += 1;
             } else if sn_info.flags & SN_INFO_FLAG_PADDING != 0 {

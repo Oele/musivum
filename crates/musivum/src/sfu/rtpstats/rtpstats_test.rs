@@ -5,7 +5,7 @@
 // `Test_RTPStatsSender_ProcessedReceptionReportsLog` zapcore's map encoder is the `Debug` text
 // of the logger: the reports are read back from it in order. The tests upstream has before
 // these two (from livekit/livekit#5220, not taken) are not here. Has upstream's fixes after
-// v1.13.11: e55b16039 (livekit/livekit#5238).
+// v1.13.11: e55b16039 (livekit/livekit#5238), 042900449 (livekit/livekit#5335).
 
 use std::cell::Cell;
 
@@ -585,4 +585,20 @@ fn test_rtp_stats_sender_processed_reception_reports_log() {
         }
         r.stop();
     }
+}
+
+// Upstream's `Test_RTPStatsSender_Seed`, which comes before this test, is from
+// livekit/livekit#5220, not taken (see the header).
+#[test]
+fn test_sender_metadata_uses_unsigned_sequence_slots() {
+    let r = RtpStatsSender::new(RtpStatsParams::default(), 256);
+    let esn = (1u64 << 63) + 3;
+    // require.NotPanics: a panic fails the test
+    let mut s = r.lock.write();
+    s.set_sn_info(esn, esn, 100, 12, 88, true, false);
+    assert_eq!(3, s.get_sn_info_out_of_order_slot(esn, esn));
+    assert!(!s.is_sn_info_lost(esn, esn));
+    assert_eq!(1u64, s.get_interval_stats(esn, esn + 1, esn).packets);
+    s.clear_sn_infos(esn, esn + 1);
+    assert!(s.is_sn_info_lost(esn, esn));
 }
