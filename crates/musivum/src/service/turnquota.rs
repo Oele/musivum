@@ -4,7 +4,8 @@
 // and keeps a `Weak` of itself for its reclaim timers; a slot is an `Arc` (its identity is what
 // `reclaimPending` compares). `reservationTTL` can be set before the quota is used (the tests
 // do), behind a lock. `OnCreated` and `OnDeleted` take the arguments pion's event handler
-// hands them (the addresses as `Option`s, as they may be nil there).
+// hands them (the addresses as `Option`s, as they may be nil there). Has upstream's fixes after
+// v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -37,8 +38,11 @@ const DEFAULT_TURN_RESERVATION_TTL: Duration = Duration::from_secs(30);
 // Slots are reserved in Allow (which Pion calls before creating an allocation)
 // and released in OnDeleted, all under a single lock, so a burst of concurrent
 // Allocate requests cannot race past the limit. Reservations are keyed by the
-// client source address so that Allocate retransmissions from the same 5-tuple
-// are idempotent rather than double-counted.
+// client source address. Pion handles Allocate retransmissions for an existing
+// allocation before invoking the quota handler. A second reservation at an
+// occupied source is rejected: the quota callback does not expose the server's
+// destination address, so treating it as a retry would collapse distinct TLS
+// allocations to different local addresses into a single slot.
 //
 // A reservation starts out pending and is confirmed in OnCreated. Pion emits no
 // event when an Allocate passes the quota check but then fails to create a relay
@@ -91,8 +95,9 @@ impl TurnAllocationQuota {
             .get(user_id)
             .is_some_and(|slots| slots.contains_key(&key))
         {
-            // already reserved for this 5-tuple (retransmit / create race) - idempotent
-            return true;
+            // A retransmission of a completed allocation is handled by Pion before
+            // this callback. The same source may instead target another server IP.
+            return false;
         }
         if users.get(user_id).map_or(0, |slots| slots.len()) >= self.limit {
             infow!(

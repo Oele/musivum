@@ -1,13 +1,26 @@
 // Ported from LiveKit, pkg/service/turnquota_test.go at v1.13.11.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. BenchmarkTURNAllocationQuota_Allow is left out.
+// TestTURNQuotaRetransmissionHandledBeforeAdmission has its server on port 39566, its client
+// (the TURN tests' `TestClient`, which sends a request again after `rto` as pion's client
+// does) on 39567, and its relays on 39545..=39559, taking turns on that range
+// (`testutils::lock_fixed_turn_ports`), in place of ephemeral ports. Has upstream's fixes after
+// v1.13.11: 042900449 (livekit/livekit#5335).
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use super::*;
+use crate::go::atomic;
 use crate::service::LIVEKIT_REALM;
 use crate::testutils::eventually_async;
+use crate::webrtc::stun::message::{CLASS_SUCCESS_RESPONSE, METHOD_ALLOCATE, Message, MessageType};
+use crate::webrtc::turn::net::{self, BoxFuture, PacketConn};
+use crate::webrtc::turn::testclient::TestClient;
+use crate::webrtc::turn::{
+    self, PacketConnConfig, RelayAddressGeneratorPortRange, RequestAttributes, ServerConfig,
+};
 
 pub(crate) fn udp_addr(port: u16) -> Option<Addr> {
     Some(Addr::Udp(SocketAddr::new(
@@ -59,14 +72,17 @@ async fn test_turn_allocation_quota_release_frees_slot() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_turn_allocation_quota_retransmit_is_idempotent() {
+async fn test_turn_allocation_quota_rejects_reused_source_reservation() {
     let q = new_turn_allocation_quota(1);
 
     let addr = udp_addr(5000);
-    // same 5-tuple retried multiple times must consume only one slot
+    // The callback lacks the destination address. A reused source must not
+    // acquire a second allocation (including while the first is pending).
+    // Pion handles legitimate Allocate retransmits before invoking Allow.
     assert!(q.allow("A", LIVEKIT_REALM, addr));
-    assert!(q.allow("A", LIVEKIT_REALM, addr));
-    assert!(q.allow("A", LIVEKIT_REALM, addr));
+    assert!(!q.allow("A", LIVEKIT_REALM, addr));
+    q.on_created(addr, None, "udp", "A", LIVEKIT_REALM, None, 0);
+    assert!(!q.allow("A", LIVEKIT_REALM, addr));
 
     // a different 5-tuple is still over quota
     assert!(!q.allow("A", LIVEKIT_REALM, udp_addr(5001)));
@@ -212,3 +228,93 @@ fn test_turn_allocation_quota_src_addr_key_distinguishes_network() {
 }
 
 // Not here: BenchmarkTURNAllocationQuota_Allow (a benchmark).
+
+struct DropFirstTurnAllocateResponse {
+    packet_conn: Arc<dyn PacketConn>,
+    dropped: atomic::Bool,
+}
+
+impl PacketConn for DropFirstTurnAllocateResponse {
+    fn read_from<'a>(&'a self, p: &'a mut [u8]) -> BoxFuture<'a, io::Result<(usize, Addr)>> {
+        self.packet_conn.read_from(p)
+    }
+
+    fn write_to<'a>(&'a self, p: &'a [u8], addr: Addr) -> BoxFuture<'a, io::Result<usize>> {
+        let mut msg = Message::new();
+        msg.raw = p.to_vec();
+        if msg.decode().is_ok()
+            && msg.typ == MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE)
+            && self.dropped.cas(false, true)
+        {
+            return Box::pin(async move { Ok(p.len()) });
+        }
+        self.packet_conn.write_to(p, addr)
+    }
+
+    fn close(&self) -> io::Result<()> {
+        self.packet_conn.close()
+    }
+
+    fn local_addr(&self) -> Addr {
+        self.packet_conn.local_addr()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_turn_quota_retransmission_handled_before_admission() {
+    let _ports = crate::testutils::lock_fixed_turn_ports().await;
+    let conn = Arc::new(DropFirstTurnAllocateResponse {
+        packet_conn: net::listen_packet("udp4", "127.0.0.1:39566").unwrap(),
+        dropped: atomic::Bool::new(false),
+    });
+    let q = new_turn_allocation_quota(1);
+    let checks = Arc::new(AtomicI32::new(0));
+    let server = turn::Server::new(ServerConfig {
+        realm: LIVEKIT_REALM.to_string(),
+        auth_handler: Some(Arc::new(|ra: &RequestAttributes| {
+            (
+                "user".to_string(),
+                turn::generate_auth_key(&ra.username, LIVEKIT_REALM, "secret"),
+                true,
+            )
+        })),
+        quota_handler: Some({
+            let (q, checks) = (q.clone(), checks.clone());
+            Arc::new(move |user: &str, realm: &str, src: Addr| {
+                checks.fetch_add(1, Ordering::SeqCst);
+                q.allow(user, realm, Some(src))
+            })
+        }),
+        event_handler: q.event_handler(),
+        packet_conn_configs: vec![PacketConnConfig {
+            packet_conn: Some(conn.clone()),
+            relay_address_generator: Some(Arc::new(RelayAddressGeneratorPortRange {
+                relay_address: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                address: "127.0.0.1".to_string(),
+                min_port: 39545,
+                max_port: 39559,
+                ..Default::default()
+            })),
+            permission_handler: None,
+        }],
+        ..Default::default()
+    })
+    .unwrap();
+    let mut client = TestClient::udp_on(
+        "127.0.0.1:39567".parse().unwrap(),
+        conn.local_addr().socket_addr(),
+        "user",
+        "secret",
+    )
+    .await;
+    client.rto = Some(std::time::Duration::from_millis(20));
+    client.allocate().await.unwrap();
+    assert!(conn.dropped.load());
+    assert_eq!(
+        1,
+        checks.load(Ordering::SeqCst),
+        "cached Allocate retry must bypass quota admission"
+    );
+
+    let _ = server.close();
+}

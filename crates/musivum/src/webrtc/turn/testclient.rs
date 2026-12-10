@@ -1,7 +1,8 @@
 //! A TURN client for the tests of the server: what of pion/turn's client (`client.go`,
 //! `internal/client`) the tests use, written for them over a UDP socket or a stream (TCP,
 //! TLS). It sends one request at a time and waits for its answer (no retransmissions: the
-//! tests run on the loopback interface); it authenticates as pion's client does (a request
+//! tests run on the loopback interface; a test that needs them sets `rto`, after which a
+//! request without an answer is sent again); it authenticates as pion's client does (a request
 //! without credentials, then again with the nonce and realm of the 401), and makes a
 //! permission before it relays to a peer, with Send indications (pion's client binds a channel
 //! as well, which the tests that need one do themselves).
@@ -62,6 +63,8 @@ pub(crate) struct TestClient {
     nonce: String,
     pending: VecDeque<Incoming>,
     permissions: HashSet<IpAddr>,
+    /// pion's `RTO`: if set, a request is sent again each time this passes without its answer.
+    pub rto: Option<Duration>,
 }
 
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
@@ -140,6 +143,7 @@ impl TestClient {
             nonce: String::new(),
             pending: VecDeque::new(),
             permissions: HashSet::new(),
+            rto: None,
         }
     }
 
@@ -214,9 +218,24 @@ impl TestClient {
         let msg = proto::build(setters).map_err(|e| e.to_string())?;
         self.send(&msg.raw).await.map_err(|e| e.to_string())?;
         let deadline = tokio::time::Instant::now() + TIMEOUT;
+        let mut retransmit_at = self.rto.map(|rto| tokio::time::Instant::now() + rto);
         loop {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let b = self.recv_raw(left).await.map_err(|e| e.to_string())?;
+            let now = tokio::time::Instant::now();
+            let mut left = deadline.saturating_duration_since(now);
+            if let Some(at) = retransmit_at {
+                left = left.min(at.saturating_duration_since(now));
+            }
+            let b = match self.recv_raw(left).await {
+                Err(e) if e.kind() == io::ErrorKind::TimedOut && retransmit_at.is_some() => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(e.to_string());
+                    }
+                    self.send(&msg.raw).await.map_err(|e| e.to_string())?;
+                    retransmit_at = self.rto.map(|rto| tokio::time::Instant::now() + rto);
+                    continue;
+                }
+                b => b.map_err(|e| e.to_string())?,
+            };
             match TestClient::parse(b) {
                 Incoming::Stun(m) if m.transaction_id == msg.transaction_id => return Ok(m),
                 other => self.pending.push_back(other),
