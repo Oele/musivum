@@ -546,6 +546,42 @@ fn test_turn_permission_budget_replacement_before_delete() {
     assert!(q.mu.lock().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_turn_quota_principal_stable_and_scoped() {
+    let principal_of = |api_key: &str, room: &str, identity: &str| {
+        turn_quota_principal(
+            api_key,
+            &livekit::RoomName::new(room),
+            &livekit::ParticipantIdentity::new(identity),
+        )
+    };
+    let principal = principal_of(TURN_TEST_API_KEY, "room", "alice");
+    assert_eq!(principal, principal_of(TURN_TEST_API_KEY, "room", "alice"));
+    assert_ne!(principal, principal_of("other-key", "room", "alice"));
+    assert_ne!(
+        principal,
+        principal_of(TURN_TEST_API_KEY, "other-room", "alice")
+    );
+    assert_ne!(principal, principal_of(TURN_TEST_API_KEY, "room", "bob"));
+    assert_ne!(
+        principal_of(TURN_TEST_API_KEY, "a", "bc"),
+        principal_of(TURN_TEST_API_KEY, "ab", "c")
+    );
+    let h = new_test_turn_auth_handler();
+    let (username, _) = must_auth_creds(&h, &principal, 300);
+    let (user_id, _, ok) = h.handle_auth(&request(&username, METHOD_ALLOCATE));
+    assert!(ok);
+    assert_eq!(principal.as_str(), user_id);
+    let q = new_turn_allocation_quota(1);
+    assert!(q.allow(&user_id, LIVEKIT_REALM, udp_addr(5000)));
+    // A fresh credential after rejoin resolves to the same quota principal.
+    let (second_username, _) =
+        must_auth_creds(&h, &principal_of(TURN_TEST_API_KEY, "room", "alice"), 300);
+    let (second_id, _, ok) = h.handle_auth(&request(&second_username, METHOD_ALLOCATE));
+    assert!(ok);
+    assert!(!q.allow(&second_id, LIVEKIT_REALM, udp_addr(5001)));
+}
+
 // New: the TURN/TLS certificate is read again when its files change (`ReloadingCert`).
 
 // A directory of its own for a test's certificate files, removed when it goes.

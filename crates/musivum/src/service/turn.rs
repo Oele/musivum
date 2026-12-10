@@ -499,6 +499,29 @@ pub fn new_turn_auth_handler(key_provider: Arc<dyn KeyProvider>) -> Arc<TurnAuth
     Arc::new(TurnAuthHandler { key_provider })
 }
 
+// turnQuotaPrincipal is stable across reconnects and new participant SIDs. The
+// credential remains an opaque signed three-field username, so existing TURN
+// nodes can authenticate it without a protocol migration. Length prefixes keep
+// different room/identity tuples distinct even if they contain separators.
+// Until the room manager signs it into the credentials (`roommanager.rs`), only the tests
+// call it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn turn_quota_principal(
+    api_key: &str,
+    room: &livekit::RoomName,
+    identity: &livekit::ParticipantIdentity,
+) -> livekit::ParticipantId {
+    let (room, identity) = (room.as_str(), identity.as_str());
+    let input = format!(
+        "{}:{api_key}{}:{room}{}:{identity}",
+        api_key.len(),
+        room.len(),
+        identity.len()
+    );
+    let digest = Sha256::digest(input.as_bytes());
+    livekit::ParticipantId::new(&format!("TQ_{}", base62::encode_to_string(&digest)))
+}
+
 // strconv.ParseInt(s, 10, 64), as its error says
 fn parse_int(s: &str) -> Result<i64, Error> {
     let valid = {
