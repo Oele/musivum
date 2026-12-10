@@ -3127,7 +3127,7 @@ impl ParticipantImpl {
         {
             // `p.disconnectedAt.Store(...)`: read only by the observability reporter
             prometheus::record_session_duration(
-                self.protocol_version().0 as i64,
+                &self.protocol_version().metric_label(),
                 time::since(*self.last_active_at.lock()),
             );
         }
@@ -3562,7 +3562,7 @@ impl ParticipantImpl {
 
         if !self.session_start_recorded.swap(true) {
             prometheus::record_session_start_time(
-                self.protocol_version().0 as i64,
+                &self.protocol_version().metric_label(),
                 self.params.enable_warp,
                 self.client_sdk(),
                 time::since(self.params.session_start_time),

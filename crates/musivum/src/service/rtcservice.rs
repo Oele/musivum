@@ -740,7 +740,8 @@ impl RtcUpgrade {
 
                 prometheus::increment_participant_join(1);
                 log.update(|f| f.join_duration = time::since(log.started_at));
-                // prometheus.RecordSessionJoinLatency(int(pi.Client.GetProtocol()), joinDuration):
+                // prometheus.RecordSessionJoinLatency(
+                //     types.ProtocolVersion(pi.Client.GetProtocol()).MetricLabel(), joinDuration):
                 // not ported yet
 
                 debugw!(

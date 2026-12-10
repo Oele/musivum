@@ -7,13 +7,25 @@
 // upstream has it after v1.13.11 since 0d762b4 (livekit/livekit#5122), which tells clients
 // that they can stop transceivers (transportmanager.rs finds the m-section that recycles one).
 // The test at the end is new: the original has none.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProtocolVersion(pub i32);
 
 pub const CURRENT_PROTOCOL: i32 = 19;
 
+// MaxProtocolVersion bounds client-sent protocol versions in metric labels.
+// Versions below it pass through, including ones newer than this server.
+pub const MAX_PROTOCOL_VERSION: i32 = CURRENT_PROTOCOL + 32;
+
 impl ProtocolVersion {
+    pub fn metric_label(self) -> String {
+        if self.0 < 0 || self.0 >= MAX_PROTOCOL_VERSION {
+            return "unknown".to_string();
+        }
+        self.0.to_string()
+    }
+
     pub fn supports_packed_stream_id(self) -> bool {
         self.0 > 0
     }
@@ -226,3 +238,7 @@ mod tests {
         assert!(!ProtocolVersion::default().supports_protobuf());
     }
 }
+
+#[cfg(test)]
+#[path = "protocol_version_test.rs"]
+mod protocol_version_test;

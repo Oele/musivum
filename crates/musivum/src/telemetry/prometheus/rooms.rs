@@ -6,12 +6,15 @@
 // labels `node_id` and `node_type` are left to whoever serves the metrics. The labels of
 // `promPubSubTime` are written out, where the original appends to `promStreamLabels` of
 // `packets.go`. A count of cancels that is negative panics as the original's counter does.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for
+// `RecordSessionJoinLatency`, which is not ported.
 
 use std::collections::HashMap;
 
 use super::{Counter, Gauge, Histogram, MetricFamily, MetricVec};
 use crate::go::atomic;
 use crate::go::time::{self, Duration, MILLISECOND, Time};
+use crate::limits;
 use crate::protocol::livekit;
 
 // read by the node's statistics upstream (`node.go`)
@@ -207,6 +210,13 @@ pub fn record_peer_connection_state(transport: livekit::SignalTarget, state: &st
         .inc();
 }
 
+fn subscribe_count_label(count: i64) -> String {
+    if count >= limits::MAX_SUBSCRIBE_COUNT_LABEL as i64 {
+        return limits::MAX_SUBSCRIBE_COUNT_LABEL.to_string() + "+";
+    }
+    count.max(0).to_string()
+}
+
 pub fn record_subscribe_time(
     country: &str,
     source: livekit::TrackSource,
@@ -267,7 +277,7 @@ fn record_pub_sub_stream_start_time(
             country,
             sdk.as_str_name(),
             kind.as_str_name(),
-            &count.to_string(),
+            &subscribe_count_label(count),
         ])
         .observe(d.milliseconds() as f64);
 }
@@ -403,24 +413,20 @@ pub fn record_publish_time(
 }
 
 pub fn record_session_start_time(
-    protocol_version: i64,
+    protocol_version: &str,
     warp: bool,
     sdk: livekit::client_info::Sdk,
     d: Duration,
 ) {
-    // strconv.Itoa(protocolVersion), strconv.FormatBool(warp), sdk.String()
+    // protocolVersion, strconv.FormatBool(warp), sdk.String()
     PROM_SESSION_START_TIME
-        .with_label_values([
-            &protocol_version.to_string(),
-            &warp.to_string(),
-            sdk.as_str_name(),
-        ])
+        .with_label_values([protocol_version, &warp.to_string(), sdk.as_str_name()])
         .observe(d.milliseconds() as f64);
 }
 
-pub fn record_session_duration(protocol_version: i64, d: Duration) {
+pub fn record_session_duration(protocol_version: &str, d: Duration) {
     PROM_SESSION_DURATION
-        .with_label_values([&protocol_version.to_string()])
+        .with_label_values([protocol_version])
         .observe(d.milliseconds() as f64);
 }
 
@@ -627,13 +633,13 @@ mod tests {
         record_track_publish_cancels("a kind of this test", 2);
         // 150 ms: above 138.9..., not above 193.0...
         record_session_start_time(
-            9999,
+            "9999",
             false,
             livekit::client_info::Sdk::Go,
             Duration::from_millis(150),
         );
         // an hour: above 2639086.1..., not above 6164644.3...
-        record_session_duration(9999, Duration::from_secs(3600));
+        record_session_duration("9999", Duration::from_secs(3600));
 
         let after_publish = publish();
         assert_eq!(
@@ -738,6 +744,32 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(before, gauge_value(&PROM_TRACK_PACKET_TRAILER_CURRENT));
+    }
+
+    // Upstream's test of rooms_test.go after v1.13.11 (042900449, livekit/livekit#5335).
+    #[test]
+    fn test_client_metric_label_domains() {
+        let labels = |count: &str| {
+            PROM_PUB_SUB_TIME
+                .with_label_values(["subscribe", "CAMERA", "VIDEO", "", "JS", "STANDARD", count])
+                .snapshot()
+                .count
+        };
+        let before = labels("100+");
+        for count in [100, 1 << 30] {
+            record_subscribe_time(
+                "",
+                livekit::TrackSource::Camera,
+                livekit::TrackType::Video,
+                Duration::ZERO,
+                livekit::client_info::Sdk::Js,
+                livekit::participant_info::Kind::Standard,
+                count,
+            );
+        }
+        assert_eq!(before + 2, labels("100+"));
+        assert_eq!("99", subscribe_count_label(99));
+        assert_eq!("0", subscribe_count_label(-1));
     }
 
     // New for musivum: the counters of participants, tracks and subscriptions.
