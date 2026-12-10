@@ -9,8 +9,9 @@
 // `UnlockRoom`, is a flag with a condition variable, since a Rust mutex's guard cannot be
 // held from one call to the next. The methods are in three blocks, one per trait they belong
 // to, each in the original's order.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use parking_lot::{Condvar, Mutex, RwLock};
@@ -161,10 +162,16 @@ impl ServiceStore for LocalStore {
         &self,
         room_names: Option<&[livekit::RoomName]>,
     ) -> Result<Vec<livekit::Room>, Error> {
+        let names: HashSet<&str> = room_names
+            .unwrap_or_default()
+            .iter()
+            .map(|name| name.as_str())
+            .collect();
         let inner = self.lock.read();
         let mut rooms = Vec::with_capacity(inner.rooms.len());
         for r in inner.rooms.values() {
-            if room_names.is_none_or(|names| names.iter().any(|n| n.as_str() == r.name)) {
+            let found = names.contains(r.name.as_str());
+            if room_names.is_none() || found {
                 rooms.push(r.clone());
             }
         }
