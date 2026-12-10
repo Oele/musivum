@@ -1294,18 +1294,23 @@ impl BufferBase {
         Ok(ext_sequence_number)
     }
 
-    fn update_nack_state(&mut self, sequence_number: u16, flow_state: rtpstats::RtpFlowState) {
+    pub(super) fn update_nack_state(
+        &mut self,
+        sequence_number: u16,
+        flow_state: rtpstats::RtpFlowState,
+    ) {
         let Some(nacker) = self.nacker.as_mut() else {
             return;
         };
 
         nacker.remove(sequence_number);
 
-        let mut lost = flow_state.loss_start_inclusive;
-        while lost != flow_state.loss_end_exclusive {
-            nacker.push(lost as u16);
-            lost = lost.wrapping_add(1);
-        }
+        nacker.push_range(
+            flow_state.loss_end_exclusive as u16,
+            flow_state
+                .loss_end_exclusive
+                .wrapping_sub(flow_state.loss_start_inclusive),
+        );
     }
 
     fn update_oob_nack_state(&mut self, sequence_number: u16, arrival_time: i64, size: usize) {
@@ -1327,11 +1332,12 @@ impl BufferBase {
 
         nacker.remove(sequence_number);
 
-        let mut lost = fs_lite.loss_start_inclusive;
-        while lost != fs_lite.loss_end_exclusive {
-            nacker.push(lost as u16);
-            lost = lost.wrapping_add(1);
-        }
+        nacker.push_range(
+            fs_lite.loss_end_exclusive as u16,
+            fs_lite
+                .loss_end_exclusive
+                .wrapping_sub(fs_lite.loss_start_inclusive),
+        );
     }
 
     fn process_audio_ssrc_level_header_extension(&self, p: &rtp::Packet, arrival_time: i64) {

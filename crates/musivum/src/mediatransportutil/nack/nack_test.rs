@@ -1,7 +1,8 @@
 // Ported from LiveKit's mediatransportutil, pkg/nack/nack_test.go at
 // v0.0.0-20261014192331-dd8e31a0adc0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust.
+// Changes: translated from Go to Rust. The last test is from v0.0.0-20261116220501-6af81419a977,
+// with `PushRange`.
 
 use super::*;
 
@@ -148,6 +149,61 @@ fn test_nack_queue_remove() {
                 new_sn.push(nack.seq_num);
             }
             assert_eq!(tt.want, new_sn, "{}", tt.name);
+        }
+    }
+}
+
+#[test]
+fn test_nack_queue_push_range() {
+    let mut small = NACK_QUEUE_PARAMS_DEFAULT;
+    small.max_nacks = 3;
+
+    struct Test {
+        name: &'static str,
+        params: NackQueueParams,
+        end: u16,
+        count: u64,
+        want: Vec<u16>,
+    }
+    let tests = [
+        Test {
+            name: "empty range",
+            params: NACK_QUEUE_PARAMS_DEFAULT,
+            end: 10,
+            count: 0,
+            want: vec![],
+        },
+        Test {
+            name: "short range",
+            params: NACK_QUEUE_PARAMS_DEFAULT,
+            end: 10,
+            count: 3,
+            want: vec![7, 8, 9],
+        },
+        Test {
+            name: "range wraps",
+            params: NACK_QUEUE_PARAMS_DEFAULT,
+            end: 2,
+            count: 4,
+            want: vec![65534, 65535, 0, 1],
+        },
+        Test {
+            name: "gap larger than queue",
+            params: small,
+            end: 100,
+            count: 1 << 40,
+            want: vec![97, 98, 99],
+        },
+    ];
+    for tt in tests {
+        let queues: [Box<dyn NackQueueInterface>; 2] = [
+            Box::new(NackQueue::new(tt.params)),
+            Box::new(NackQueueSafe::new(tt.params)),
+        ];
+        for mut n in queues {
+            n.push_range(tt.end, tt.count);
+            let got: Vec<u16> = n.nacks().iter().map(|nack| nack.seq_num).collect();
+            assert_eq!(tt.want, got, "{}", tt.name);
         }
     }
 }

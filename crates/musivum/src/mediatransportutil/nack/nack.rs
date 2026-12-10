@@ -9,6 +9,8 @@
 // queue's own slice; `NackQueueSafe` has its methods on `&self` under its lock and the trait's
 // on top of those; the queue is full at `params.max_nacks`, which is what the capacity of the
 // original's slice is throughout; a nack shares the queue's `NackParams` through an `Arc`.
+// Has mediatransportutil's `PushRange`, from v0.0.0-20261116220501-6af81419a977, the version
+// LiveKit's main uses after v1.13.11 (livekit/livekit#5335 calls it).
 
 use std::sync::Arc;
 
@@ -31,6 +33,7 @@ pub trait NackQueueInterface: Send + Sync {
     fn set_rtt(&mut self, rtt: u32);
     fn remove(&mut self, sn: u16);
     fn push(&mut self, sn: u16);
+    fn push_range(&mut self, end: u16, count: u64);
     fn pairs(&mut self) -> (Vec<NackPair>, usize);
     fn nacks(&self) -> Vec<Nack>; // for testing only
 }
@@ -106,6 +109,17 @@ impl NackQueueInterface for NackQueue {
         }
 
         self.nacks.push(Nack::new(self.nack_params.clone(), sn));
+    }
+
+    // PushRange pushes the count sequence numbers that come before end.
+    // Only the newest entries that fit in the queue are pushed.
+    fn push_range(&mut self, end: u16, count: u64) {
+        let count = count.min(self.params.max_nacks as u64);
+        let mut i = count;
+        while i > 0 {
+            self.push(end.wrapping_sub(i as u16));
+            i -= 1;
+        }
     }
 
     fn pairs(&mut self) -> (Vec<NackPair>, usize) {
@@ -203,6 +217,11 @@ impl NackQueueSafe {
         n.push(sn);
     }
 
+    pub fn push_range(&self, end: u16, count: u64) {
+        let mut n = self.lock.lock();
+        n.push_range(end, count);
+    }
+
     pub fn pairs(&self) -> (Vec<NackPair>, usize) {
         let mut n = self.lock.lock();
         n.pairs()
@@ -226,6 +245,10 @@ impl NackQueueInterface for NackQueueSafe {
 
     fn push(&mut self, sn: u16) {
         NackQueueSafe::push(self, sn)
+    }
+
+    fn push_range(&mut self, end: u16, count: u64) {
+        NackQueueSafe::push_range(self, end, count)
     }
 
     fn pairs(&mut self) -> (Vec<NackPair>, usize) {

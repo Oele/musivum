@@ -1308,6 +1308,31 @@ fn test_temporal_layer_fps_rejects_negative_spatial() {
 }
 
 #[test]
+fn test_nack_gap_only_pushes_retained_packets() {
+    for gap in [0u64, 1, 50, 100, 32767, 65535, 1 << 40] {
+        let b = Buffer::new(123, 1, 1);
+        let mut lock = b.lock.write();
+        lock.buffer_base.nacker = Some(Box::new(nack::NackQueue::new(
+            nack::NACK_QUEUE_PARAMS_DEFAULT,
+        )));
+        let end: u64 = 1 << 50;
+        lock.buffer_base.update_nack_state(
+            end as u16,
+            crate::sfu::rtpstats::RtpFlowState {
+                loss_start_inclusive: end - gap,
+                loss_end_exclusive: end,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            gap.min(nack::NACK_QUEUE_PARAMS_DEFAULT.max_nacks as u64) as usize,
+            lock.buffer_base.nacker.as_ref().unwrap().nacks().len(),
+            "gap {gap}"
+        );
+    }
+}
+
+#[test]
 fn test_vp9_packet_rejects_empty_frame_payload() {
     let b = Buffer::new(123, 1, 1);
     let mut lock = b.lock.write();
