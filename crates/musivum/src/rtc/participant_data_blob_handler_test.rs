@@ -9,9 +9,16 @@
 // client info, and for the reasons the tests send). The participant handed to the listener
 // is a fake that stands for the test's participant; "the listener was given `p`" is that
 // fake. `genericKey` of participant_data_blob_test.go is written out again here. The
-// subtests are blocks that carry their names in the messages of their assertions.
+// subtests are blocks that carry their names in the messages of their assertions. The test
+// participant has grants of its own, which `set_permission` changes as the participant's
+// `SetPermission` does. `TestDataBlobUnknownFields` sets unknown fields on the messages it
+// hands in; prost's messages have none to set, so the test decodes requests that carry
+// them, as the signal connection decodes what a client sends.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
+
+use parking_lot::RwLock;
 
 use super::*;
 use crate::protocol::livekit::signal_response;
@@ -43,6 +50,7 @@ struct TestParticipant {
     signalling: Arc<Signalling>,
     // `p` as the listener is handed it
     me: Arc<FakeLocalParticipant>,
+    grants: RwLock<Arc<auth::ClaimGrants>>,
 }
 
 impl TestParticipant {
@@ -55,6 +63,15 @@ impl TestParticipant {
 
     fn is(&self, p: &Arc<dyn LocalParticipant>) -> bool {
         std::ptr::addr_eq(Arc::as_ptr(p), Arc::as_ptr(&self.me))
+    }
+
+    // `p.SetPermission(permission)`, for what it does to the grants
+    fn set_permission(&self, permission: &livekit::ParticipantPermission) {
+        let mut grants = (**self.grants.read()).clone();
+        if let Some(video) = grants.video.as_mut() {
+            video.update_from_permission(Some(permission));
+        }
+        *self.grants.write() = Arc::new(grants);
     }
 }
 
@@ -69,6 +86,10 @@ impl ParticipantDataBlobHandler for TestParticipant {
 
     fn limit_config(&self) -> &config::LimitConfig {
         &self.params.limit_config
+    }
+
+    fn claim_grants(&self) -> Arc<auth::ClaimGrants> {
+        self.grants.read().clone()
     }
 
     fn pub_logger(&self) -> &Logger {
@@ -123,7 +144,7 @@ fn new_participant_with_data_blob(
     max_key_length: i64,
     max_size: u32,
 ) -> TestParticipant {
-    TestParticipant {
+    let p = TestParticipant {
         params: TestParticipantParams {
             enable_participant_data_blob: enabled,
             limit_config: config::LimitConfig {
@@ -142,7 +163,17 @@ fn new_participant_with_data_blob(
             logger: logger::get_logger(),
         }),
         me: Arc::new(FakeLocalParticipant::default()),
-    }
+        // as `newParticipantForTest` makes them
+        grants: RwLock::new(Arc::new(auth::ClaimGrants {
+            video: Some(auth::VideoGrant::default()),
+            ..Default::default()
+        })),
+    };
+    p.set_permission(&livekit::ParticipantPermission {
+        can_update_metadata: true,
+        ..Default::default()
+    });
+    p
 }
 
 // What a response of the sink's write `idx` carries.
@@ -495,4 +526,76 @@ fn test_process_get_data_blob_request() {
         assert_eq!(42, response.request_id, "{name}");
         assert_eq!(Some(blob), response.blob, "{name}");
     }
+}
+
+#[test]
+fn test_data_blob_requires_update_own_metadata() {
+    let p = new_participant_with_data_blob(true, 256, 32);
+    p.set_permission(&livekit::ParticipantPermission {
+        can_update_metadata: false,
+        ..Default::default()
+    });
+    let sink = &p.params.sink;
+    let before = sink.write_message_call_count();
+    p.handle_store_data_blob_request(&livekit::StoreDataBlobRequest {
+        blob: Some(blob(Some(generic_key("key")), b"data")),
+        ..Default::default()
+    });
+    assert_eq!(
+        Reason::NotAllowed,
+        last_request_response(sink, before).reason()
+    );
+    assert!(p.get_data_blob(Some(&generic_key("key"))).is_none());
+}
+
+// A length-delimited field of the protobuf wire format: a message, bytes or a string.
+fn length_delimited(field: u32, value: &[u8]) -> Vec<u8> {
+    fn varint(mut v: u64, out: &mut Vec<u8>) {
+        while v >= 0x80 {
+            out.push((v as u8) | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+    let mut out = Vec::new();
+    varint((u64::from(field) << 3) | 2, &mut out);
+    varint(value.len() as u64, &mut out);
+    out.extend_from_slice(value);
+    out
+}
+
+#[test]
+fn test_data_blob_unknown_fields() {
+    use musivum_protocol::Message as _;
+
+    let p = new_participant_with_data_blob(true, 256, 32);
+    // `protowire.AppendBytes(protowire.AppendTag(nil, 100, protowire.BytesType), make([]byte, 64*1024))`
+    let unknown = length_delimited(100, &vec![0u8; 64 * 1024]);
+    let mut key = generic_key("key").encode_to_vec();
+    key.extend_from_slice(&unknown);
+    let mut data_blob = length_delimited(1, &key);
+    data_blob.extend(length_delimited(2, b"payload"));
+    data_blob.extend_from_slice(&unknown);
+    let req = livekit::StoreDataBlobRequest::decode(length_delimited(2, &data_blob).as_slice())
+        .expect("a request with unknown fields decodes");
+    p.handle_store_data_blob_request(&req);
+    let stored = p
+        .get_data_blob(Some(&generic_key("key")))
+        .expect("the blob is stored");
+    let plain = blob(Some(generic_key("key")), b"payload");
+    assert_eq!(plain, *stored);
+    assert_eq!(plain.encoded_len(), stored.encoded_len());
+
+    // unknown fields on the lookup key are dropped before the request is dispatched
+    let listener = &p.params.participant_listener;
+    let req = livekit::GetDataBlobRequest::decode(length_delimited(3, &key).as_slice())
+        .expect("a request with unknown fields decodes");
+    p.handle_get_data_blob_request(&req);
+    assert_eq!(1, listener.on_get_data_blob_call_count());
+    let (_, get_request) = listener.on_get_data_blob_args_for_call(0);
+    assert_eq!(Some(generic_key("key")), get_request.key);
+    assert_eq!(
+        generic_key("key").encoded_len(),
+        get_request.key.unwrap().encoded_len()
+    );
 }

@@ -7325,6 +7325,10 @@ impl ParticipantDataBlobHandler for ParticipantImpl {
         &self.params.limit_config
     }
 
+    fn claim_grants(&self) -> Arc<auth::ClaimGrants> {
+        ParticipantImpl::claim_grants(self)
+    }
+
     fn pub_logger(&self) -> &Logger {
         &self.pub_logger
     }

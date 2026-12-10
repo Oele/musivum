@@ -11,11 +11,16 @@
 // The blob of a request is stored as a copy in an `Arc` (`add_data_blob` takes the message
 // by reference, as `types::LocalParticipant` has it), where the original stores the pointer
 // it was given. The errors of the responses are dropped, as upstream. A request is logged
-// by its `Debug`, where the original logs it through `logger.Proto`.
+// by its `Debug`, where the original logs it through `logger.Proto`. `discardUnknownFields`
+// has no counterpart: prost keeps no unknown fields of a message it decodes, so a blob or key
+// that a client sends never has any here. A participant without a `VideoGrant`, a nil
+// dereference upstream, may not store a blob.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
 use crate::config;
+use crate::protocol::auth;
 use crate::protocol::livekit;
 use crate::protocol::logger::Logger;
 use crate::rtc::Error;
@@ -34,6 +39,8 @@ pub trait ParticipantDataBlobHandler: Send + Sync {
     fn enable_participant_data_blob(&self) -> bool;
     /// `p.params.LimitConfig`.
     fn limit_config(&self) -> &config::LimitConfig;
+    /// `p.ClaimGrants()`.
+    fn claim_grants(&self) -> Arc<auth::ClaimGrants>;
     /// `p.pubLogger`.
     fn pub_logger(&self) -> &Logger;
     /// `p.dataBlob`.
@@ -67,6 +74,21 @@ pub trait ParticipantDataBlobHandler: Send + Sync {
                 request_id: req.request_id,
                 reason: livekit::request_response::Reason::NotAllowed as i32,
                 message: "data blob not enabled".to_string(),
+                ..Default::default()
+            });
+            return;
+        }
+
+        if !self
+            .claim_grants()
+            .video
+            .as_ref()
+            .is_some_and(|video| video.get_can_update_own_metadata())
+        {
+            let _ = self.send_request_response(livekit::RequestResponse {
+                request_id: req.request_id,
+                reason: livekit::request_response::Reason::NotAllowed as i32,
+                message: "does not have permission to update own metadata".to_string(),
                 ..Default::default()
             });
             return;
