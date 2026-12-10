@@ -1,7 +1,8 @@
 // Ported from LiveKit, pkg/sfu/streamtracker/streamtracker_dd_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the test runs on the runtime as the tracker starts a
-// worker task; the statuses that the callbacks write are behind a lock.
+// worker task; the statuses that the callbacks write are behind a lock. Has upstream's fixes
+// after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -133,4 +134,45 @@ async fn test_stream_tracker_dd() {
 
     // defer ddTracker.Stop()
     dd_tracker.stop();
+}
+
+#[test]
+fn test_dependency_descriptor_counts_each_layer_once() {
+    // descriptor.Descriptor.FrameDependencies.DecodeTargetIndications, which is shared here
+    fn dtis(
+        descriptor: &mut buffer::ExtDependencyDescriptor,
+    ) -> &mut Vec<dd::DecodeTargetIndication> {
+        let descriptor = descriptor.descriptor.as_mut().unwrap();
+        let frame_dependencies = descriptor.frame_dependencies.as_mut().unwrap();
+        &mut Arc::make_mut(frame_dependencies).decode_target_indications
+    }
+
+    let s = StreamTrackerDependencyDescriptor::new(StreamTrackerParams {
+        logger: logger::get_logger(),
+        ..Default::default()
+    });
+    let mut descriptor = create_descriptor_dependency_for_targets(0, 1);
+    descriptor
+        .descriptor
+        .as_mut()
+        .unwrap()
+        .active_decode_targets_bitmask = None;
+    // a second decode target mapping to layer {0, 1}
+    descriptor
+        .decode_targets
+        .push(buffer::DependencyDescriptorDecodeTarget {
+            target: 2,
+            layer: buffer::VideoLayer {
+                spatial: 0,
+                temporal: 1,
+            },
+        });
+    dtis(&mut descriptor).push(dd::DecodeTargetIndication::Required);
+    s.observe(0, 1000, 1000, false, 0, Some(&descriptor));
+    assert_eq!(1000i64, s.inner.read().bytes_for_bitrate[0][0]);
+    assert_eq!(1000i64, s.inner.read().bytes_for_bitrate[0][1]);
+    dtis(&mut descriptor)[0] = dd::DecodeTargetIndication::NotPresent;
+    s.observe(0, 500, 500, false, 0, Some(&descriptor));
+    assert_eq!(1000i64, s.inner.read().bytes_for_bitrate[0][0]);
+    assert_eq!(1500i64, s.inner.read().bytes_for_bitrate[0][1]);
 }

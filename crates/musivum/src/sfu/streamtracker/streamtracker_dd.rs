@@ -9,7 +9,8 @@
 // and absent frame dependencies as no decode target indications, where the original would
 // dereference a nil pointer (its parser never leaves either nil); the layered wrapper holds
 // the tracker where the original embeds it, has the four methods of its own as upstream and
-// passes the rest of `StreamTrackerWorker` on to the tracker.
+// passes the rest of `StreamTrackerWorker` on to the tracker. Has upstream's fixes after
+// v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -246,6 +247,7 @@ impl StreamTrackerDependencyDescriptor {
                 None => &[],
             };
 
+            let mut counted = [[false; NUM_TEMPORAL_LAYERS]; NUM_SPATIAL_LAYERS];
             for dt in &dd_val.decode_targets {
                 if dtis.len() as i64 <= dt.target {
                     errorw!(
@@ -265,10 +267,12 @@ impl StreamTrackerDependencyDescriptor {
                 if (dt.layer.spatial as i64) < inner.bytes_for_bitrate.len() as i64
                     && (dt.layer.temporal as i64)
                         < inner.bytes_for_bitrate[dt.layer.spatial as usize].len() as i64
+                    && !counted[dt.layer.spatial as usize][dt.layer.temporal as usize]
                 {
                     let bytes_for_bitrate = &mut inner.bytes_for_bitrate[dt.layer.spatial as usize]
                         [dt.layer.temporal as usize];
                     *bytes_for_bitrate = bytes_for_bitrate.wrapping_add(pkt_size as i64);
+                    counted[dt.layer.spatial as usize][dt.layer.temporal as usize] = true;
                 }
             }
         }
