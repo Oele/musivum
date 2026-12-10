@@ -15,6 +15,7 @@
 // - The errors are those of the package (errors.rs): a Twirp error the original makes with
 //   `twirp.NewError` or `twirp.InvalidArgumentError` is `Error::Twirp`, an error of the clients
 //   is `Error::Psrpc`. `twirpAuthError` of auth.go is here.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ use super::{
 };
 use crate::config::{ApiConfig, LimitConfig};
 use crate::go::time::Duration;
+use crate::limits;
 use crate::protocol::livekit;
 use crate::protocol::utils as putils;
 use crate::routing::{
@@ -99,7 +101,19 @@ impl RoomService {
             )));
         }
 
+        if !self.limit_conf.check_agent_dispatch_count(req.agents.len()) {
+            return Err(Error::Twirp(invalid_argument_error(
+                "agents",
+                "too many agent dispatches",
+            )));
+        }
         for ad in &req.agents {
+            if ad.agent_name.len() > limits::MAX_IDENTIFIER_LENGTH {
+                return Err(Error::Twirp(invalid_argument_error(
+                    "agent_name",
+                    "agent name exceeds limit",
+                )));
+            }
             if !self.limit_conf.check_metadata_size(&ad.metadata) {
                 return Err(Error::Twirp(invalid_argument_error(
                     &Error::MetadataExceedsLimits.to_string(),

@@ -5,7 +5,9 @@
 // `newTestAgentDispatchService` are not ported: agents (agent_dispatch_service.go) are left out.
 // The service is made with a `FakeServiceStore` that is no `OSSServiceStore`, as upstream.
 // In `TestMetaDataLimits` the two services of the last part run in a fixed order (Go's map
-// gives them in any).
+// gives them in any). Of the last two tests, the first is upstream's after v1.13.11 and the
+// second is new.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -317,4 +319,59 @@ struct TestRoomService {
     allocator: Arc<FakeRoomAllocator>,
     store: Arc<FakeServiceStore>,
     participant_client: Arc<FakeTypedParticipantClient>,
+}
+
+#[test]
+fn test_create_room_rejects_excess_agent_dispatches() {
+    let limit_conf = crate::config::DEFAULT_CONFIG.limit.clone();
+    let svc = new_test_room_service(limit_conf.clone());
+    let ctx = with_grants_ctx(VideoGrant {
+        room_create: true,
+        ..Default::default()
+    });
+    let req = livekit::CreateRoomRequest {
+        name: "room".into(),
+        agents: vec![
+            livekit::RoomAgentDispatch::default();
+            limit_conf.max_agent_dispatches_per_room as usize + 1
+        ],
+        ..Default::default()
+    };
+    let err = svc.room_service.create_room(&ctx, &req).unwrap_err();
+    let Error::Twirp(twirp_err) = err else {
+        panic!("not a Twirp error: {err:?}");
+    };
+    assert_eq!(TwirpErrorCode::InvalidArgument, twirp_err.code());
+}
+
+// New for musivum: the name of an agent to dispatch is bounded too (upstream's after
+// v1.13.11, with the test above).
+#[test]
+fn test_create_room_rejects_long_agent_names() {
+    let svc = new_test_room_service(crate::config::DEFAULT_CONFIG.limit.clone());
+    let ctx = with_grants_ctx(VideoGrant {
+        room_create: true,
+        ..Default::default()
+    });
+    let req = |len: usize| livekit::CreateRoomRequest {
+        name: "room".into(),
+        agents: vec![livekit::RoomAgentDispatch {
+            agent_name: "a".repeat(len),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let err = svc
+        .room_service
+        .create_room(&ctx, &req(crate::limits::MAX_IDENTIFIER_LENGTH + 1))
+        .unwrap_err();
+    assert_eq!(
+        "twirp error invalid_argument: agent_name agent name exceeds limit",
+        err.to_string()
+    );
+    assert!(
+        svc.room_service
+            .create_room(&ctx, &req(crate::limits::MAX_IDENTIFIER_LENGTH))
+            .is_ok()
+    );
 }
