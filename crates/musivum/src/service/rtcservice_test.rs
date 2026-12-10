@@ -21,6 +21,7 @@ use std::io;
 use std::sync::Arc;
 
 use http::{HeaderMap, Request};
+use musivum_protocol::Message as _;
 use tokio::sync::mpsc;
 
 use super::*;
@@ -61,6 +62,41 @@ async fn test_rtc_validate_does_not_parse_multipart_bodies() {
         svc.validate_internal(&crate::protocol::logger::get_logger(), &req, true, true);
     assert!(err.is_err());
     assert_eq!(StatusCode::BAD_REQUEST, code);
+}
+
+// New for musivum: a join request over its decode budget (more fields than a field per 8
+// bytes of the header limit) is refused as one that does not decode (upstream's after
+// v1.13.11, 042900449, livekit/livekit#5335). It is compressed: a URL holds too few fields.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_request_over_its_decode_budget_is_refused() {
+    use std::io::Write as _;
+
+    use base64::Engine as _;
+
+    let join_request = |tracks: usize| {
+        let join = livekit::JoinRequest {
+            add_track_requests: vec![livekit::AddTrackRequest::default(); tracks],
+            ..Default::default()
+        };
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gz.write_all(&join.encode_to_vec()).unwrap();
+        let wrapped = livekit::WrappedJoinRequest {
+            compression: wrapped_join_request::Compression::Gzip as i32,
+            join_request: gz.finish().unwrap(),
+        };
+        let encoded = base64::engine::general_purpose::URL_SAFE.encode(wrapped.encode_to_vec());
+        ws_request(
+            &format!("/rtc/v1?join_request={encoded}"),
+            Some(grants("alice")),
+        )
+    };
+    let (svc, _) = setup();
+    let logger = crate::protocol::logger::get_logger();
+    let (_, _, code, err) = svc.validate_internal(&logger, &join_request(140_000), true, true);
+    assert_eq!(StatusCode::BAD_REQUEST, code);
+    assert_eq!(Some(Error::CannotUnmarshalJoinRequest), err.err());
+    let (_, _, code, _) = svc.validate_internal(&logger, &join_request(10_000), true, true);
+    assert_eq!(StatusCode::OK, code);
 }
 
 #[test]

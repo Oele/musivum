@@ -322,23 +322,66 @@ async fn test_ws_signal_connection_json_and_protobuf() {
     assert!(matches!(c.read_request().await, Err(Error::ProtoDecode(_))));
 }
 
+// New for musivum: a request over its decode budget (a field per 8 bytes of the size limit)
+// is refused in both forms before it is decoded (upstream's after v1.13.11, 042900449,
+// livekit/livekit#5335).
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ws_signal_connection_decode_budget() {
+    let (socket, client) = pair();
+    let c = WsSignalConnection::new(socket, 1024);
+    let subscription = |tracks: usize| livekit::SignalRequest {
+        message: Some(signal_request::Message::Subscription(
+            livekit::UpdateSubscription {
+                track_sids: vec![String::new(); tracks],
+                ..Default::default()
+            },
+        )),
+    };
+    let complexity = "message exceeds structural complexity limit".to_string();
+
+    client.send(WsFrame::Binary(Bytes::from(
+        subscription(200).encode_to_vec(),
+    )));
+    assert_eq!(
+        Err(Error::ProtoDecode(complexity.clone())),
+        c.read_request().await.map(|_| ())
+    );
+    client.send(WsFrame::Binary(Bytes::from(
+        subscription(100).encode_to_vec(),
+    )));
+    assert_eq!(subscription(100), c.read_request().await.unwrap().0);
+
+    let json = |tracks: usize| {
+        let elements = vec!["\"\""; tracks].join(",");
+        String::from(r#"{"subscription":{"trackSids":["#) + &elements + "]}}"
+    };
+    client.send(WsFrame::Text(json(200)));
+    assert_eq!(
+        Err(Error::ProtoJson(complexity)),
+        c.read_request().await.map(|_| ())
+    );
+    client.send(WsFrame::Text(json(100)));
+    assert_eq!(subscription(100), c.read_request().await.unwrap().0);
+}
+
 // New for musivum: the limit, control frames and the ends of a connection.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_ws_signal_connection_frames() {
     let (socket, mut client) = pair();
-    let c = WsSignalConnection::new(socket, 16);
+    // a limit whose decode budget takes the request below (three fields)
+    let c = WsSignalConnection::new(socket, 24);
 
     // over the limit, in text too; at the limit is taken
-    client.send(WsFrame::Text("x".repeat(17)));
+    client.send(WsFrame::Text("x".repeat(25)));
     let err = c.read_request().await.unwrap_err();
-    assert_eq!(Error::SignalMessageExceedsSizeLimit(16), err);
+    assert_eq!(Error::SignalMessageExceedsSizeLimit(24), err);
     assert_eq!(
-        "signal message exceeds size limit of 16 bytes",
+        "signal message exceeds size limit of 24 bytes",
         err.to_string()
     );
     assert!(!is_web_socket_close_error(&err));
     let payload = ping_req().encode_to_vec();
-    assert!(payload.len() <= 16);
+    assert!(payload.len() <= 24);
     client.send(WsFrame::Binary(Bytes::from(payload)));
     assert!(c.read_request().await.is_ok());
 

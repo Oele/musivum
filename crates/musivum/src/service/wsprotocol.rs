@@ -16,8 +16,8 @@
 // here; `SetReadDeadline` has no counterpart (only agents use it upstream: a server bounds a
 // read with a timeout around `read_request`). `NewWSSignalConnection` returns an `Arc`, which
 // the ping worker holds until the connection is closed.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for the decode
-// budgets of `ReadRequest`, which are not yet here.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335). A message over its
+// decode budget is an error of its form (`ProtoDecode`, `ProtoJson`) with the budget's text.
 
 use std::future::Future;
 use std::io;
@@ -35,6 +35,7 @@ use super::{
 use crate::go::atomic;
 use crate::go::time::{self, Duration};
 use crate::protocol::livekit;
+use crate::utils as sutils;
 
 const PING_FREQUENCY: Duration = Duration::from_secs(10);
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
@@ -211,8 +212,12 @@ impl WsSignalConnection {
                     self.use_json.store(false);
                 }
                 // protobuf encoded
-                let msg = livekit::SignalRequest::decode(payload.as_ref())
-                    .map_err(|err| Error::ProtoDecode(err.to_string()))?;
+                let msg = sutils::unmarshal_proto_bounded::<livekit::SignalRequest>(
+                    &payload,
+                    &livekit::message_descriptor("livekit.SignalRequest"),
+                    self.message_size_limit,
+                )
+                .map_err(|err| Error::ProtoDecode(err.to_string()))?;
                 Ok((msg, payload.len()))
             }
             MessageType::Text => {
@@ -221,6 +226,12 @@ impl WsSignalConnection {
                     // json encoded, also write back JSON
                     self.use_json.store(true);
                 }
+                sutils::validate_proto_json_bounded(
+                    &payload,
+                    &livekit::message_descriptor("livekit.SignalRequest"),
+                    self.message_size_limit,
+                )
+                .map_err(|err| Error::ProtoJson(err.to_string()))?;
                 let msg = serde_json::from_slice::<livekit::SignalRequest>(&payload)
                     .map_err(|err| Error::ProtoJson(err.to_string()))?;
                 Ok((msg, payload.len()))

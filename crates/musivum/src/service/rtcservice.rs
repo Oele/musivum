@@ -50,7 +50,6 @@ use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::request::Parts;
 use http::{Method, StatusCode};
-use musivum_protocol::Message as _;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -72,6 +71,7 @@ use crate::routing::{
 use crate::rtc::{self, BytesSignalStats};
 use crate::telemetry::TelemetryService;
 use crate::telemetry::prometheus;
+use crate::utils as sutils;
 use crate::{debugw, errorw, warnw};
 
 // how long the response source is drained after the request direction is gone,
@@ -222,7 +222,11 @@ impl RtcService {
                 );
             };
             let Ok(wrapped_join_request) =
-                livekit::WrappedJoinRequest::decode(wrapped_proto_bytes.as_slice())
+                sutils::unmarshal_proto_bounded::<livekit::WrappedJoinRequest>(
+                    &wrapped_proto_bytes,
+                    &livekit::message_descriptor("livekit.WrappedJoinRequest"),
+                    DEFAULT_MAX_HEADER_BYTES as i64,
+                )
             else {
                 return fail(
                     StatusCode::BAD_REQUEST,
@@ -237,8 +241,11 @@ impl RtcService {
                     if wrapped_join_request.join_request.len() > DEFAULT_MAX_HEADER_BYTES {
                         return fail(StatusCode::BAD_REQUEST, Error::JoinRequestTooLarge);
                     }
-                    match livekit::JoinRequest::decode(wrapped_join_request.join_request.as_slice())
-                    {
+                    match sutils::unmarshal_proto_bounded::<livekit::JoinRequest>(
+                        &wrapped_join_request.join_request,
+                        &livekit::message_descriptor("livekit.JoinRequest"),
+                        DEFAULT_MAX_HEADER_BYTES as i64,
+                    ) {
                         Ok(decoded) => join_request = decoded,
                         Err(_) => {
                             return fail(
@@ -264,7 +271,11 @@ impl RtcService {
                         }
                     };
 
-                    match livekit::JoinRequest::decode(proto_bytes.as_slice()) {
+                    match sutils::unmarshal_proto_bounded::<livekit::JoinRequest>(
+                        &proto_bytes,
+                        &livekit::message_descriptor("livekit.JoinRequest"),
+                        DEFAULT_MAX_HEADER_BYTES as i64,
+                    ) {
                         Ok(decoded) => join_request = decoded,
                         Err(_) => {
                             return fail(
