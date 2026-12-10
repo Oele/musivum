@@ -412,3 +412,53 @@ fn webhooks_leave_when_the_server_is_made_before_its_runtime() {
         started.await.unwrap().unwrap();
     });
 }
+
+// The decode guard among the API's middleware (upstream's after v1.13.11, 042900449,
+// livekit/livekit#5335): a Twirp body over its budget is answered with a malformed error
+// before Twirp's handler, another reaches it as it was sent, and a body over the body limit
+// reaches it as a read error.
+#[tokio::test]
+async fn the_api_decode_guard_runs_before_twirp() {
+    use tower::ServiceExt as _;
+
+    let mut conf = Config::new(CONF, true).unwrap();
+    conf.limit.max_api_request_body_size = 1 << 20;
+    let read = Arc::new(Mutex::new(None::<Result<usize, String>>));
+    let handler = {
+        let read = read.clone();
+        axum::routing::post(move |r: Request| async move {
+            let res = axum::body::to_bytes(r.into_body(), usize::MAX).await;
+            *read.lock() = Some(res.map(|b| b.len()).map_err(|err| err.to_string()));
+            StatusCode::OK
+        })
+    };
+    let router = axum::Router::new().route("/twirp/livekit.RoomService/CreateRoom", handler);
+    let handler = new_http_handler(&conf, None, router);
+    let post = |body: String| {
+        Request::post("/twirp/livekit.RoomService/CreateRoom")
+            .header("Content-Type", "application/json")
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1234))))
+            .body(axum::body::Body::from(body))
+            .unwrap()
+    };
+
+    // more empty dispatches than a field per 8 bytes of the body limit
+    let amplifying = String::from(r#"{"agents":["#) + &"{},".repeat(200_000) + "{}]}";
+    let res = handler.clone().oneshot(post(amplifying)).await.unwrap();
+    assert_eq!(StatusCode::BAD_REQUEST, res.status());
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains(r#""code":"malformed""#));
+    assert_eq!(None, *read.lock());
+
+    let body = r#"{"name":"room"}"#.to_string();
+    let res = handler.clone().oneshot(post(body.clone())).await.unwrap();
+    assert_eq!(StatusCode::OK, res.status());
+    assert_eq!(Some(Ok(body.len())), *read.lock());
+
+    // sent without a length, so that the limiter bounds the read
+    let res = handler.oneshot(post("x".repeat(2 << 20))).await.unwrap();
+    assert_eq!(StatusCode::OK, res.status());
+    assert!(matches!(*read.lock(), Some(Err(_))));
+}

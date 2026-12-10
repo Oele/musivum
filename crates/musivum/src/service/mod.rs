@@ -37,6 +37,7 @@
 //! [`useragent`] is written new: it stands in for the user agent parser the original uses. So
 //! is `protojson.rs`: the JSON form of the room API's messages as Go's `protojson` writes them.
 
+mod apibudget;
 mod auth;
 mod errors;
 mod interfaces;
@@ -57,6 +58,7 @@ pub mod useragent;
 mod utils;
 mod wsprotocol;
 
+pub use apibudget::*;
 pub use auth::*;
 pub use errors::*;
 pub use interfaces::*;

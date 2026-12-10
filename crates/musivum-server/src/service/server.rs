@@ -55,6 +55,8 @@
 //   embedding server serves, and with the Prometheus listener only when asked; its `start`
 //   binds no HTTP listener and leaves `portHttp` out of its log line. `started` is the moment
 //   `start` sets `running`.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for
+//   `ConfigureReceiveWindows` of WebTransport, which is not here.
 
 use std::io;
 use std::net::SocketAddr;
@@ -79,6 +81,7 @@ use musivum::service::{
     RoomServiceServer, RtcService, RtcUpgrade, SignalServer, livekit_server_options,
     new_room_allocator, new_room_service_server,
 };
+use musivum::service::{ApiDecodeGuard, new_api_decode_guard};
 use musivum::sfu;
 use musivum::telemetry::{self, AnalyticsService, NullAnalyticService, TelemetryService};
 use musivum::webrtc::peerconnection::Node;
@@ -833,7 +836,12 @@ pub fn new_http_handler(
     api_handler: axum::Router,
 ) -> axum::Router {
     // negroni.NewRecovery() and CORS: not here (see the header)
-    let mut api = api_handler;
+    // after the body limiter, which bounds what the guard reads (axum runs the layer added
+    // first last)
+    let guard = Arc::new(new_api_decode_guard(conf.limit.max_api_request_body_size));
+    let mut api = api_handler.layer(from_fn(move |r: Request, next: Next| {
+        api_decode_guard(guard.clone(), r, next)
+    }));
     if let Some(key_provider) = key_provider {
         let auth_middleware = Arc::new(ApiKeyAuthMiddleware::new(key_provider));
         api = api.layer(from_fn(move |r: Request, next: Next| {
@@ -847,6 +855,31 @@ pub fn new_http_handler(
     }));
 
     with_path_normalization(api).layer(from_fn(remote_addr))
+}
+
+// `newAPIDecodeGuard` as a middleware of axum: the body of a request the guard checks is read
+// here (bounded by the body limiter before it) and handed on as it came, or the guard's answer
+// is written.
+async fn api_decode_guard(guard: Arc<ApiDecodeGuard>, r: Request, next: Next) -> Response {
+    let (parts, body) = r.into_parts();
+    if !guard.checks(&parts) {
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+    let data = match axum::body::to_bytes(body, usize::MAX).await {
+        Ok(data) => data,
+        Err(err) => {
+            // Twirp reports the read error, as it did before.
+            let body = axum::body::Body::from_stream(futures_util::stream::once(async move {
+                Err::<bytes::Bytes, _>(err)
+            }));
+            return next.run(Request::from_parts(parts, body)).await;
+        }
+    };
+    if let Some(res) = guard.serve_http(&parts, &data) {
+        return res.map(axum::body::Body::from);
+    }
+    next.run(Request::from_parts(parts, axum::body::Body::from(data)))
+        .await
 }
 
 // `NewAPIKeyAuthMiddleware(keyProvider)` as a middleware of axum: musivum's function says
