@@ -5,7 +5,8 @@
 // case for its messages; a test frame is a value: a frame that the original has twice in a
 // list (a duplicate) is a copy, and a lost one, nil there, is `None`; `create_frames` adds a
 // frame to its list when it has its frame diffs, where the original appends it first and
-// goes on writing through the pointer.
+// goes on writing through the pointer. Has upstream's fixes after v1.13.11: 042900449
+// (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -585,4 +586,38 @@ fn test_fps_h26x() {
             verify_fps(name, fps_expected, &fps_got[..fps_expected.len()]);
         }
     }
+}
+
+#[test]
+fn test_h26x_frame_rate_window_bounded_and_recovers() {
+    let mut f = FrameRateCalculatorH26x::new(90000, logger::get_logger());
+    for i in 0..1000 {
+        assert!(!f.recv_packet(&ExtPacket {
+            packet: rtp::Packet {
+                header: rtp::Header {
+                    sequence_number: (2 * i) as u16,
+                    timestamp: (3000 * i) as u32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        assert!(f.fn_received.len() <= 256);
+    }
+    for i in 0..100 {
+        f.recv_packet(&ExtPacket {
+            packet: rtp::Packet {
+                header: rtp::Header {
+                    sequence_number: (2000 + i) as u16,
+                    timestamp: (3000000 + 3000 * i) as u32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    assert!(f.completed());
+    crate::testutils::assert_in_delta(30.0, f.get_frame_rate()[0] as f64, 0.01);
 }

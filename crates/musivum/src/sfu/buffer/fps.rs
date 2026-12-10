@@ -28,6 +28,7 @@
 // - The calculators of the VP9 calculator's spatial layers are values, so the checks for a
 //   nil one are gone.
 // - `fn` is a keyword: the field and the parameter of that name are `r#fn`.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -35,6 +36,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use super::{DEFAULT_MAX_LAYER_SPATIAL, DEFAULT_MAX_LAYER_TEMPORAL, ExtPacket};
+use crate::limits;
 use crate::protocol::logger::Logger;
 use crate::{debugw, warnw};
 
@@ -866,6 +868,10 @@ impl FrameRateCalculatorH26x {
             }
         }
 
+        while self.fn_received.len() > limits::MAX_FRAME_RATE_HISTORY {
+            self.fn_received.pop_front();
+            self.base_frame = self.fn_received.front().copied();
+        }
         self.calc()
     }
 
