@@ -11,7 +11,8 @@
 // embeds are fields, to which a manager passes on the calls it does not define; the base
 // itself does not implement `DynacastManager`. `regressed_codec`, a map to `struct{}`, is a
 // set. `regress_to` takes an `Option` (see the qualities), and is handed `Some` here.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), 042900449
+// (livekit/livekit#5335).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -88,6 +89,9 @@ impl<M: Default> DynacastManagerBase<M> {
     }
 
     pub(super) fn handle_codec_regression(&self, from_mime: MimeType, to_mime: MimeType) {
+        if from_mime == to_mime {
+            return;
+        }
         let from_dq = self.get_or_create_dynacast_quality(from_mime);
         let mut to_dq = None;
         if from_dq.is_some() {
@@ -128,6 +132,10 @@ impl<M: Default> DynacastManagerBase<M> {
 
         (self.params.on_update_needed)(false);
 
+        let closed = self.lock.read().is_closed;
+        if closed {
+            return; // the track may have closed while updating the regression
+        }
         from_dq.stop();
         from_dq.regress_to(Some(to_dq));
     }

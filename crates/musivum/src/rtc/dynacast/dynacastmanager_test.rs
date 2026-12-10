@@ -6,8 +6,10 @@
 // it writes a `livekit.SubscribedQuality` of the expected values on one line. The managers
 // are the types themselves, not the interface, so the test that sets a field needs no type
 // assertion. The wait and the tick of the `require.Eventually` calls that all have the same
-// are two constants.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// are two constants. `TestCodecRegressionClosedDuringUpdate` makes its base in an `Arc` and
+// hands the function that closes it a `Weak` of it, set after the base is made.
+// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), 042900449
+// (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -749,4 +751,120 @@ fn subscribed_audio_codecs_as_string(c1: &mut [livekit::SubscribedAudioCodec]) -
         s1.push_str(&format!("{c:?}"));
     }
     s1
+}
+
+#[derive(Default)]
+struct RegressionTestQuality {
+    dynacast_quality_null: DynacastQualityNull,
+    regressions: crate::go::atomic::Int32,
+}
+
+// The methods of the embedded `dynacastQualityNull`, and `RegressTo` of its own.
+impl DynacastQuality for RegressionTestQuality {
+    fn start(&self) {
+        self.dynacast_quality_null.start()
+    }
+    fn restart(&self) {
+        self.dynacast_quality_null.restart()
+    }
+    fn stop(&self) {
+        self.dynacast_quality_null.stop()
+    }
+    fn notify_subscriber_max_quality(
+        &self,
+        subscriber_id: &livekit::ParticipantId,
+        quality: VideoQuality,
+    ) {
+        self.dynacast_quality_null
+            .notify_subscriber_max_quality(subscriber_id, quality)
+    }
+    fn notify_subscription(&self, subscriber_id: &livekit::ParticipantId, enabled: bool) {
+        self.dynacast_quality_null
+            .notify_subscription(subscriber_id, enabled)
+    }
+    fn notify_subscriber_node_max_quality(&self, node_id: &livekit::NodeId, quality: VideoQuality) {
+        self.dynacast_quality_null
+            .notify_subscriber_node_max_quality(node_id, quality)
+    }
+    fn notify_subscription_node(&self, node_id: &livekit::NodeId, enabled: bool) {
+        self.dynacast_quality_null
+            .notify_subscription_node(node_id, enabled)
+    }
+    fn clear_subscriber_nodes(&self) {
+        self.dynacast_quality_null.clear_subscriber_nodes()
+    }
+    fn replace(
+        &self,
+        max_subscriber_quality: HashMap<livekit::ParticipantId, VideoQuality>,
+        max_subscriber_node_quality: HashMap<livekit::NodeId, VideoQuality>,
+    ) {
+        self.dynacast_quality_null
+            .replace(max_subscriber_quality, max_subscriber_node_quality)
+    }
+    fn mime(&self) -> MimeType {
+        self.dynacast_quality_null.mime()
+    }
+
+    fn regress_to(&self, other: Option<Arc<dyn DynacastQuality>>) {
+        if other.is_none() {
+            panic!("nil destination");
+        }
+        self.regressions.inc();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_codec_regression_closed_during_update() {
+    // `var manager *dynacastManagerBase`, which the function of the params closes
+    let manager: Arc<std::sync::OnceLock<std::sync::Weak<DynacastManagerBase<()>>>> =
+        Arc::default();
+    let quality = Arc::new(RegressionTestQuality::default());
+    let m = Arc::new(DynacastManagerBase::new(DynacastManagerBaseParams {
+        logger: crate::protocol::logger::get_logger(),
+        ops_queue_depth: 0,
+        on_restart: Box::new(|_| {}),
+        on_dynacast_quality_create: Box::new({
+            let quality = quality.clone();
+            move |_| quality.clone()
+        }),
+        on_regress_codec: Box::new(|_, _, _| {}),
+        on_update_needed: Box::new({
+            let manager = manager.clone();
+            move |_| {
+                if let Some(manager) = manager.get().and_then(|m| m.upgrade()) {
+                    manager.close();
+                }
+            }
+        }),
+    }));
+    let _ = manager.set(Arc::downgrade(&m));
+    // require.NotPanics: a panic fails the test
+    m.handle_codec_regression(MimeType::Vp9, MimeType::Vp8);
+    assert_eq!(0, quality.regressions.load());
+}
+
+// New for musivum: upstream's check that a codec does not regress to itself has no test.
+// A quality regressed to itself would pass every subscriber update on to itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_codec_regression_to_same_codec() {
+    let listener: Arc<dyn DynacastManagerListener> = Arc::new(TestDynacastManagerListener {
+        on_subscribed_max_quality_change: Some(Box::new(|_| {})),
+        ..Default::default()
+    });
+    let dm = DynacastManagerVideo::new(DynacastManagerVideoParams {
+        listener: Some(Arc::downgrade(&listener)),
+        ..Default::default()
+    });
+    dm.add_codec(MimeType::Vp8);
+
+    dm.handle_codec_regression(MimeType::Vp8, MimeType::Vp8);
+    assert!(
+        !dm.dynacast_manager_base
+            .lock
+            .read()
+            .regressed_codec
+            .contains(&MimeType::Vp8)
+    );
+
+    dm.close();
 }
