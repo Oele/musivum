@@ -1,7 +1,8 @@
 // Ported from LiveKit, pkg/sfu/codecmunger/vp8_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; where the original checks that the two sizes are 0
-// next to an error, the error is all there is to check: a `Result` has no sizes then.
+// next to an error, the error is all there is to check: a `Result` has no sizes then. Has
+// upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use super::*;
 use crate::protocol::logger;
@@ -539,4 +540,33 @@ fn test_vp8_picture_id_wrap_handler() {
     v.last_wrap = 32768i32;
     let ext_picture_id = v.unwrap(73, false);
     assert_eq!(32969i32, ext_picture_id); // 15-bit wrap at 32768 + 7-bit wrap at 128 + 73 =  32969
+}
+
+#[test]
+fn test_vp8_missing_pictures_bounded_at_int32_limit() {
+    let mut v = new_vp8();
+    v.picture_id_wrap_handler = Vp8PictureIdWrapHandler {
+        max_picture_id: i32::MAX - 100,
+        max_m_bit: true,
+        total_wrap: i32::MAX - 32767,
+        ..Default::default()
+    };
+    let ep = buffer::ExtPacket {
+        vp8: Some(codec::Vp8 {
+            i: true,
+            m: true,
+            picture_id: 32767,
+            header_size: 4,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let result = v.update_and_get(&ep, false, true, 3);
+    assert!(result.is_ok());
+    assert_eq!(MISSING_PICTURE_IDS_THRESHOLD, v.missing_picture_ids.len());
+    assert_eq!(Some(i32::MAX), v.missing_picture_ids.back());
+    assert_eq!(
+        Some(i32::MAX - MISSING_PICTURE_IDS_THRESHOLD as i32 + 1),
+        v.missing_picture_ids.front()
+    );
 }

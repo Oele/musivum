@@ -56,6 +56,18 @@ impl<K: Copy + Eq + Hash, V: Copy + Default> OrderedMap<K, V> {
             self.kv.remove(&key);
         }
     }
+
+    /// The oldest key, the original's `Front().Key`, for the tests of `vp8.rs`.
+    #[cfg(test)]
+    pub(super) fn front(&self) -> Option<K> {
+        self.ll.front().copied()
+    }
+
+    /// The newest key, the original's `Back().Key`, for the tests of `vp8.rs`.
+    #[cfg(test)]
+    pub(super) fn back(&self) -> Option<K> {
+        self.ll.back().copied()
+    }
 }
 
 #[cfg(test)]

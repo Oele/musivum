@@ -6,7 +6,8 @@
 // the type of the other munger through `as_any`; the methods of the interface are in the
 // block that implements the trait; with an error `update_and_get` returns no sizes and no
 // header; the size of a header is unsigned (`codec::Vp8`'s `header_size`), so the size of
-// the munged header is added up signed and converted.
+// the munged header is added up signed and converted. Has upstream's fixes after v1.13.11:
+// 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 
@@ -235,8 +236,15 @@ impl CodecMunger for Vp8 {
         // and check if that was the last packet of Picture 10), it could get complicated when
         // the gap is larger.
         if sn_has_gap {
-            let mut lost_picture_id = prev_max_picture_id;
-            while lost_picture_id <= ext_picture_id {
+            // Only the newest entries can survive cache trimming. Use a bounded
+            // int64 walk so an extended picture ID at MaxInt32 cannot wrap the loop.
+            let mut first = prev_max_picture_id as i64;
+            let last = ext_picture_id as i64;
+            if last - first >= MISSING_PICTURE_IDS_THRESHOLD as i64 {
+                first = last - MISSING_PICTURE_IDS_THRESHOLD as i64 + 1;
+            }
+            for picture_id in first..=last {
+                let lost_picture_id = picture_id as i32;
                 // Record missing only if picture id was not dropped. This is to avoid a subsequent packet of dropped frame going through.
                 // A sequence like this
                 //   o Packet 10 - Picture 11 - TID that should be dropped
@@ -248,7 +256,6 @@ impl CodecMunger for Vp8 {
                     self.missing_picture_ids
                         .set(lost_picture_id, self.picture_id_offset);
                 }
-                lost_picture_id = lost_picture_id.wrapping_add(1);
             }
 
             // trim cache if necessary
