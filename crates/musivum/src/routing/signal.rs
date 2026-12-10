@@ -32,6 +32,11 @@
 //   `NewSignalClient` takes no `SignalRelayConfig`, which only they read; the counters of
 //   relayed messages (`prometheus.RecordSignal...`) are not kept.
 // - The connection ID is not returned with an error (Go's named results return it).
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), whose
+//   `readStartFailureResponses` keeps the responses of a start that the server closed before
+//   psrpc acknowledged the `StartSession`. It has no counterpart: the server is called
+//   directly, so its close cannot come before the acknowledgement, and the responses it wrote
+//   are returned as upstream when the acknowledgement comes first.
 
 use std::sync::{Arc, Weak};
 

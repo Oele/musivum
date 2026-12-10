@@ -7,6 +7,15 @@
 // back to the test through a channel where the original writes variables the goroutine
 // shares; the stub's `go func()` is a task. `errors.New("start session failed")` is an error
 // of the service (`OperationFailed`): only that it is one matters.
+//
+// `TestSignalStartSessionAckOrdering`, upstream's after v1.13.11 (042900449,
+// livekit/livekit#5335), has one case here: its others need psrpc's acknowledgement of the
+// `StartSession`, which the test's bus withholds so that the server's close comes first, a
+// caller's context (cancelled or past its deadline), a failing publish or a psrpc error of the
+// peer, none of which the signal client has (it calls the server, see routing/signal.rs). Its
+// first case passes without upstream's fix: the client returns the responses of a failed
+// start, as the original does when the acknowledgement comes first.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -140,4 +149,62 @@ async fn test_signal() {
             "res message should match"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_signal_start_session_ack_ordering() {
+    // parting responses arrive before start acknowledgement
+    let responses: Vec<Message> = vec![
+        livekit::SignalResponse {
+            message: Some(livekit::signal_response::Message::Pong(321)),
+        }
+        .into(),
+        livekit::SignalResponse {
+            message: Some(livekit::signal_response::Message::Pong(654)),
+        }
+        .into(),
+    ];
+    let bus = new_local_message_bus();
+    let client = new_signal_client("node0".into(), bus.clone()).unwrap();
+    let handler = Arc::new(FakeSessionHandler::default());
+    handler.logger_calls(logger::get_logger);
+    handler.handle_session_calls({
+        let responses = responses.clone();
+        move |_pi: ParticipantInit,
+              _connection_id: &livekit::ConnectionId,
+              _request_source: Arc<dyn MessageSource>,
+              response_sink: Arc<dyn MessageSink>| {
+            for response in &responses {
+                response_sink.write_message(response.clone())?;
+            }
+            // `errors.New("start session failed")`
+            Err(Error::OperationFailed)
+        }
+    });
+    let server = SignalServer::new("node1".into(), "region", bus.clone(), handler.clone()).unwrap();
+    server.start().unwrap();
+
+    let (_, req_sink, res_source) = client
+        .start_participant_signal(&"room1".into(), ParticipantInit::default(), &"node1".into())
+        .unwrap();
+    assert!(req_sink.is_closed());
+    req_sink.close();
+    assert!(res_source.is_closed());
+    let read_chan = res_source.read_chan();
+    for want in responses {
+        let got = tokio::time::timeout(TIMEOUT, read_chan.recv())
+            .await
+            .expect("parting response was not delivered");
+        assert_eq!(
+            Some(want),
+            got,
+            "response order and payload must be preserved"
+        );
+    }
+    assert_eq!(
+        None,
+        read_chan.recv().await,
+        "no duplicate responses should remain"
+    );
+    server.stop();
 }
