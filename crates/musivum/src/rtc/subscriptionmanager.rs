@@ -1176,6 +1176,12 @@ impl SubscriptionManager {
         participant: &Arc<dyn LocalParticipant>,
         track_id: &livekit::TrackId,
     ) -> Result<(), Error> {
+        if self.is_closed()
+            || track_id.is_empty()
+            || track_id.as_str().len() > limits::MAX_IDENTIFIER_LENGTH
+        {
+            return Err(Error::TrackNotFound);
+        }
         debugw!(self.params.logger, "executing subscribe synchronous", "trackID" => track_id);
 
         if !participant.can_subscribe() {
@@ -1188,12 +1194,21 @@ impl SubscriptionManager {
         let Some(track) = res.track else {
             return Err(Error::TrackNotFound);
         };
+        if !res.has_permission {
+            return Err(Error::NoTrackPermission);
+        }
+        if !self.has_capacity_for_subscription(track.kind()) {
+            return Err(Error::SubscriptionLimitExceeded);
+        }
 
         let sub = {
             let mut m = self.lock.write();
             match m.subscriptions.get(track_id) {
                 Some(sub) => sub.clone(),
                 None => {
+                    if !self.can_create_subscription_locked(&m, track_id) {
+                        return Err(Error::SubscriptionLimitExceeded);
+                    }
                     let s_logger = self.params.logger.with_values(&[("trackID", track_id)]);
                     let sub =
                         MediaTrackSubscription::new(participant.id(), track_id.clone(), s_logger);
@@ -1202,6 +1217,9 @@ impl SubscriptionManager {
                 }
             }
         };
+        sub.set_publisher(&res.publisher_identity, &res.publisher_id);
+        sub.set_has_permission(true);
+        sub.try_set_kind(track.kind());
         sub.set_desired(true);
 
         self.add_subscriber(participant, &sub, track, true)
@@ -1316,7 +1334,7 @@ impl SubscriptionManager {
 
             // a canSubscribe revoke only removes recorded subscriptions, so one that landed while
             // this subscribe was in flight missed it; now that it is recorded, check again
-            if !participant.can_subscribe() {
+            if self.is_closed() || !participant.can_subscribe() {
                 track.remove_subscriber(&participant.id(), false);
                 on_close();
                 return Err(Error::NoSubscribePermission);
@@ -1324,14 +1342,11 @@ impl SubscriptionManager {
 
             // same for the publisher revoking this track's permission, which only removes
             // subscribers already recorded on the track
-            if !is_sync {
-                let res = (self.params.track_resolver)(participant.clone(), &track_id);
-                if res.track.as_ref().is_some_and(|t| Arc::ptr_eq(t, &track)) && !res.has_permission
-                {
-                    track.remove_subscriber(&participant.id(), false);
-                    on_close();
-                    return Err(Error::NoTrackPermission);
-                }
+            let resolved = (self.params.track_resolver)(participant.clone(), &track_id);
+            if !resolved.has_permission || resolved.track.is_none() {
+                track.remove_subscriber(&participant.id(), false);
+                on_close();
+                return Err(Error::NoTrackPermission);
             }
 
             if !is_sync && sub_track.needs_negotiation() {
@@ -1643,20 +1658,15 @@ impl SubscriptionManager {
 
             // a canSubscribe revoke only removes recorded subscriptions, so one that landed while
             // this subscribe was in flight missed it; now that it is recorded, check again
-            if !participant.can_subscribe() {
+            if self.is_closed() || !participant.can_subscribe() {
                 data_track.remove_subscriber(&participant.id());
                 on_close();
                 return Err(Error::NoSubscribePermission);
             }
             // same for the publisher revoking this track's permission, which only removes
             // subscribers already recorded on the track
-            let res = (self.params.data_track_resolver)(participant.clone(), track_id);
-            if res
-                .data_track
-                .as_ref()
-                .is_some_and(|t| Arc::ptr_eq(t, &data_track))
-                && !res.has_permission
-            {
+            let resolved = (self.params.data_track_resolver)(participant.clone(), track_id);
+            if !resolved.has_permission || resolved.data_track.is_none() {
                 data_track.remove_subscriber(&participant.id());
                 on_close();
                 return Err(Error::NoTrackPermission);

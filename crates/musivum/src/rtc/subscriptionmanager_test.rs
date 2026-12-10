@@ -2512,3 +2512,154 @@ async fn test_subscription_settings_retain_only_owned_fields() {
             .target_fps()
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_synchronous_subscription_input_budgets() {
+    // the entries filled in below are eligible for cleanup at once; keep the
+    // reconcile ticker from freeing capacity before the limit is checked
+    let sm = new_test_subscription_manager_with_params(TestSubscriptionParams {
+        reconcile_interval: Some(HOUR),
+        ..Default::default()
+    });
+    let participant: Arc<dyn LocalParticipant> = sm.participant.clone();
+    let resolved = Arc::new(atomic::Int32::default());
+    let track = Arc::new(FakeMediaTrack::default());
+    track.id_returns("track".into());
+    sm.set_track_resolver({
+        let (resolved, track) = (resolved.clone(), track.clone());
+        move |_, _| {
+            resolved.inc();
+            MediaResolverResult {
+                track: Some(track.clone()),
+                has_permission: true,
+                ..Default::default()
+            }
+        }
+    });
+    assert_eq!(
+        Err(Error::TrackNotFound),
+        sm.subscribe_synchronous(
+            &participant,
+            &livekit::TrackId::from("x".repeat(limits::MAX_IDENTIFIER_LENGTH + 1))
+        )
+    );
+    assert_eq!(
+        0,
+        resolved.load(),
+        "invalid IDs must not reach resolver or logging"
+    );
+    {
+        let mut m = sm.lock.write();
+        for i in 0..limits::MAX_SUBSCRIPTION_ENTRIES {
+            let id = livekit::TrackId::from(i.to_string());
+            let sub = MediaTrackSubscription::new(
+                "subscriber".into(),
+                id.clone(),
+                sm.params.logger.clone(),
+            );
+            m.subscriptions.insert(id, sub);
+        }
+    }
+    assert_eq!(
+        Err(Error::SubscriptionLimitExceeded),
+        sm.subscribe_synchronous(&participant, &"track".into())
+    );
+    assert_eq!(0, track.add_subscriber_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_synchronous_subscription_permission_and_capacity() {
+    // `sm.params.SubscriptionLimitAudio = 1` is given when the manager is made: the first
+    // subscribe below fails on the permission, before the capacity is looked at
+    let sm = new_test_subscription_manager_with_params(TestSubscriptionParams {
+        subscription_limit_audio: 1,
+        ..Default::default()
+    });
+    let participant: Arc<dyn LocalParticipant> = sm.participant.clone();
+    let track = Arc::new(FakeMediaTrack::default());
+    track.id_returns("track".into());
+    track.kind_returns(livekit::TrackType::Audio);
+    let allowed = Arc::new(atomic::Bool::new(false));
+    sm.set_track_resolver({
+        let (allowed, track) = (allowed.clone(), track.clone());
+        move |_, _| MediaResolverResult {
+            track: Some(track.clone()),
+            has_permission: allowed.load(),
+            ..Default::default()
+        }
+    });
+    assert_eq!(
+        Err(Error::NoTrackPermission),
+        sm.subscribe_synchronous(&participant, &"track".into())
+    );
+    assert_eq!(0, track.add_subscriber_call_count());
+    allowed.store(true);
+    sm.subscribed_audio_count.store(1);
+    assert_eq!(
+        Err(Error::SubscriptionLimitExceeded),
+        sm.subscribe_synchronous(&participant, &"track".into())
+    );
+    assert_eq!(0, track.add_subscriber_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_publisher_permission_revoked_during_subscription() {
+    let sm = new_test_subscription_manager();
+    let participant: Arc<dyn LocalParticipant> = sm.participant.clone();
+    let track = Arc::new(FakeMediaTrack::default());
+    track.id_returns("track".into());
+    let subscribed = Arc::new(FakeSubscribedTrack::default());
+    subscribed.id_returns("track".into());
+    subscribed.media_track_returns(Some(track.clone()));
+    let allowed = Arc::new(atomic::Bool::new(true));
+    track.add_subscriber_calls({
+        let (allowed, subscribed) = (allowed.clone(), subscribed.clone());
+        move |_| {
+            allowed.store(false);
+            Ok(Some(subscribed.clone() as Arc<dyn SubscribedTrack>))
+        }
+    });
+    sm.set_track_resolver({
+        let (allowed, track) = (allowed.clone(), track.clone());
+        move |_, _| MediaResolverResult {
+            track: Some(track.clone()),
+            has_permission: allowed.load(),
+            ..Default::default()
+        }
+    });
+    assert_eq!(
+        Err(Error::NoTrackPermission),
+        sm.subscribe_synchronous(&participant, &"track".into())
+    );
+    assert_eq!(1, track.remove_subscriber_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_publisher_permission_revoked_during_subscription() {
+    let sm = new_test_subscription_manager();
+    let participant: Arc<dyn LocalParticipant> = sm.participant.clone();
+    let track = Arc::new(FakeDataTrack::default());
+    let down = Arc::new(FakeDataDownTrack::default());
+    let allowed = Arc::new(atomic::Bool::new(true));
+    track.add_subscriber_calls({
+        let (allowed, down) = (allowed.clone(), down.clone());
+        move |_| {
+            allowed.store(false);
+            Ok(Some(down.clone() as Arc<dyn DataDownTrack>))
+        }
+    });
+    sm.set_data_track_resolver({
+        let (allowed, track) = (allowed.clone(), track.clone());
+        move |_, _| DataResolverResult {
+            data_track: Some(track.clone()),
+            has_permission: allowed.load(),
+            ..Default::default()
+        }
+    });
+    let sub = DataTrackSubscription::new("sub".into(), "data".into(), logger::get_logger());
+    assert_eq!(
+        Err(Error::NoTrackPermission),
+        sm.subscribe_data_track(&participant, &sub)
+    );
+    assert_eq!(1, track.remove_subscriber_call_count());
+}
