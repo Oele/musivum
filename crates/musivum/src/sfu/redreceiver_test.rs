@@ -12,12 +12,13 @@
 // `get_primary_receiver_for_red` here are the type assertions `.(*RedReceiver)` and
 // `.(*RedPrimaryReceiver)` of the original: they give the receiver's transformer, as the
 // trait it is held as, and check that it is the receiver that the method returned.
-// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
+// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213), 042900449
+// (livekit/livekit#5335).
 
 use super::*;
 use crate::mediatransportutil::red;
 use crate::protocol::logger;
-use crate::sfu::{FakeTrackSender, ReceiverBase, ReceiverBaseParams};
+use crate::sfu::{FakeTrackSender, ReceiverBase, ReceiverBaseParams, RedPrimaryReceiver};
 
 const TS_STEP: u32 = 48000 / 1000 * 10;
 
@@ -453,11 +454,19 @@ fn test_red_red_primary_receiver(
         payload_type: 111,
         ..Default::default()
     };
-    let primary_pkts = generate_pkts(header, max_pkt_count, TS_STEP);
+    let primary_pkts = generate_pkts(header.clone(), max_pkt_count, TS_STEP);
     let red_pkts = generate_red_pkts(&primary_pkts, red_count);
 
     for &i in send_pkt_idx {
-        red.forward_rtp(&ext_packet(&red_pkts[i]), 0);
+        red.forward_rtp(
+            &buffer::ExtPacket {
+                packet: red_pkts[i].clone(),
+                ext_sequence_number: 65530 + i as u64,
+                ext_timestamp: header.timestamp as u64 + i as u64 * TS_STEP as u64,
+                ..Default::default()
+            },
+            0,
+        );
     }
 
     let mut expect_pkts = Vec::with_capacity(expect_pkt_idx.len());
@@ -722,4 +731,96 @@ async fn test_red_receiver_read_rtp_generation() {
         matches!(err, Err(Error::Bucket(bucket::Error::PacketMismatch(_)))),
         "{err:?}"
     );
+}
+
+#[test]
+fn test_red_primary_rejects_recovery_before_extended_range() {
+    struct TestCase {
+        name: &'static str,
+        esn: u64,
+        ets: u64,
+        seed: u16,
+        expected: Vec<u64>,
+    }
+    for tc in [
+        TestCase {
+            name: "sequence underflow",
+            esn: 1,
+            ets: 960,
+            seed: 0,
+            expected: vec![1],
+        },
+        TestCase {
+            name: "timestamp underflow",
+            esn: 100,
+            ets: 480,
+            seed: 65534,
+            expected: vec![99, 100],
+        },
+        TestCase {
+            name: "both representable",
+            esn: 100,
+            ets: 960,
+            seed: 65534,
+            expected: vec![98, 99, 100],
+        },
+    ] {
+        // redExtendedSender of the original: a receiverCloseTestSender whose WriteRTP
+        // returns 1; the fake records the packets, with their extended sequence numbers and
+        // timestamps.
+        let s = new_dummy_downtrack();
+        s.subscriber_id_returns("subscriber".into());
+        // &RedPrimaryReceiver{redPT: opusRedPT, ...}: `new` takes the payload type from the
+        // receiver it wraps, which is RED with opusRedPT
+        let r = RedPrimaryReceiver::new(
+            new_receiver(true),
+            sfuutils::DownTrackSpreaderParams {
+                logger: logger::get_logger(),
+                ..Default::default()
+            },
+        );
+        assert!(r.add_down_track(s.clone()).is_ok(), "{}", tc.name);
+        let seeded = r.inner.lock().depacketizer.depacketize(&rtp::Packet {
+            header: rtp::Header {
+                sequence_number: tc.seed,
+                ..Default::default()
+            },
+            payload: Bytes::from_static(&[111, 1]),
+            ..Default::default()
+        });
+        assert!(seeded.is_ok(), "{}", tc.name);
+        let primary = generate_pkts(
+            rtp::Header {
+                sequence_number: 65535,
+                timestamp: 0,
+                payload_type: 111,
+                ..Default::default()
+            },
+            3,
+            480,
+        );
+        let pkt = generate_red_pkts(&primary, 2)[2].clone();
+        assert_eq!(
+            tc.expected.len() as i32,
+            r.forward_rtp(
+                &buffer::ExtPacket {
+                    packet: pkt,
+                    ext_sequence_number: tc.esn,
+                    ext_timestamp: tc.ets,
+                    ..Default::default()
+                },
+                0
+            ),
+            "{}",
+            tc.name
+        );
+        let written: Vec<buffer::ExtPacket> = (0..s.write_rtp_call_count())
+            .map(|i| s.write_rtp_args_for_call(i).0)
+            .collect();
+        let sequence_numbers: Vec<u64> = written.iter().map(|p| p.ext_sequence_number).collect();
+        assert_eq!(tc.expected, sequence_numbers, "{}", tc.name);
+        for p in &written {
+            assert!(p.ext_timestamp <= tc.ets, "{}", tc.name);
+        }
+    }
 }

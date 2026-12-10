@@ -11,7 +11,8 @@
 // not held while a packet is written to the down tracks. The forwarded packet is a local
 // where the original reuses `sendExtPkt`. `read_rtp` gives no count with an error, and parses
 // the packet from a copy of what was read, as it writes the packet back to where it was read.
-// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
+// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213), 042900449
+// (livekit/livekit#5335).
 
 use std::sync::{Arc, Weak};
 
@@ -43,15 +44,15 @@ pub struct RedPrimaryReceiver {
     red_pt: u8,
 
     // what `ForwardRTP` changes, upstream without a lock
-    inner: Mutex<RedPrimaryReceiverInner>,
+    pub(super) inner: Mutex<RedPrimaryReceiverInner>,
 
     // the receiver itself, for the down tracks that are told of a restart
     this: Weak<RedPrimaryReceiver>,
 }
 
 #[derive(Default)]
-struct RedPrimaryReceiverInner {
-    depacketizer: red::Depacketizer,
+pub(super) struct RedPrimaryReceiverInner {
+    pub(super) depacketizer: red::Depacketizer,
     highest_forwarded_ext_sequence_number: u64,
     highest_forwarded_ext_timestamp: u64,
 }
@@ -110,16 +111,20 @@ impl RedTransformer for RedPrimaryReceiver {
             if i != pkts.len() - 1 {
                 // patch extended sequence number and time stamp for all but the last packet,
                 // last packet is the primary payload
-                p_pkt.ext_sequence_number = p_pkt.ext_sequence_number.wrapping_sub(
-                    pkts[pkts.len() - 1]
-                        .sequence_number
-                        .wrapping_sub(pkts[i].sequence_number) as u64,
-                );
-                p_pkt.ext_timestamp = p_pkt.ext_timestamp.wrapping_sub(
-                    pkts[pkts.len() - 1]
-                        .timestamp
-                        .wrapping_sub(pkts[i].timestamp) as u64,
-                );
+                let sn_distance = pkts[pkts.len() - 1]
+                    .sequence_number
+                    .wrapping_sub(send_pkt.sequence_number)
+                    as u64;
+                let ts_distance = pkts[pkts.len() - 1]
+                    .timestamp
+                    .wrapping_sub(send_pkt.timestamp) as u64;
+                // A redundant block can precede the first extended sequence number or
+                // timestamp of the stream. It cannot be represented without underflow.
+                if sn_distance > pkt.ext_sequence_number || ts_distance > pkt.ext_timestamp {
+                    continue;
+                }
+                p_pkt.ext_sequence_number -= sn_distance;
+                p_pkt.ext_timestamp -= ts_distance;
             }
             p_pkt.packet = send_pkt.clone();
 
