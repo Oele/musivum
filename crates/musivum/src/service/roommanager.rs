@@ -55,6 +55,9 @@
 //   proxy in front of it to rewrite the URL (`musivum_server::embed`).
 // - New: `get_rooms`, every room of the node, for a server that builds musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for the
+//   room's limits in `NewRoom` (with pkg/rtc) and the TURN quota principal of
+//   `iceServersForParticipant` (with the TURN server).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -208,12 +211,27 @@ impl RoomManager {
             advertised_turn_tls_port: atomic::Uint32::new(0),
         });
 
-        // `rpc.NewTypedRoomManagerServer(r, bus, ...)` and its `RegisterAllNodeTopics`
+        // `rpc.NewTypedRoomManagerServer(r, bus, ...)` and its `RegisterAllNodeTopics`, which
+        // cannot fail here: nothing is left to clean up on a failure (`initialized`)
         bus.register_room_manager_server(&current_node.node_id(), r.clone());
 
         // Not here: `newWhipService` and its server, WHIP is not ported.
 
         Ok(r)
+    }
+
+    // cleanupOwnedResources releases the resources NewLocalRoomManager creates. It
+    // runs from Stop and when the constructor fails part way, so each field may be
+    // nil. Passed-in dependencies, such as the message bus, belong to the caller.
+    fn cleanup_owned_resources(&self) {
+        // Not here: the WHIP server and the ingress client of the WHIP service.
+        // `r.roomManagerServer.Kill()`
+        self.bus
+            .deregister_room_manager_server(&self.current_node.node_id());
+        // `r.rtcConfig.UDPMux.Close()` and `r.rtcConfig.TCPMuxListener.Close()`: the node's
+        // sockets
+        self.node.close();
+        self.ice_config_cache.stop();
     }
 
     /// New: the port the `turns:` URL of the ICE servers names; `None` for 443, as upstream
@@ -281,10 +299,6 @@ impl RoomManager {
             room.close(types::RoomCloseReason::ServerShutdown);
         }
 
-        // `r.roomManagerServer.Kill()`
-        self.bus
-            .deregister_room_manager_server(&self.current_node.node_id());
-        // Not here: the WHIP servers.
         // `r.roomServers.Kill()`
         for (topic, id) in self.room_servers.lock().drain() {
             self.bus.deregister_room_server(&topic, id);
@@ -296,11 +310,7 @@ impl RoomManager {
         }
         // Not here: the HTTP signal and WHIP participant servers.
 
-        // `r.rtcConfig.UDPMux.Close()` and `r.rtcConfig.TCPMuxListener.Close()`: the node's
-        // sockets
-        self.node.close();
-
-        self.ice_config_cache.stop();
+        self.cleanup_owned_resources();
 
         if let Some(forward_stats) = &self.forward_stats {
             forward_stats.stop();
