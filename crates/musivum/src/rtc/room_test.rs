@@ -16,11 +16,13 @@
 // (livekit/livekit#5175), 042900449 (livekit/livekit#5335). Of 042900449, the move of
 // `prometheus.Init` after the logger's in `init()` has nothing to move here, and
 // `TestDeletedDispatchLeavesPersistentStore` and `TestAgentDispatchCountBound`, of the
-// agents' dispatches, are not here. Not here yet: `TestJoinWatchdogRegistersCloseCleanup`, which
-// waits for the part of room.rs it tests (see its header).
+// agents' dispatches, are not here. `TestJoinWatchdogRegistersCloseCleanup` records the callback
+// with a stub installed before the participant joins, as the fake does not keep the callbacks
+// it is handed; and its participant is one that joins, not one of the room's from the start.
 
 use std::collections::HashMap;
 use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, LazyLock};
 use std::time::Duration as StdDuration;
 
@@ -1769,6 +1771,39 @@ async fn test_subscriber_batch_does_not_flush_publisher_early() {
     drop(batched);
     assert!(publisher_queued);
     assert!(!subscriber_queued);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_join_watchdog_registers_close_cleanup() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        ..Default::default()
+    });
+    let participant = new_mock_participant(
+        "p1".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    let found = Arc::new(AtomicBool::new(false));
+    {
+        let found = found.clone();
+        let other: Arc<dyn types::LocalParticipant> = participant.clone();
+        participant.add_on_close_calls(move |key, callback| {
+            if key == types::PARTICIPANT_CLOSE_KEY_JOIN_TIMER {
+                found.store(true, Ordering::SeqCst);
+                if let Some(callback) = callback {
+                    callback(other.clone());
+                }
+            }
+        });
+    }
+    let _ = room.join(participant.clone(), None, None, &ice_servers_for_room());
+    assert!(
+        found.load(Ordering::SeqCst),
+        "join watchdog must register participant close cleanup"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

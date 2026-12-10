@@ -61,9 +61,7 @@
 // changes of the agents' dispatches (`agentDispatchMu`, `hasPendingJobs`, the store in
 // `DeleteAgentDispatch`, the bound of `createAgentDispatch` with
 // `oldestFinishedAgentDispatchLocked`, `isAgentDispatchFinishedLocked` and
-// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`. Not here yet, as it
-// waits for a change of another file: the join timer's close cleanup in `Join`
-// (`ParticipantCloseKeyJoinTimer`, in types/interfaces.rs).
+// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`.
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -532,7 +530,7 @@ impl Room {
             on_participant_changed(participant.clone());
         }
 
-        {
+        let join_timer = {
             let room = self.this.clone();
             let participant = Arc::downgrade(&participant);
             time::after_func(time::MINUTE, move || {
@@ -547,8 +545,15 @@ impl Room {
                         types::ParticipantCloseReason::JoinTimeout,
                     );
                 }
-            });
-        }
+            })
+        };
+
+        participant.add_on_close(
+            types::PARTICIPANT_CLOSE_KEY_JOIN_TIMER,
+            Some(Box::new(move |_| {
+                join_timer.stop();
+            })),
+        );
 
         let join_response = self.create_join_response_locked(&r, &participant, ice_servers);
         if let Err(err) = participant.send_join_response(&join_response) {
