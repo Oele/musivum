@@ -213,6 +213,34 @@ fn test_receiver_base_set_max_expected_spatial_layer_clamps_out_of_range() {
 // benchmarkLoadBalanced, benchmarkLoadBalancedPool and writeRTP of the original are a
 // benchmark: left out.
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_stream_tracker_manager_close_is_terminal() {
+    let m = StreamTrackerManager::new(
+        logger::get_logger(),
+        &livekit::TrackInfo {
+            r#type: livekit::TrackType::Video as i32,
+            ..Default::default()
+        },
+        mime::MimeType::Vp9,
+        90000,
+        &StreamTrackerManagerConfig {
+            video: crate::sfu::DEFAULT_STREAM_TRACKER_CONFIG_VIDEO.clone(),
+            ..Default::default()
+        },
+    );
+    assert!(m.add_tracker(1).is_some());
+    m.add_dependency_descriptor_trackers();
+    m.close();
+    let num_trackers = m.inner.read().trackers.len();
+    for layer in 0..num_trackers {
+        assert!(m.get_tracker(layer as i32).is_none());
+    }
+    assert!(m.inner.read().dd_tracker.is_none());
+    assert!(m.add_tracker(1).is_none());
+    m.add_dependency_descriptor_trackers();
+    assert!(m.inner.read().dd_tracker.is_none());
+}
+
 // restartWakeBuffer of the original: a buffer whose `MarkForRestartStream` closes `marked`
 // (once) and whose reads give io.EOF; the rest of `buffer.BufferProvider`, which the original
 // leaves nil, is the fake's.

@@ -3,7 +3,9 @@
 // the pin with `go test -overlay`, printed the events and the states, and its lines are the
 // texts here (which is why they are written the way Go writes slices). The steps of
 // `layers_of_a_simulcast_track_come_and_go` from "track info with layer 0" to "muted" are
-// upstream's after 7352c1d67 (livekit/livekit#5191), worked out from that change.
+// upstream's after 7352c1d67 (livekit/livekit#5191), worked out from that change; so are the
+// states after the close in `bitrates_are_measured_by_the_trackers_and_reported_every_second`,
+// upstream's after 042900449 (livekit/livekit#5335), whose close removes the trackers.
 
 use std::fmt::Display;
 
@@ -1219,17 +1221,18 @@ async fn bitrates_are_measured_by_the_trackers_and_reported_every_second() {
     s_dd.close();
     s_audio.close();
     time::sleep(1250 * time::MILLISECOND).await;
+    // since 042900449 (livekit/livekit#5335) a close removes the trackers
     step(
         "simulcast closed",
         &r,
         &[],
-        "available [0 1 2] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [active active active] maxPublished 2 maxExpected 2 maxTemporalSeen 2 distance 0",
+        "available [] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [none none none] maxPublished 2 maxExpected 2 maxTemporalSeen 2 distance 3",
     );
     step(
         "dd closed",
         &r_dd,
         &[],
-        "available [0] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [active stopped stopped] maxPublished 2 maxExpected 2 maxTemporalSeen 2 distance 2",
+        "available [] bitrates [[0 0 0 0] [0 0 0 0] [0 0 0 0]] trackers [none none none] maxPublished 2 maxExpected 2 maxTemporalSeen 2 distance 3",
     );
     s.remove_all_trackers();
     s_dd.remove_all_trackers();

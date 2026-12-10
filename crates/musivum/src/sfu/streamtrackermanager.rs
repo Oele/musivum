@@ -17,7 +17,7 @@
 // manager of a video track that is started lives until `close`), `closed` is a
 // `CancellationToken`, and `go listener.OnMaxPublishedLayerChanged(layer)` is a task too. The
 // tests are new: the original has none. Has upstream's fixes after v1.13.11: 13b23fa72
-// (livekit/livekit#5121).
+// (livekit/livekit#5121), 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Weak};
@@ -141,7 +141,7 @@ pub struct StreamTrackerManager {
     tracker_config: StreamTrackerConfig,
 
     // what `lock sync.RWMutex` guards upstream
-    inner: RwLock<StreamTrackerManagerInner>,
+    pub(super) inner: RwLock<StreamTrackerManagerInner>,
 
     closed: CancellationToken,
 
@@ -149,13 +149,13 @@ pub struct StreamTrackerManager {
     this: Weak<StreamTrackerManager>,
 }
 
-struct StreamTrackerManagerInner {
+pub(super) struct StreamTrackerManagerInner {
     track_info: Option<livekit::TrackInfo>,
     max_published_layer: i32,
     max_temporal_layer_seen: i32,
 
-    dd_tracker: Option<Arc<streamtracker::StreamTrackerDependencyDescriptor>>,
-    trackers: [Option<Arc<dyn streamtracker::StreamTrackerWorker>>; NUM_SPATIAL_LAYERS],
+    pub(super) dd_tracker: Option<Arc<streamtracker::StreamTrackerDependencyDescriptor>>,
+    pub(super) trackers: [Option<Arc<dyn streamtracker::StreamTrackerWorker>>; NUM_SPATIAL_LAYERS],
 
     available_layers: Vec<i32>,
     max_expected_layer: i32,
@@ -218,6 +218,7 @@ impl StreamTrackerManager {
 
     pub fn close(&self) {
         self.closed.cancel();
+        self.remove_all_trackers();
     }
 
     pub fn set_listener(&self, listener: Option<Weak<dyn StreamTrackerManagerListener>>) {
@@ -265,6 +266,9 @@ impl StreamTrackerManager {
         let mut add_all_trackers = false;
         {
             let mut inner = self.inner.write();
+            if self.closed.is_cancelled() {
+                return;
+            }
             if inner.dd_tracker.is_none() {
                 inner.dd_tracker = Some(streamtracker::StreamTrackerDependencyDescriptor::new(
                     streamtracker::StreamTrackerParams {
@@ -357,6 +361,10 @@ impl StreamTrackerManager {
         let mut notify = false;
         {
             let mut inner = self.inner.write();
+            // checked under lock so that Close (which breaks the fuse before removing trackers) cannot miss this tracker
+            if self.closed.is_cancelled() {
+                return None;
+            }
             paused = inner.track_info.as_ref().is_some_and(|ti| ti.muted);
             inner.trackers[layer as usize] = Some(tracker.clone());
 
