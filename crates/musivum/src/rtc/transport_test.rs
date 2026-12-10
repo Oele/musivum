@@ -1989,3 +1989,67 @@ async fn test_remote_description_queue_bound() {
     drop(gate_tx);
     tr.close();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_candidate_admission_bound() {
+    let handler = Arc::new(FakeHandler::default());
+    let tr = PcTransport::new(transport_params(&handler)).unwrap();
+    for i in 0..limits::MAX_ICE_CANDIDATES + 1 {
+        tr.add_ice_candidate(IceCandidateInit {
+            candidate: format!("candidate:{i} 1 udp 1 192.0.2.1 {} typ host", 10000 + i),
+            ..Default::default()
+        });
+    }
+    eventually_async(
+        || tr.connection_details.get_info().remote.len() == limits::MAX_ICE_CANDIDATES,
+        SECOND,
+        StdDuration::from_millis(1),
+    )
+    .await;
+    // candidates over the bound are ignored; the transport stays up
+    tokio::time::sleep(StdDuration::from_millis(50)).await;
+    assert_eq!(
+        limits::MAX_ICE_CANDIDATES,
+        tr.connection_details.get_info().remote.len()
+    );
+    assert_eq!(0, handler.on_negotiation_failed_call_count());
+    tr.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_trickle_fragment_candidate_bound() {
+    let o = new_one_shot_media_sections_offer(1);
+    let tr = &o.tr;
+    tr.handle_remote_description(o.offer.clone(), 1).unwrap();
+    tr.get_answer().unwrap();
+    let (ufrag, pwd) = lksdp::extract_ice_credential(&tr.remote_offer_parsed().unwrap()).unwrap();
+    let header = format!(
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{}\r\na=ice-ufrag:{ufrag}\r\na=ice-pwd:{pwd}\r\n",
+        tr.pc.get_transceivers()[0].mid()
+    );
+    let mut port = 10000;
+    let mut fragment = |n: usize| {
+        let mut f = header.clone();
+        for _ in 0..n {
+            f += &format!("a=candidate:{port} 1 udp 2122260223 192.0.2.1 {port} typ host\r\n");
+            port += 1;
+        }
+        f
+    };
+    let before = tr.connection_details.get_info().remote.len();
+
+    // the second fragment fills the budget and its extra candidates are ignored
+    tr.handle_ice_trickle_sdp_fragment(&fragment(200)).unwrap();
+    tr.handle_ice_trickle_sdp_fragment(&fragment(200)).unwrap();
+    assert_eq!(
+        before + limits::MAX_ICE_CANDIDATES,
+        tr.connection_details.get_info().remote.len()
+    );
+
+    // a later fragment is accepted but adds nothing
+    tr.handle_ice_trickle_sdp_fragment(&fragment(1)).unwrap();
+    assert_eq!(
+        before + limits::MAX_ICE_CANDIDATES,
+        tr.connection_details.get_info().remote.len()
+    );
+}

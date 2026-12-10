@@ -348,6 +348,7 @@ pub struct PcTransport {
     events_queue: utils::TypedOpsQueue<Event>,
     one_shot_mu: Mutex<()>,
     pending_remote_descriptions: atomic::Int32,
+    remote_ice_candidate_count: atomic::Int64,
 
     connection_details: types::IceConnectionDetails,
     selected_pair: atomic::Pointer<IceCandidatePair>,
@@ -791,6 +792,7 @@ impl PcTransport {
                 }),
                 one_shot_mu: Mutex::new(()),
                 pending_remote_descriptions: atomic::Int32::new(0),
+                remote_ice_candidate_count: atomic::Int64::new(0),
                 pc,
                 me,
                 sink,
@@ -1359,6 +1361,9 @@ impl PcTransport {
     }
 
     pub fn add_ice_candidate(&self, candidate: IceCandidateInit) {
+        if self.admit_remote_ice_candidates(1) == 0 {
+            return;
+        }
         self.post_event(
             Signal::RemoteIceCandidate,
             EventData::RemoteIceCandidate(candidate),
@@ -2258,7 +2263,8 @@ impl PcTransport {
         }
 
         // add candidates from media description
-        for ic in parsed_fragment.candidates() {
+        let candidates = parsed_fragment.candidates();
+        for ic in &candidates[..self.admit_remote_ice_candidates(candidates.len())] {
             if let Ok(c) = ice::unmarshal_candidate(ic) {
                 self.connection_details
                     .add_remote_ice_candidate(Some(&c), false, false, false);
@@ -2347,6 +2353,7 @@ impl PcTransport {
 
         // clear out connection details on ICE restart and re-populate
         self.connection_details.clear();
+        self.remote_ice_candidate_count.store(0);
         for candidate in parsed_fragment.candidates() {
             let Ok(c) = ice::unmarshal_candidate(candidate) else {
                 continue;
@@ -2886,6 +2893,7 @@ impl PcTransport {
             events.cached_local_candidates = Vec::new();
         }
         self.connection_details.clear();
+        self.remote_ice_candidate_count.store(0);
     }
 
     fn handle_local_ice_candidate(&self, e: &Event) -> Result<(), Error> {
@@ -3705,6 +3713,18 @@ impl PcTransport {
 
     fn handle_ice_restart(&self, _e: &Event) -> Result<(), Error> {
         self.do_ice_restart()
+    }
+
+    // admitRemoteICECandidates returns how many of n trickled remote candidates fit
+    // under limits.MaxICECandidates. The caller ignores the rest.
+    fn admit_remote_ice_candidates(&self, n: usize) -> usize {
+        let max_ice_candidates = limits::MAX_ICE_CANDIDATES as i64;
+        let total = self.remote_ice_candidate_count.add(n as i64);
+        let prev = total - n as i64;
+        if prev <= max_ice_candidates && total > max_ice_candidates {
+            infow!(self.params.logger, "ignoring remote ICE candidates over limit", "limit" => limits::MAX_ICE_CANDIDATES);
+        }
+        (max_ice_candidates - prev).max(0).min(n as i64) as usize
     }
 
     fn on_negotiation_failed(&self, warning: bool, reason: &str) {
