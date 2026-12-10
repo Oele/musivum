@@ -45,8 +45,8 @@
 //   lock. The test cannot fail with the fix; without it, it fails unless the thread takes
 //   longer than that.
 // - The psrpc code of the limit errors of `UpdateMetadata` (`psrpc.InvalidArgument`,
-//   TestUpdateMetadataLimitErrors): psrpc is not ported, and the error has no code here; the
-//   assertion is on the error itself.
+//   TestUpdateMetadataLimitErrors) is the code the signalling error maps to
+//   (`signalling::Error::psrpc_code`), as psrpc is not ported.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
@@ -246,6 +246,39 @@ async fn test_track_publishing() {
         assert_eq!(livekit::TrackType::Video as i32, track.r#type);
         assert_eq!(1024, track.width);
         assert_eq!(768, track.height);
+    }
+
+    {
+        // bounds track source
+        let max_track_source =
+            sutils::enum_bound(&livekit::enum_value_names("livekit.TrackSource"));
+        for (source, want) in [
+            (
+                livekit::TrackSource::Camera as i32,
+                livekit::TrackSource::Camera as i32,
+            ),
+            (max_track_source - 1, max_track_source - 1), // newer source, passes through
+            (max_track_source, livekit::TrackSource::Unknown as i32),
+            (-1, livekit::TrackSource::Unknown as i32),
+            (1 << 30, livekit::TrackSource::Unknown as i32),
+        ] {
+            let p = new_participant_for_test("test");
+            let sink = fake_sink(&p);
+            p.add_track(&livekit::AddTrackRequest {
+                cid: "cid".to_string(),
+                name: "webcam".to_string(),
+                r#type: livekit::TrackType::Video as i32,
+                source,
+                ..Default::default()
+            });
+            assert_eq!(1, sink.write_message_call_count());
+            let res = signal_response(sink.write_message_args_for_call(0));
+            let Some(livekit::signal_response::Message::TrackPublished(published)) = res.message
+            else {
+                panic!("not a TrackPublished: {res:?}");
+            };
+            assert_eq!(want, published.track.unwrap().source, "source {source}");
+        }
     }
 
     {
@@ -3334,15 +3367,12 @@ async fn test_update_metadata_limit_errors() {
 
         let err = p.update_metadata(&update, true);
         // `psrpc.InvalidArgument`: see the header
-        assert!(
-            matches!(
-                err,
-                Err(Error::Signalling(
-                    signalling::Error::NameExceedsLimits
-                        | signalling::Error::MetadataExceedsLimits
-                        | signalling::Error::AttributesExceedsLimits
-                ))
-            ),
+        let Err(Error::Signalling(err)) = err else {
+            panic!("{name}: {err:?}");
+        };
+        assert_eq!(
+            Some(crate::routing::PsrpcErrorCode::InvalidArgument),
+            err.psrpc_code(),
             "{name}: {err:?}"
         );
         assert_eq!(before + 1, sink.write_message_call_count(), "{name}");

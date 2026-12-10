@@ -93,7 +93,7 @@
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, LazyLock, OnceLock, Weak};
 
 use musivum_protocol::Message as _;
 use parking_lot::{Mutex, RwLock};
@@ -1764,6 +1764,12 @@ impl ParticipantImpl {
     // AddTrack is called when client intends to publish track.
     // records track details and lets client know it's ok to proceed
     pub fn add_track(&self, req: &livekit::AddTrackRequest) {
+        // MaxTrackSource bounds client-sent track sources. Sources below it pass
+        // through, so subscribers can see values that this server does not know.
+        // (A package variable upstream, here at the one function that reads it.)
+        static MAX_TRACK_SOURCE: LazyLock<i32> =
+            LazyLock::new(|| sutils::enum_bound(&livekit::enum_value_names("livekit.TrackSource")));
+
         if !valid_add_track_request(req) {
             warnw!(self.pub_logger, "track description exceeds limits", nil, "trackID" => req.sid, "size" => req.encoded_len());
             let _ = self.send_request_response(livekit::RequestResponse {
@@ -1775,6 +1781,17 @@ impl ParticipantImpl {
             return;
         }
         debugw!(self.params.logger, "add track request", "trackID" => req.cid, "request" => req);
+        // keep sources from newer clients, but bound them for metric labels
+        let bounded;
+        let req = if req.source < 0 || req.source >= *MAX_TRACK_SOURCE {
+            bounded = livekit::AddTrackRequest {
+                source: livekit::TrackSource::Unknown as i32,
+                ..req.clone()
+            };
+            &bounded
+        } else {
+            req
+        };
         if !self.can_publish_source(req.source()) {
             warnw!(self.pub_logger, "no permission to publish track", nil, "trackID" => req.sid, "kind" => track_type_string(req.r#type));
             let _ = self.send_request_response(livekit::RequestResponse {
