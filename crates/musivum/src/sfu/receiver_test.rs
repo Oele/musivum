@@ -5,9 +5,12 @@
 // from a fake track. `receiverCloseTestSender` is a `FakeTrackSender` with the two methods
 // stubbed that the original overrides; the channels that are closed are channels whose
 // sender is dropped. `BenchmarkWriteRTP` and its helpers (the worker pool among them) are
-// left out, as benchmarks are. The tests after the two ported ones are new for musivum, each
-// marked so: they run a real `Buffer` behind a receiver. Has upstream's fixes after v1.13.11:
-// 2f7337b75 (livekit/livekit#5087), 1d0bae0f7 (livekit/livekit#5213).
+// left out, as benchmarks are. The buffers that the tests of livekit/livekit#5335 make by
+// embedding `buffer.BufferProvider` (or a `*buffer.Buffer`) and overriding a method are
+// `FakeBufferProvider`s with that method stubbed. The tests after the ones ported from the
+// original are new for musivum, each marked so: they run a real `Buffer` behind a receiver.
+// Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), 1d0bae0f7
+// (livekit/livekit#5213), 042900449 (livekit/livekit#5335).
 
 use std::sync::mpsc;
 use std::time::Duration as StdDuration;
@@ -209,6 +212,103 @@ fn test_receiver_base_set_max_expected_spatial_layer_clamps_out_of_range() {
 // BenchmarkWriteRTP, benchmarkNoPool, benchmarkPool, benchmarkGoroutine,
 // benchmarkLoadBalanced, benchmarkLoadBalancedPool and writeRTP of the original are a
 // benchmark: left out.
+
+// restartWakeBuffer of the original: a buffer whose `MarkForRestartStream` closes `marked`
+// (once) and whose reads give io.EOF; the rest of `buffer.BufferProvider`, which the original
+// leaves nil, is the fake's.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_detected_receiver_restart_wakes_idle_layer() {
+    let r = ReceiverBase::new(
+        ReceiverBaseParams {
+            kind: webrtc::RtpCodecType::Audio,
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+        &livekit::TrackInfo {
+            r#type: livekit::TrackType::Audio as i32,
+            ..Default::default()
+        },
+        ReceiverCodecState::Normal,
+    );
+    let b = Arc::new(buffer::FakeBufferProvider::default());
+    let (marked_tx, marked) = mpsc::channel::<()>();
+    let marked_tx = Mutex::new(Some(marked_tx));
+    b.mark_for_restart_stream_calls(move |_| {
+        // b.once.Do(func() { close(b.marked) })
+        drop(marked_tx.lock().take());
+    });
+    b.read_extended_returns_with(|| Err(buffer::Error::Eof));
+    b.read_extended_async_returns_with(|| Box::pin(async { Err(buffer::Error::Eof) }));
+    r.buffer_mu.write().buffers[1] = Some(b.clone());
+    let old_wg = {
+        let bm = r.buffer_mu.write();
+        bm.forwarders_wait_group.add(1);
+        bm.forwarders_wait_group.clone()
+    };
+    std::thread::spawn(move || {
+        let _ = marked.recv();
+        old_wg.done();
+    });
+    let restart = {
+        let r = r.clone();
+        tokio::task::spawn_blocking(move || r.restart_internal("detected", true))
+    };
+    let mut restart = std::pin::pin!(restart);
+    if tokio::time::timeout(StdDuration::from_secs(1), &mut restart)
+        .await
+        .is_err()
+    {
+        buffer::BufferProvider::mark_for_restart_stream(b.as_ref(), "test cleanup");
+        let _ = restart.await;
+        panic!("detected restart did not wake the idle forwarder");
+    }
+    r.wait_for_forwarders_stop();
+    // defer r.streamTrackerManager.Close()
+    r.stream_tracker_manager.close();
+}
+
+// resetSenderReportBuffer of the original: a buffer that keeps the function given to
+// `OnRtcpSenderReport` and has no sender report. The original embeds a real buffer for the
+// rest of `buffer.BufferProvider`; here the rest is the fake's.
+#[test]
+fn test_receiver_skips_sender_report_reset_by_restart() {
+    let r = ReceiverBase::new(
+        ReceiverBaseParams {
+            kind: webrtc::RtpCodecType::Audio,
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+        &livekit::TrackInfo {
+            r#type: livekit::TrackType::Audio as i32,
+            ..Default::default()
+        },
+        ReceiverCodecState::Normal,
+    );
+    let b = Arc::new(buffer::FakeBufferProvider::default());
+    type OnReport = Box<dyn Fn() + Send + Sync>;
+    let on_report: Arc<Mutex<Option<OnReport>>> = Arc::new(Mutex::new(None));
+    {
+        let on_report = on_report.clone();
+        b.on_rtcp_sender_report_calls(move |f| {
+            *on_report.lock() = Some(f);
+        });
+    }
+    b.get_sender_report_data_returns(None);
+    let buff: Arc<dyn buffer::BufferProvider> = b.clone();
+    r.setup_buffer(&buff, 0, 0, false);
+    // a down track that does not implement HandleRTCPSenderReportData, any broadcast panics:
+    // here the fake counts the calls
+    let dt = receiver_close_test_sender("subscriber", |_| {});
+    assert_eq!(Ok(()), r.add_down_track(dt.clone()));
+    // The callback fires after RTP stats have been replaced and the report disappeared.
+    let on_report = on_report.lock().take();
+    assert!(on_report.is_some());
+    // require.NotPanics: a panic fails the test
+    (on_report.unwrap())();
+    assert_eq!(0, dt.handle_rtcp_sender_report_data_call_count());
+    // defer r.streamTrackerManager.Close()
+    r.stream_tracker_manager.close();
+}
 
 // -----------------------------------------------------------
 

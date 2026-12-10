@@ -60,7 +60,8 @@
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), e0e34aba8
-//   (livekit/livekit#5092), 13b23fa72 (livekit/livekit#5121), 1d0bae0f7 (livekit/livekit#5213).
+//   (livekit/livekit#5092), 13b23fa72 (livekit/livekit#5121), 1d0bae0f7 (livekit/livekit#5213),
+//   042900449 (livekit/livekit#5335).
 
 use std::sync::{Arc, Weak};
 
@@ -185,7 +186,7 @@ impl Drop for BufferPromiseReady {
 }
 
 // Go's `sync.WaitGroup`, for the forwarders: see the header.
-struct WaitGroup {
+pub(super) struct WaitGroup {
     count: Mutex<usize>,
     cond: Condvar,
 }
@@ -198,11 +199,11 @@ impl WaitGroup {
         })
     }
 
-    fn add(&self, delta: usize) {
+    pub(super) fn add(&self, delta: usize) {
         *self.count.lock() += delta;
     }
 
-    fn done(&self) {
+    pub(super) fn done(&self) {
         let mut count = self.count.lock();
         *count -= 1;
         if *count == 0 {
@@ -280,11 +281,11 @@ pub struct ReceiverBase {
     is_red: bool,
     video_layer_mode: livekit::video_layer::Mode,
 
-    buffer_mu: RwLock<ReceiverBaseBuffers>,
+    pub(super) buffer_mu: RwLock<ReceiverBaseBuffers>,
 
     video_size_mu: RwLock<ReceiverBaseVideoSizes>,
 
-    stream_tracker_manager: Arc<StreamTrackerManager>,
+    pub(super) stream_tracker_manager: Arc<StreamTrackerManager>,
 
     down_track_spreader: sfuutils::DownTrackSpreader<Arc<dyn TrackSender>>,
 
@@ -316,8 +317,8 @@ struct ReceiverBaseCodecState {
 }
 
 // What `bufferMu` guards.
-struct ReceiverBaseBuffers {
-    buffers: [Option<Arc<dyn buffer::BufferProvider>>; NUM_SPATIAL_LAYERS],
+pub(super) struct ReceiverBaseBuffers {
+    pub(super) buffers: [Option<Arc<dyn buffer::BufferProvider>>; NUM_SPATIAL_LAYERS],
     buffer_promises: [Option<Arc<BufferPromise>>; NUM_SPATIAL_LAYERS],
     track_info: Arc<livekit::TrackInfo>,
 
@@ -325,7 +326,7 @@ struct ReceiverBaseBuffers {
 
     on_max_layer_change: Option<OnMaxLayerChange>,
 
-    forwarders_wait_group: Arc<WaitGroup>,
+    pub(super) forwarders_wait_group: Arc<WaitGroup>,
     restart_in_progress: bool,
 }
 
@@ -546,7 +547,7 @@ impl ReceiverBase {
         self.restart_internal(reason, false);
     }
 
-    fn restart_internal(&self, reason: &str, is_detected: bool) {
+    pub(super) fn restart_internal(&self, reason: &str, is_detected: bool) {
         debugw!(
             self.params.logger,
             "restart receiver",
@@ -578,26 +579,25 @@ impl ReceiverBase {
         }
 
         // 3. mark for restart all the buffers
-        // if a stream restart was detected, skip external restart
+        // even if a stream restart was detected (which usually comes from one buffer), mark all buffers
+        // so that forwarders of other layers, which could be idle and blocked on read, exit this generation
         //
         // NOTE: The case of external restart and detected restart (which usually comes from one buffer)
         //       racing will miss restart on all buffers if detected restart from one buffer adds the guard
         //       against concurrent restart. But, that condition should be very rare if at all.
         //       External restart happens when the underlying track changes or when seeking
-        if !is_detected {
-            for (layer, buff) in self.get_all_buffers().iter().enumerate() {
-                let Some(buff) = buff else {
-                    continue;
-                };
+        for (layer, buff) in self.get_all_buffers().iter().enumerate() {
+            let Some(buff) = buff else {
+                continue;
+            };
 
-                debugw!(self.params.logger, "restart receiver, marking buffer for restart", "layer" => layer);
-                buff.mark_for_restart_stream(reason);
-            }
-            debugw!(
-                self.params.logger,
-                "restart receiver, marked buffers for restart"
-            );
+            debugw!(self.params.logger, "restart receiver, marking buffer for restart", "layer" => layer);
+            buff.mark_for_restart_stream(reason);
         }
+        debugw!(
+            self.params.logger,
+            "restart receiver, marked buffers for restart"
+        );
 
         // 4. wait for the forwarders to finish
         self.wait_for_forwarders_stop();
@@ -978,7 +978,7 @@ impl ReceiverBase {
         Some(buff)
     }
 
-    fn setup_buffer(
+    pub(super) fn setup_buffer(
         &self,
         buff: &Arc<dyn buffer::BufferProvider>,
         layer: i32,
@@ -1171,7 +1171,7 @@ impl ReceiverBase {
         b.forwarders_wait_group = WaitGroup::new();
     }
 
-    fn wait_for_forwarders_stop(&self) {
+    pub(super) fn wait_for_forwarders_stop(&self) {
         let forwarders_wait_group = {
             let b = self.buffer_mu.write();
             b.forwarders_wait_group.clone()
