@@ -5,7 +5,8 @@
 // set then), so it gives the pair of the parameters and a `Result`; `DebugInfo`'s map from
 // names to values of any type is the struct `RtpMungerDebugInfo`; `GetState` returns the
 // message by value; the number of padding packets is unsigned; `FilterRTX` takes a slice and
-// returns a vector also when it filters nothing.
+// returns a vector also when it filters nothing. Has upstream's fixes after v1.13.11: 042900449
+// (livekit/livekit#5335).
 
 use super::Error;
 use crate::protocol::livekit;
@@ -282,7 +283,16 @@ impl RtpMunger {
             };
 
             let ext_sequence_number = ext_pkt.ext_sequence_number.wrapping_sub(sn_offset);
-            if ext_sequence_number >= self.ext_last_sn {
+            if ext_sequence_number == self.ext_last_sn {
+                return (
+                    TranslationParamsRtp {
+                        sn_ordering: SequenceNumberOrdering::Duplicate,
+                        ..Default::default()
+                    },
+                    Err(Error::DuplicatePacket),
+                );
+            }
+            if ext_sequence_number > self.ext_last_sn {
                 // should not happen, just being paranoid
                 errorw!(
                     self.logger,

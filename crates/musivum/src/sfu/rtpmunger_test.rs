@@ -1,7 +1,8 @@
 // Ported from LiveKit, pkg/sfu/rtpmunger_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `require.ErrorIs` is an equality of the `Result`; a
-// test packet is a value, so `require.NotNil` on it has no counterpart.
+// test packet is a value, so `require.NotNil` on it has no counterpart. Has upstream's fixes
+// after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use super::*;
 use crate::protocol::logger;
@@ -612,4 +613,39 @@ fn test_is_on_frame_boundary() {
     let (_, err) = r.update_and_get_sn_ts(&ext_pkt, ext_pkt.packet.header.marker);
     assert_eq!(Ok(()), err);
     assert!(r.is_on_frame_boundary());
+}
+
+#[test]
+fn test_out_of_order_packet_mapping_to_last_sent_is_duplicate() {
+    let mut r = new_rtp_munger();
+    let ext_pkt = testutils::get_test_ext_packet(&testutils::TestExtPacketParams {
+        sequence_number: 100,
+        payload_size: 10,
+        ..Default::default()
+    })
+    .unwrap();
+    r.set_last_sn_ts(&ext_pkt);
+
+    let ext_pkt = testutils::get_test_ext_packet(&testutils::TestExtPacketParams {
+        sequence_number: 101,
+        payload_size: 10,
+        ..Default::default()
+    })
+    .unwrap();
+    let (_, err) = r.update_and_get_sn_ts(&ext_pkt, false);
+    assert_eq!(Ok(()), err);
+
+    // padding only packet is dropped, last sent stays at 101
+    let pad_pkt = testutils::get_test_ext_packet(&testutils::TestExtPacketParams {
+        sequence_number: 102,
+        ..Default::default()
+    })
+    .unwrap();
+    let (_, err) = r.update_and_get_sn_ts(&pad_pkt, false);
+    assert_eq!(Err(Error::PaddingOnlyPacket), err);
+
+    // repeat of last sent packet arrives behind the padding packet
+    let (translated, err) = r.update_and_get_sn_ts(&ext_pkt, false);
+    assert_eq!(Err(Error::DuplicatePacket), err);
+    assert_eq!(SequenceNumberOrdering::Duplicate, translated.sn_ordering);
 }
