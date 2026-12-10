@@ -10,8 +10,10 @@
 // the room when it is dropped (`TestRoom`). `WebRTCConfig{}` is a configuration of the node
 // with the receiver's sizes zero, as in the original, made once. A `t.Run` is a block that
 // names its subtest in the messages of its assertions; a table is a loop.
+// Of 042900449: `require.Empty(t, manager.tracks)` of `TestClosedTrackNotRegistered` asks
+// the manager for the one track's info, as the map is private to its module.
 // Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148), ae96b6b8a
-// (livekit/livekit#5175).
+// (livekit/livekit#5175), 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -1399,4 +1401,18 @@ async fn test_sync_state_while_track_moves_to_published() {
         !p.is_closed(),
         "resume forced a full reconnect for a track that moved to published"
     );
+}
+
+#[test]
+fn test_closed_track_not_registered() {
+    use crate::rtc::types::MediaTrack as _;
+
+    let manager = RoomTrackManager::new(logger::get_logger());
+    let track = new_mock_track(livekit::TrackType::Audio, "mic");
+    manager.add_track(track.clone(), &"publisher".into(), &"pubID".into());
+    assert!(manager.get_track_info(&track.id()).is_none());
+    track.is_open_returns_on_call(1, true);
+    track.is_open_returns_on_call(2, false);
+    manager.add_track(track.clone(), &"publisher".into(), &"pubID".into());
+    assert!(manager.get_track_info(&track.id()).is_none());
 }

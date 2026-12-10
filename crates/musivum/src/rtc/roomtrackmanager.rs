@@ -6,7 +6,8 @@
 // `get_track_info` does not check for it), and two tracks are the same one when they are the
 // same allocation. The loops that take a track out of its list in place are `Vec::retain`.
 // The notifiers are `Arc`s, as `utils::ChangeNotifierManager` hands them out. The tests are
-// new: the original has none.
+// new: the original has none; of 042900449, upstream's test of `AddTrack` is in room_test.rs.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 // Who holds whom: the manager holds the tracks that were added until they are removed, and
 // its notifiers; a notifier holds its observers, which is whoever waits for the track.
 
@@ -69,6 +70,9 @@ impl RoomTrackManager {
         publisher_identity: &livekit::ParticipantIdentity,
         publisher_id: &livekit::ParticipantId,
     ) {
+        if !track.is_open() {
+            return;
+        }
         let track_id = track.id();
         let mut r = self.lock.write();
         if let Some(infos) = r.tracks.get(&track_id) {
@@ -84,12 +88,17 @@ impl RoomTrackManager {
             .entry(track_id.clone())
             .or_default()
             .push(TrackInfo {
-                track,
+                track: track.clone(),
                 publisher_identity: publisher_identity.clone(),
                 publisher_id: publisher_id.clone(),
             });
         drop(r);
 
+        // A close callback may have run before the insertion became visible.
+        if !track.is_open() {
+            self.remove_track(track);
+            return;
+        }
         self.notify_track_changed(&track_id);
     }
 
