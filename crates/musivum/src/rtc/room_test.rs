@@ -1539,3 +1539,39 @@ async fn test_hidden_participant_counts() {
     assert_eq!(1, info.num_participants);
     assert_eq!(1, info.num_publishers);
 }
+
+#[test]
+fn test_track_published_subscribes_without_room_lock() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 2,
+        ..Default::default()
+    });
+    let ps = room.get_participants();
+    let publisher = ps[0].clone();
+    let subscriber = downcast(&ps[1]);
+    subscriber.subscribe_to_track_calls({
+        let room = Arc::downgrade(&room.0);
+        move |_, _| {
+            let room = room.upgrade().unwrap();
+            let r = room.lock.write();
+            assert!(!r.participants.is_empty());
+            drop(r);
+        }
+    });
+    let track = new_mock_track(livekit::TrackType::Audio, "mic");
+    track.is_open_returns(true);
+    let (done_tx, done) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let room = room.0.clone();
+        move || {
+            room.on_track_published(publisher, track);
+            let _ = done_tx.send(());
+        }
+    });
+    if done.recv_timeout(StdDuration::from_secs(1)).is_err() {
+        // the stuck call holds the room's lock, which closing the room would wait for
+        std::mem::forget(room);
+        panic!("subscription called while holding room lock");
+    }
+    assert_eq!(1, subscriber.subscribe_to_track_call_count());
+}
