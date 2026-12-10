@@ -3177,6 +3177,55 @@ async fn test_perform_rpc_forwarded_response_timeout() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_joining_reliable_packets_respect_destination_sids() {
+    let p = new_participant_for_test("joiner");
+    let helper =
+        fakes::downcast::<FakeLocalParticipantHelper>(p.params.participant_helper.clone().unwrap());
+    let cached = |sender_id: &str,
+                  seq: u32,
+                  dest_sids: Vec<livekit::ParticipantId>,
+                  dest_identities: Vec<livekit::ParticipantIdentity>| {
+        Arc::new(types::DataMessageCache {
+            sender_id: sender_id.into(),
+            seq,
+            dest_identities,
+            dest_sids,
+            ..Default::default()
+        })
+    };
+    helper.get_cached_reliable_data_message_returns(vec![
+        cached("private", 1, vec!["someone-else".into()], Vec::new()),
+        cached("broadcast", 2, Vec::new(), Vec::new()),
+        cached("sid-match", 3, vec![p.id()], Vec::new()),
+        cached(
+            "identity-match",
+            4,
+            vec!["someone-else".into()],
+            vec![p.identity()],
+        ),
+    ]);
+    p.replay_joining_reliable_messages();
+    {
+        let joining = p.reliable_data_info.joining_message_lock.lock();
+        let seqs = &joining.last_written_seqs;
+        assert!(!seqs.contains_key(&livekit::ParticipantId::from("private")));
+        assert_eq!(
+            Some(&2),
+            seqs.get(&livekit::ParticipantId::from("broadcast"))
+        );
+        assert_eq!(
+            Some(&3),
+            seqs.get(&livekit::ParticipantId::from("sid-match"))
+        );
+        assert_eq!(
+            Some(&4),
+            seqs.get(&livekit::ParticipantId::from("identity-match"))
+        );
+    }
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
 #[test]
 fn test_add_track_description_limits() {
     let good = livekit::AddTrackRequest {

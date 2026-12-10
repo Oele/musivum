@@ -5494,8 +5494,10 @@ impl ParticipantImpl {
             .helper()
             .get_cached_reliable_data_message(&joining.first_seqs)
         {
-            if !msg_cache.dest_identities.is_empty()
+            // same destination match as BroadcastDataPacketForRoom: identity or SID
+            if (!msg_cache.dest_identities.is_empty() || !msg_cache.dest_sids.is_empty())
                 && !msg_cache.dest_identities.contains(&self.identity())
+                && !msg_cache.dest_sids.contains(&self.id())
             {
                 continue;
             }
