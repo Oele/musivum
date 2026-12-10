@@ -245,6 +245,7 @@ pub struct ParticipantOptions {
 
 impl Room {
     // Not here: the parameters `agentClient`, `agentStore` and `egressLauncher`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         room: &livekit::Room,
         internal: Option<&livekit::RoomInternal>,
