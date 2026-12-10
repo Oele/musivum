@@ -16,7 +16,9 @@
 // original changes the grants in the request's context; its result has public fields, so
 // that a server can call it. `form_value` and `Values` are new: what Go's `r.FormValue`
 // and `url.ParseQuery` do with a URL's query. The errors of the file are in errors.rs.
-// `MaxClientSDK` is a static made at its first use. Has upstream's fixes after v1.13.11:
+// `MaxClientSDK` is a static made at its first use. A user agent over 1024 bytes is cut at
+// the boundary of a character at or before its 1024th byte, where Go cuts at that byte (the
+// header is read as UTF-8 here). Has upstream's fixes after v1.13.11:
 // 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
@@ -256,7 +258,12 @@ pub fn augment_client_info(ci: &mut livekit::ClientInfo, req: &Parts) {
         || sdk == Sdk::Unity as i32
         || sdk == Sdk::Unknown as i32
     {
-        let client = parse_user_agent(&header_value(&req.headers, "User-Agent"));
+        let mut ua = header_value(&req.headers, "User-Agent");
+        if ua.len() > 1024 {
+            // `ua[:1024]`, at the boundary of a character at or before the 1024th byte
+            ua.truncate(ua.floor_char_boundary(1024));
+        }
+        let client = parse_user_agent(&ua);
         if ci.browser.is_empty() {
             ci.browser = client.user_agent.family.clone();
             ci.browser_version = client.user_agent.to_version_string();

@@ -533,6 +533,39 @@ fn test_domain_ip_and_query() {
 
 // Upstream's test of utils_test.go after v1.13.11 (042900449, livekit/livekit#5335).
 #[test]
+fn test_user_agent_input_is_bounded() {
+    let long = "x".repeat(100000);
+    let req = request("/", &[("User-Agent", long.as_str())]);
+    let mut got = livekit::ClientInfo::default();
+    augment_client_info(&mut got, &req);
+    let bounded = "x".repeat(1024);
+    let req = request("/", &[("User-Agent", bounded.as_str())]);
+    let mut want = livekit::ClientInfo::default();
+    augment_client_info(&mut want, &req);
+    assert_eq!(want, got);
+}
+
+// New for musivum: the test above passes without the bound too (neither user agent names a
+// browser). A browser named only after the 1024th byte is not read.
+#[test]
+fn a_user_agent_is_read_up_to_its_1024th_byte() {
+    let ua = |pad: usize| {
+        format!(
+            "Mozilla/5.0 (X11; Linux x86_64) {}AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "x".repeat(pad)
+        )
+    };
+    let browser = |ua: &str| {
+        let mut ci = livekit::ClientInfo::default();
+        augment_client_info(&mut ci, &request("/", &[("User-Agent", ua)]));
+        ci.browser
+    };
+    assert_eq!("Chrome", browser(&ua(800)));
+    assert_eq!("Other", browser(&ua(1000)));
+}
+
+// Upstream's test of utils_test.go after v1.13.11 (042900449, livekit/livekit#5335).
+#[test]
 fn test_augment_client_info_bounds_sdk() {
     let r = request("/rtc", &[]);
 
