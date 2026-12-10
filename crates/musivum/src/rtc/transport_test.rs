@@ -30,7 +30,9 @@ use super::transport_media_sections_test::new_one_shot_media_sections_offer;
 use super::*;
 use crate::rtc::transport::FakeHandler;
 use crate::testutils::{CONNECT_TIMEOUT, eventually, eventually_async};
-use crate::webrtc::peerconnection::{DtlsRole, NodeConfig, SignalingState, register_codec};
+use crate::webrtc::peerconnection::{
+    DataChannelState, DtlsRole, NodeConfig, SignalingState, register_codec,
+};
 use crate::webrtc::{MIME_TYPE_H264, MIME_TYPE_OPUS, MIME_TYPE_RTX, MIME_TYPE_VP8};
 
 const SECOND: StdDuration = StdDuration::from_secs(1);
@@ -1991,6 +1993,35 @@ async fn test_remote_description_queue_bound() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_data_channel_admission_bound() {
+    let handler = Arc::new(FakeHandler::default());
+    let tr = PcTransport::new(transport_params(&handler)).unwrap();
+    for i in 0..limits::MAX_REMOTE_DATA_CHANNELS + 1 {
+        let dc = tr
+            .pc
+            .create_data_channel(&format!("custom-{i}"), None)
+            .unwrap();
+        tr.on_data_channel(dc.clone());
+        if i == limits::MAX_REMOTE_DATA_CHANNELS {
+            // `DataChannelStateClosing` with pion: `rtc` closes a channel that has no SCTP
+            // association yet at once
+            assert_eq!(DataChannelState::Closed, dc.ready_state());
+        }
+    }
+    assert_eq!(
+        limits::MAX_REMOTE_DATA_CHANNELS,
+        tr.lock.read().num_data_channels
+    );
+    eventually_async(
+        || handler.on_negotiation_failed_call_count() == 1,
+        SECOND,
+        StdDuration::from_millis(1),
+    )
+    .await;
+    tr.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_ice_candidate_admission_bound() {
     let handler = Arc::new(FakeHandler::default());
     let tr = PcTransport::new(transport_params(&handler)).unwrap();
@@ -2052,4 +2083,67 @@ async fn test_ice_trickle_fragment_candidate_bound() {
         before + limits::MAX_ICE_CANDIDATES,
         tr.connection_details.get_info().remote.len()
     );
+}
+
+// The client's channel is waited on with its close callback, where the original detaches it
+// when it opens and reads it until a read fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_rejected_data_track_channels_release_admission_slots() {
+    let handler_a = Arc::new(FakeHandler::default());
+    let mut params_a = transport_params(&handler_a);
+    params_a.is_offerer = true;
+    let transport_a = PcTransport::new(params_a).unwrap();
+    transport_a
+        .pc
+        .create_data_channel(RELIABLE_DATA_CHANNEL, None)
+        .unwrap();
+
+    let handler_b = Arc::new(FakeHandler::default());
+    let mut params_b = transport_params(&handler_b);
+    params_b.enable_data_tracks = false;
+    let transport_b = PcTransport::new(params_b).unwrap();
+
+    handle_ice_exchange(&transport_a, &transport_b, &handler_a, &handler_b);
+    connect_transports(
+        &transport_a,
+        &transport_b,
+        &handler_a,
+        &handler_b,
+        false,
+        1,
+        1,
+    )
+    .await;
+
+    // Each rejected channel is fully closed before the next is opened, so at most two are ever open at once.
+    for i in 0..limits::MAX_REMOTE_DATA_CHANNELS + 8 {
+        let dc = transport_a
+            .pc
+            .create_data_channel(DATA_TRACK_DATA_CHANNEL, None)
+            .unwrap();
+        let closed = Arc::new(AtomicBool::new(false));
+        dc.on_close({
+            let closed = closed.clone();
+            move || closed.store(true, Ordering::SeqCst)
+        });
+        let deadline = std::time::Instant::now() + 5 * SECOND;
+        while !closed.load(Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "server did not close rejected data track channel {i}"
+            );
+            tokio::time::sleep(TEN_MS).await;
+        }
+    }
+
+    tokio::time::sleep(StdDuration::from_millis(200)).await;
+    assert_eq!(
+        0,
+        handler_b.on_negotiation_failed_call_count(),
+        "transport failed after {} sequential rejected data track channels",
+        limits::MAX_REMOTE_DATA_CHANNELS + 8
+    );
+
+    transport_a.close();
+    transport_b.close();
 }

@@ -40,7 +40,10 @@
 // - Data channels are not detached: the writers of `sfu::datachannel` take the layer's
 //   channel, and the reading goroutine is the channel's `on_message`, set when it opens. A
 //   message longer than the original's read buffer ends the reading with the warning and
-//   the closing of the channel that a failed read has.
+//   the closing of the channel that a failed read has. What the goroutine defers (since
+//   042900449: releasing the channel's admission slot, and taking an unlabeled channel's
+//   writer out of the list) is done when the channel tells that it has closed.
+// - `go f()` (`failOnLimit`, and the buffer factory's overflow callbacks) is `time::spawn`.
 // - Migration between nodes. `SetMid` and `SetSender` are not in the layer, and a single
 //   node never takes a participant's connection over from another. `SetPreviousSdp` is
 //   kept; `initPCWithPreviousAnswer` stops where it would set the mid of a media section
@@ -349,6 +352,8 @@ pub struct PcTransport {
     one_shot_mu: Mutex<()>,
     pending_remote_descriptions: atomic::Int32,
     remote_ice_candidate_count: atomic::Int64,
+    // `numDataChannels` is in what `lock` guards
+    limit_failed: atomic::Bool,
 
     connection_details: types::IceConnectionDetails,
     selected_pair: atomic::Pointer<IceCandidatePair>,
@@ -371,6 +376,7 @@ struct PcTransportInner {
     lossy_dc_opened: bool,
     data_track_dc: Option<Arc<DataChannelWriter<DataChannel>>>,
     unlabeled_data_channels: Vec<Arc<DataChannelWriter<DataChannel>>>,
+    num_data_channels: usize,
 
     ice_first_started_at: Time,
     ice_first_connected_at: Time,
@@ -793,6 +799,7 @@ impl PcTransport {
                 one_shot_mu: Mutex::new(()),
                 pending_remote_descriptions: atomic::Int32::new(0),
                 remote_ice_candidate_count: atomic::Int64::new(0),
+                limit_failed: atomic::Bool::new(false),
                 pc,
                 me,
                 sink,
@@ -1179,18 +1186,43 @@ impl PcTransport {
     }
 
     fn on_data_channel(&self, dc: Arc<DataChannel>) {
+        {
+            let mut inner = self.lock.write();
+            if inner.num_data_channels >= limits::MAX_REMOTE_DATA_CHANNELS {
+                drop(inner);
+                let _ = dc.close();
+                self.fail_on_limit("data channel count limit exceeded");
+                return;
+            }
+            inner.num_data_channels += 1;
+        }
+        let release: Release = {
+            let this = self.this.clone();
+            let release_once = std::sync::Once::new();
+            Arc::new(move || {
+                release_once.call_once(|| {
+                    if let Some(t) = this.upgrade() {
+                        t.lock.write().num_data_channels -= 1;
+                    }
+                });
+            })
+        };
+        dc.on_close({
+            let release = release.clone();
+            move || release()
+        });
         let this = self.this.clone();
         let weak_dc = Arc::downgrade(&dc);
         dc.on_open(move || {
             let (Some(t), Some(dc)) = (this.upgrade(), weak_dc.upgrade()) else {
                 return;
             };
-            t.on_data_channel_open(&dc);
+            t.on_data_channel_open(&dc, &release);
         });
     }
 
     // The function the original gives `dc.OnOpen` in `onDataChannel`.
-    fn on_data_channel_open(&self, dc: &Arc<DataChannel>) {
+    fn on_data_channel_open(&self, dc: &Arc<DataChannel>, release: &Release) {
         debugw!(
             self.params.logger,
             &format!("{} data channel open", dc.label())
@@ -1265,6 +1297,7 @@ impl PcTransport {
 
         if !is_handled {
             let _ = dc.close();
+            release();
             return;
         }
 
@@ -1277,6 +1310,7 @@ impl PcTransport {
             } else {
                 DataChannelReader::Kind(kind)
             },
+            Some(release.clone()),
         );
 
         self.maybe_notify_fully_established();
@@ -1289,8 +1323,33 @@ impl PcTransport {
     }
 
     // The goroutine that reads a data channel upstream: the channel's message callback (see
-    // the header).
-    fn read_data_channel(&self, dc: &Arc<DataChannel>, reader: DataChannelReader) {
+    // the header). The goroutine of a channel the remote peer opened (`onDataChannel`, which
+    // gives `release`) ends when a read fails, as it does once the channel has closed; what
+    // it defers is done here when the channel tells that it has closed.
+    fn read_data_channel(
+        &self,
+        dc: &Arc<DataChannel>,
+        reader: DataChannelReader,
+        release: Option<Release>,
+    ) {
+        if let Some(release) = release {
+            let this = self.this.clone();
+            let weak_dc = Arc::downgrade(dc);
+            dc.on_close(move || {
+                if matches!(reader, DataChannelReader::Unlabeled)
+                    && let Some(t) = this.upgrade()
+                {
+                    t.lock.write().unlabeled_data_channels.retain(|writer| {
+                        !std::ptr::eq(
+                            Arc::as_ptr(writer.buffered_amount_getter()),
+                            weak_dc.as_ptr(),
+                        )
+                    });
+                }
+                release();
+            });
+        }
+
         let this = self.this.clone();
         let weak_dc = Arc::downgrade(dc);
         let label = dc.label().to_string();
@@ -1706,6 +1765,7 @@ impl PcTransport {
                 } else {
                     DataChannelReader::Kind(kind)
                 },
+                None,
             );
 
             t.maybe_notify_fully_established();
@@ -1743,7 +1803,7 @@ impl PcTransport {
                     t.params.datachannel_slow_threshold,
                 )));
 
-            t.read_data_channel(&dc, DataChannelReader::Unlabeled);
+            t.read_data_channel(&dc, DataChannelReader::Unlabeled, None);
         });
         Ok(())
     }
@@ -3727,6 +3787,16 @@ impl PcTransport {
         (max_ice_candidates - prev).max(0).min(n as i64) as usize
     }
 
+    // failOnLimit fails the transport once when the remote peer goes over a limit.
+    fn fail_on_limit(&self, reason: &str) {
+        if !self.limit_failed.swap(true)
+            && let Some(t) = self.this.upgrade()
+        {
+            let reason = reason.to_string();
+            time::spawn(async move { t.on_negotiation_failed(true, &reason) });
+        }
+    }
+
     fn on_negotiation_failed(&self, warning: bool, reason: &str) {
         let local_current = self.pc.current_local_description();
         let local_pending = self.pc.pending_local_description();
@@ -3798,6 +3868,9 @@ enum DataChannelSlot {
     Lossy,
     DataTrack,
 }
+
+// What `onDataChannel` gives back the admission slot of a data channel with, once (`release`).
+type Release = Arc<dyn Fn() + Send + Sync>;
 
 // Which of the handler's methods a data channel's messages go to.
 #[derive(Clone, Copy)]
