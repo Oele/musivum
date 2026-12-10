@@ -61,12 +61,9 @@
 // changes of the agents' dispatches (`agentDispatchMu`, `hasPendingJobs`, the store in
 // `DeleteAgentDispatch`, the bound of `createAgentDispatch` with
 // `oldestFinishedAgentDispatchLocked`, `isAgentDispatchFinishedLocked` and
-// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`. Not here yet, as
-// each waits for a change of another file: the bound of a simulated speaker update in
-// `onSimulateScenario` (its error, in errors.rs), the join timer's close cleanup in `Join`
-// (`ParticipantCloseKeyJoinTimer`, in types/interfaces.rs) and the destination SIDs of a
-// cached data message in `onDataMessage` (`DataMessageCache.DestSIDs`, in
-// types/interfaces.rs).
+// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`. Not here yet, as it
+// waits for a change of another file: the join timer's close cleanup in `Join`
+// (`ParticipantCloseKeyJoinTimer`, in types/interfaces.rs).
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -77,7 +74,7 @@
 //   `OnParticipantChanged` and `OnRoomUpdated` are held by the room: whoever sets one must
 //   not have it hold the room strongly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -94,6 +91,7 @@ use super::utils::{chunk_proto_batch, logger_with_room, maybe_truncate_ip};
 use crate::config;
 use crate::go::atomic;
 use crate::go::time::{self, Duration, Time};
+use crate::limits;
 use crate::protocol::codecs::mime::MimeType;
 use crate::protocol::livekit;
 use crate::protocol::logger::{self, Logger};
@@ -228,6 +226,7 @@ struct BatchedUpdates {
 // What `simulationLock sync.Mutex` guards upstream.
 #[derive(Default)]
 struct SimulationState {
+    simulated_speaker_updates: HashSet<livekit::ParticipantId>,
     disconnect_signal_on_resume_participants: HashMap<livekit::ParticipantIdentity, Time>,
     disconnect_signal_on_resume_no_messages_participants:
         HashMap<livekit::ParticipantIdentity, DisconnectSignalOnResumeNoMessages>,
@@ -998,6 +997,21 @@ impl Room {
 
         match &simulate_scenario.scenario {
             Some(Scenario::SpeakerUpdate(speaker_update)) => {
+                if *speaker_update < 1
+                    || *speaker_update as usize > limits::MAX_SIMULATED_SPEAKER_UPDATE_SECONDS
+                {
+                    return Err(Error::SimulatedSpeakerUpdateDuration(
+                        limits::MAX_SIMULATED_SPEAKER_UPDATE_SECONDS,
+                    ));
+                }
+                // at most one pending simulated speaker update per participant
+                let mut s = self.simulation_lock.lock();
+                if s.simulated_speaker_updates.contains(&participant.id()) {
+                    return Ok(());
+                }
+                s.simulated_speaker_updates.insert(participant.id());
+                drop(s);
+
                 infow!(
                     self.logger,
                     "simulating speaker update",
@@ -1006,17 +1020,24 @@ impl Room {
                 );
                 {
                     let room = self.this.clone();
-                    let participant_id = participant.id();
-                    let after = Duration::from_secs(*speaker_update as i64);
-                    time::spawn(async move {
-                        time::sleep(after).await;
-                        if let Some(room) = room.upgrade() {
-                            room.send_speaker_changes(&[livekit::SpeakerInfo {
-                                sid: participant_id.as_str().to_string(),
-                                active: false,
-                                level: 0.0,
-                            }]);
+                    let participant = participant.clone();
+                    time::after_func(Duration::from_secs(*speaker_update as i64), move || {
+                        let Some(room) = room.upgrade() else {
+                            return;
+                        };
+                        room.simulation_lock
+                            .lock()
+                            .simulated_speaker_updates
+                            .remove(&participant.id());
+
+                        if participant.is_closed() || room.is_closed() {
+                            return;
                         }
+                        room.send_speaker_changes(&[livekit::SpeakerInfo {
+                            sid: participant.id().as_str().to_string(),
+                            active: false,
+                            level: 0.0,
+                        }]);
                     });
                 }
                 self.send_speaker_changes(&[livekit::SpeakerInfo {

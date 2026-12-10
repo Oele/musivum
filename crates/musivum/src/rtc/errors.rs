@@ -160,6 +160,11 @@ pub enum Error {
     #[error("remote description exceeds transport limits")]
     RemoteDescriptionLimit,
 
+    // room.go: the error `onSimulateScenario` makes (`fmt.Errorf`) for a simulated speaker
+    // update whose duration is out of bounds; the bound is the variant's value
+    #[error("speaker update duration must be between 1 and {0} seconds")]
+    SimulatedSpeakerUpdateDuration(usize),
+
     // participant.go: `ErrMoveOldClientVersion` and the other error of `SupportsMoving`,
     // `FailedPrecondition`s of psrpc upstream, which is not ported
     #[error("participant client version does not support moving")]

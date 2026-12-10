@@ -16,9 +16,8 @@
 // (livekit/livekit#5175), 042900449 (livekit/livekit#5335). Of 042900449, the move of
 // `prometheus.Init` after the logger's in `init()` has nothing to move here, and
 // `TestDeletedDispatchLeavesPersistentStore` and `TestAgentDispatchCountBound`, of the
-// agents' dispatches, are not here. Not here yet: `TestSimulatedSpeakerUpdateBound` and
-// `TestJoinWatchdogRegistersCloseCleanup`, which wait for the parts of room.rs they test (see
-// its header).
+// agents' dispatches, are not here. Not here yet: `TestJoinWatchdogRegistersCloseCleanup`, which
+// waits for the part of room.rs it tests (see its header).
 
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -1770,4 +1769,37 @@ async fn test_subscriber_batch_does_not_flush_publisher_early() {
     drop(batched);
     assert!(publisher_queued);
     assert!(!subscriber_queued);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_simulated_speaker_update_bound() {
+    use livekit::simulate_scenario::Scenario;
+
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        ..Default::default()
+    });
+    let p = room.get_participants()[0].clone();
+    let pending = || room.simulation_lock.lock().simulated_speaker_updates.len();
+    let speaker_update = |seconds| livekit::SimulateScenario {
+        scenario: Some(Scenario::SpeakerUpdate(seconds)),
+    };
+
+    assert!(
+        room.on_simulate_scenario(p.clone(), &speaker_update(2147483647))
+            .is_err()
+    );
+    for _ in 0..100 {
+        assert_eq!(
+            Ok(()),
+            room.on_simulate_scenario(p.clone(), &speaker_update(1))
+        );
+    }
+    assert_eq!(1, pending());
+    eventually_async(
+        || pending() == 0,
+        StdDuration::from_secs(3),
+        StdDuration::from_millis(50),
+    )
+    .await;
 }
