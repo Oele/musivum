@@ -5,13 +5,15 @@
 // returns the handler in an `Arc`, not as the interface. A request is logged by its `Debug`,
 // where the original logs it through `logger.Proto`, which leaves out what the protocol
 // marks as sensitive. The test at the end is new: the original has none.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::{Arc, Weak};
 
 use super::errors::Error;
 use super::interfaces::ParticipantSignalHandler;
+use crate::limits;
 use crate::protocol::livekit::{self, signal_request};
-use crate::protocol::logger::Logger;
+use crate::protocol::logger::{self, Logger};
 use crate::routing::Message;
 use crate::rtc::types::{LocalParticipant, ParticipantCloseReason};
 use crate::{debugw, warnw};
@@ -122,7 +124,7 @@ impl ParticipantSignalHandler for SignalHandler {
                     warnw!(
                         self.params.logger,
                         "could not update subscription permission", err,
-                        "permissions" => subscription_permission,
+                        "permissions" => logger::proto_with_limit(subscription_permission, limits::MAX_LOGGED_PROTO_BYTES),
                     );
                 }
             }
@@ -132,7 +134,7 @@ impl ParticipantSignalHandler for SignalHandler {
                     warnw!(
                         self.params.logger,
                         "could not sync state", err,
-                        "state" => sync_state,
+                        "state" => logger::proto_with_limit(sync_state, limits::MAX_LOGGED_PROTO_BYTES),
                     );
                 }
             }
@@ -142,7 +144,7 @@ impl ParticipantSignalHandler for SignalHandler {
                     warnw!(
                         self.params.logger,
                         "could not simulate scenario", err,
-                        "simulate" => simulate,
+                        "simulate" => logger::proto_with_limit(simulate, limits::MAX_LOGGED_PROTO_BYTES),
                     );
                 }
             }
@@ -162,7 +164,7 @@ impl ParticipantSignalHandler for SignalHandler {
                     warnw!(
                         self.params.logger,
                         "could not update audio track", err,
-                        "update" => update_audio_track,
+                        "update" => logger::proto_with_limit(update_audio_track, limits::MAX_LOGGED_PROTO_BYTES),
                     );
                 }
             }
@@ -172,7 +174,7 @@ impl ParticipantSignalHandler for SignalHandler {
                     warnw!(
                         self.params.logger,
                         "could not update video track", err,
-                        "update" => update_video_track,
+                        "update" => logger::proto_with_limit(update_video_track, limits::MAX_LOGGED_PROTO_BYTES),
                     );
                 }
             }
