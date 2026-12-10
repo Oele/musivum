@@ -273,6 +273,35 @@ a client's preferred ICE candidate protocol (#5267, #5268, #5270), telemetry, st
 and logging, data features (#5112, #5113, #5185, #5285), the RTP statistics refactors (#5220,
 #5237), agents, SIP, egress and ingress.
 
+Taken on 2026-12-10:
+
+- **042900449 (#5335)**, LiveKit's security review: about 80 fixes in one squash, bounds on
+  what a client can make the server hold or compute and fixes of what a client could do to
+  others. musivum has its `pkg/limits` (`crate::limits`) and configuration, and its parts for
+  the sfu (dependency descriptors, frame rate history, munger, NACK gaps, RED, stream
+  trackers, receivers), the transport (remote descriptions and ICE fragments, candidates,
+  data channels and their send buffers, media buffers per participant), the embedded TURN
+  server (relays to broadcast and local addresses, permission peers, the allocation quota
+  per identity in a room), signalling and the service layer (socket writes, decode budgets
+  for signal and API messages, connect parameters, client-sent values in metric labels and
+  logs, identity suffixes), participants and data (track and data track descriptions, data
+  track count, failed binds, data packets' destinations) and the room (subscription entries,
+  speaker simulation, join timer, publisher update throttle). Each file it changes lists it;
+  the commits ("..., as upstream since livekit/livekit#5335") say which sub-fix they take.
+  Not taken: its parts for agents, WebTransport and HTTP/3, WHIP, ingress and Redis, which
+  musivum does not have.
+- 578a1e934 (#5334), e08b71d57 (#5328).
+- From livekit/mediatransportutil v0.0.0-20261116220501-6af81419a977, the version LiveKit's
+  main uses: `NackQueue.PushRange` (which #5335 calls), and the fixes of an H.264 crop larger
+  than the frame, of `IsVP9KeyFrame` given a packet without frame bytes, and of the one-way
+  delay estimator with a zero long term delta. The rest of that version waits for the pin.
+
+Left for the next release: bfcc7af12 (#5338). Its transport part narrows #5335's estimate of
+an ICE restart's size to one fragment, which is right only once candidates are patched into
+one media section (livekit/protocol 06a2e553b, livekit/protocol#1941); musivum's
+`protocol/sdp` still copies them into every section, for which #5335's estimate is the right
+one. Its room part is about agents.
+
 ## Open questions
 
 - Upstream discussions cover the [RTP padding size](https://github.com/webrtc-rs/rtc/issues/327)
