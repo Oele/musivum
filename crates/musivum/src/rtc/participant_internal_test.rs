@@ -39,6 +39,9 @@
 //   a negotiation, so a client offers the publisher an audio section, which gives the
 //   publisher a receiving transceiver with mid "0" (the migration is set complete first, so
 //   that the offer is not held).
+// - The psrpc code of the limit errors of `UpdateMetadata` (`psrpc.InvalidArgument`,
+//   TestUpdateMetadataLimitErrors): psrpc is not ported, and the error has no code here; the
+//   assertion is on the error itself.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
@@ -1951,6 +1954,9 @@ pub(in crate::rtc) struct ParticipantOpts {
     // `p.params.EnableDataTracks = true` of participant_data_track_test.go, which sets it
     // after the participant is made: the params cannot change then here
     pub(in crate::rtc) enable_data_tracks: bool,
+    // `p.params.LimitConfig.X = ...` of the tests of 042900449, which set it after the
+    // participant is made: as `enable_data_tracks`
+    pub(in crate::rtc) limit_config: config::LimitConfig,
 }
 
 pub(in crate::rtc) fn new_participant_for_test_with_opts(
@@ -2016,7 +2022,7 @@ pub(in crate::rtc) fn new_participant_for_test_with_opts(
         name: Default::default(),
         audio_config: Default::default(),
         video_config: Default::default(),
-        limit_config: Default::default(),
+        limit_config: opts.limit_config,
         trailer: Vec::new(),
         congestion_control_config: Default::default(),
         sim_tracks: HashMap::new(),
@@ -3265,6 +3271,133 @@ async fn test_participant_unsequenced_messages_do_not_fill_server_join_queue() {
 // `BroadcastDataMessageForRoomFrom` and the holding of unlabeled messages while the reliable
 // channel opens, which came after v1.13.11 with livekit/livekit#5113, not taken: unlabeled
 // messages are not held here, so they cannot fill the queue.
+
+fn attributes(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_metadata_limit_errors() {
+    for (name, update) in [
+        (
+            "name",
+            livekit::UpdateParticipantMetadata {
+                name: "too long a name".to_string(),
+                ..Default::default()
+            },
+        ),
+        (
+            "metadata",
+            livekit::UpdateParticipantMetadata {
+                metadata: "too much metadata".to_string(),
+                ..Default::default()
+            },
+        ),
+        (
+            "attributes",
+            livekit::UpdateParticipantMetadata {
+                attributes: attributes(&[("a", "too much data")]),
+                ..Default::default()
+            },
+        ),
+        (
+            "merged attributes",
+            livekit::UpdateParticipantMetadata {
+                attributes: attributes(&[("b", "12345")]),
+                ..Default::default()
+            },
+        ),
+    ] {
+        let p = new_participant_for_test_with_opts(
+            "metadata-limits",
+            Some(ParticipantOpts {
+                limit_config: config::LimitConfig {
+                    max_participant_name_length: 10,
+                    max_metadata_size: 10,
+                    max_attributes_size: 10,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        );
+        p.set_attributes(&attributes(&[("a", "12345")]));
+        let sink = fake_sink(&p);
+        let before = sink.write_message_call_count();
+
+        let err = p.update_metadata(&update, true);
+        // `psrpc.InvalidArgument`: see the header
+        assert!(
+            matches!(
+                err,
+                Err(Error::Signalling(
+                    signalling::Error::NameExceedsLimits
+                        | signalling::Error::MetadataExceedsLimits
+                        | signalling::Error::AttributesExceedsLimits
+                ))
+            ),
+            "{name}: {err:?}"
+        );
+        assert_eq!(before + 1, sink.write_message_call_count(), "{name}");
+        let res = signal_response(sink.write_message_args_for_call(before));
+        let Some(livekit::signal_response::Message::RequestResponse(rr)) = res.message else {
+            panic!("{name}: not a RequestResponse: {res:?}");
+        };
+        assert_eq!(
+            livekit::request_response::Reason::LimitExceeded,
+            rr.reason(),
+            "{name}"
+        );
+        assert_eq!(
+            attributes(&[("a", "12345")]),
+            p.claim_grants().attributes,
+            "{name}"
+        );
+        let _ = p.close(false, types::ParticipantCloseReason::None, false);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_attributes_limit_after_merge() {
+    let p = new_participant_for_test_with_opts(
+        "attributes",
+        Some(ParticipantOpts {
+            limit_config: config::LimitConfig {
+                max_attributes_size: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    );
+    let update = |pairs: &[(&str, &str)]| livekit::UpdateParticipantMetadata {
+        attributes: attributes(pairs),
+        ..Default::default()
+    };
+    assert_eq!(Ok(()), p.update_metadata(&update(&[("a", "12345")]), true));
+    assert!(p.update_metadata(&update(&[("b", "12345")]), true).is_err());
+    assert_eq!(attributes(&[("a", "12345")]), p.claim_grants().attributes);
+    assert_eq!(
+        Ok(()),
+        p.update_metadata(&update(&[("a", ""), ("b", "12345")]), true)
+    );
+    assert_eq!(attributes(&[("b", "12345")]), p.claim_grants().attributes);
+    std::thread::scope(|s| {
+        for i in 0..8 {
+            let p = &p;
+            s.spawn(move || {
+                let _ = p.set_attributes_internal(&attributes(&[(&i.to_string(), "12")]));
+            });
+        }
+    });
+    assert!(
+        p.params
+            .limit_config
+            .check_attributes_size(&p.claim_grants().attributes)
+    );
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
 
 #[test]
 fn test_add_track_description_limits() {

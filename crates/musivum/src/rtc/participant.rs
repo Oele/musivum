@@ -950,16 +950,20 @@ impl ParticipantImpl {
             return send_request_response(request_response, Some(err));
         }
 
+        // `update.Attributes != nil`: a map that was not sent is empty here, and
+        // `setAttributes` does nothing with an empty one
+        if !update.attributes.is_empty()
+            && let Err(err) = self.set_attributes_internal(&update.attributes)
+        {
+            request_response.reason = livekit::request_response::Reason::LimitExceeded as i32;
+            request_response.message = "exceeds attributes size limit".to_string();
+            return send_request_response(request_response, Some(err));
+        }
         if !update.name.is_empty() {
             self.set_name(&update.name);
         }
         if !update.metadata.is_empty() {
             self.set_metadata(&update.metadata);
-        }
-        // `update.Attributes != nil`: a map that was not sent is empty here, and
-        // `SetAttributes` does nothing with an empty one
-        if !update.attributes.is_empty() {
-            self.set_attributes(&update.attributes);
         }
         send_request_response(request_response, None)
     }
@@ -1016,8 +1020,16 @@ impl ParticipantImpl {
     }
 
     pub fn set_attributes(&self, attrs: &HashMap<String, String>) {
+        let _ = self.set_attributes_internal(attrs);
+    }
+
+    // `setAttributes`: the original has two methods whose names differ in case only.
+    fn set_attributes_internal(
+        &self,
+        attrs: &HashMap<String, String>,
+    ) -> Result<(), signalling::Error> {
         if attrs.is_empty() {
-            return;
+            return Ok(());
         }
         let on_claims_changed = {
             let mut inner = self.lock.write();
@@ -1033,6 +1045,13 @@ impl ParticipantImpl {
             for k in keys_to_delete {
                 grants.attributes.remove(k);
             }
+            if !self
+                .params
+                .limit_config
+                .check_attributes_size(&grants.attributes)
+            {
+                return Err(signalling::Error::AttributesExceedsLimits);
+            }
 
             *self.grants.write() = Arc::new(grants);
             inner.require_broadcast = true; // already checked above
@@ -1047,6 +1066,7 @@ impl ParticipantImpl {
         if let Some(on_claims_changed) = on_claims_changed {
             on_claims_changed(p);
         }
+        Ok(())
     }
 
     pub fn claim_grants(&self) -> Arc<auth::ClaimGrants> {
