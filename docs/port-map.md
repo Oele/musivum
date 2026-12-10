@@ -236,6 +236,7 @@ the code is written against the Rust library. X = left out.
 | `participant_data_track.go`, `datatrack.go`, `datadowntrack.go`, `datatrack_stats.go`, `updatatrackmanager.go` | 815 / 71 | L | Data tracks (a newer kind of data channel traffic with handles). After the first call. |
 | `participant_data_blob.go`, `participant_data_blob_handler.go` | 214 / 530 | L | Data blobs stored with a participant. After the first call. |
 | `transport.go` | 3533 / 1616 (three test files) | W | `PCTransport`: the peer connection. Negotiation state machine, ICE, data channels, the estimator and pacer per connection, stream allocator hookup. The negotiation logic (who offers, glare, restarts, pending candidates) is kept in the same shape. Its tests connect two pion peer connections in one process; in Rust they connect the chosen library to itself. |
+| `transport_sdp_limits.go` | added after v1.13.11 | L | Bounds on the structure of a remote description and on the candidates of an ICE fragment, from 042900449 (livekit/livekit#5335). Ported as `transport_sdp_limits.rs`; its tests are in `transport_media_sections_test.rs`, as upstream. |
 | `transportmanager.go` | 1134 | L, W | The publisher and subscriber transports of one participant (or the single one), fallback from UDP to TCP to TURN, data channel sending with back pressure. |
 | `transport/` | 122 | L | The handler interface and negotiation states. |
 | `mediatrack.go` | 726 / 197 | L | A published track: receivers per codec, dynacast, quality, RTCP to the publisher. |

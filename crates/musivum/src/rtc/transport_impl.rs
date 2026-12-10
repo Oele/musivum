@@ -65,9 +65,14 @@
 // selector of musivum's copy of `rtc-ice` (third_party/rtc-ice, MUSIVUM.md), always on for a
 // full agent. Its switch `DisableNominationFollower` (in these parameters, the manager's and
 // the participant's) has nothing to turn off there and is not carried; nothing upstream sets it
-// (at 05318853f). - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117),
+// (at 05318853f).
+// - The bounds on client input of 042900449 (livekit/livekit#5335, after v1.13.11): the size
+//   check after an ICE restart fragment is patched in uses pion's `MarshalSize`, which the SDP
+//   crate of `rtc` does not have; `marshal_size` at the end of this file counts what
+//   `marshal` would write without writing it.
+// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117),
 // 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276), 05318853f
-// (livekit/livekit#5333).
+// (livekit/livekit#5333), 042900449 (livekit/livekit#5335).
 //
 // Who holds whom: the transport holds its connection (the only handle), its sink, stream
 // allocator, estimator, pacer, the writers of its data channels and, in its parameters, its
@@ -88,6 +93,7 @@ use rand::RngExt;
 use crate::config;
 use crate::go::atomic;
 use crate::go::time::{self, Duration, Time, Timer};
+use crate::limits;
 use crate::mediatransportutil::rtcconfig;
 use crate::mediatransportutil::twcc;
 use crate::protocol::codecs::mime;
@@ -96,6 +102,7 @@ use crate::protocol::logger::Logger;
 use crate::protocol::sdp as lksdp;
 use crate::protocol::utils::mono;
 use crate::rtc::transport::{Handler, NegotiationState};
+use crate::rtc::transport_sdp_limits::{validate_ice_fragment, validate_remote_sdp};
 use crate::rtc::types;
 use crate::rtc::{
     ClientInfo, DirectionConfig, Error, RtcpFeedbackConfig, WebRtcConfig, create_media_engine,
@@ -1986,7 +1993,13 @@ impl PcTransport {
         sd: SessionDescription,
         remote_id: u32,
     ) -> Result<(), Error> {
+        if sd.sdp.len() > limits::MAX_REMOTE_SDP_SIZE {
+            return Err(Error::RemoteDescriptionLimit);
+        }
         let parsed = sd.unmarshal();
+        if let Ok(parsed) = &parsed {
+            validate_remote_sdp(parsed)?;
+        }
         if self.params.use_one_shot_signalling_mode {
             if sd.r#type == SdpType::Offer {
                 let remote_offer_id = self.remote_offer_id.load();
@@ -2148,11 +2161,17 @@ impl PcTransport {
             return Err(Error::NotSynchronousLocalCandidatesMode);
         }
 
+        if sdp_fragment.len() > limits::MAX_REMOTE_SDP_SIZE {
+            return Err(Error::InvalidSdpFragment);
+        }
+
         let mut parsed_fragment = lksdp::SdpFragment::default();
         if let Err(err) = parsed_fragment.unmarshal(sdp_fragment) {
             warnw!(self.params.logger, "could not parse SDP fragment", err, "sdpFragment" => sdp_fragment);
             return Err(Error::InvalidSdpFragment);
         }
+
+        validate_ice_fragment(&parsed_fragment)?;
 
         let Some(crd) = self.pc.current_remote_description() else {
             warnw!(self.params.logger, "no remote description", nil);
@@ -2246,11 +2265,17 @@ impl PcTransport {
             return Err(Error::NotSynchronousLocalCandidatesMode);
         }
 
+        if sdp_fragment.len() > limits::MAX_REMOTE_SDP_SIZE {
+            return Err(Error::InvalidSdpFragment);
+        }
+
         let mut parsed_fragment = lksdp::SdpFragment::default();
         if let Err(err) = parsed_fragment.unmarshal(sdp_fragment) {
             warnw!(self.params.logger, "could not parse SDP fragment", err, "sdpFragment" => sdp_fragment);
             return Err(Error::InvalidSdpFragment);
         }
+
+        validate_ice_fragment(&parsed_fragment)?;
 
         let Some(crd) = self.pc.current_remote_description() else {
             warnw!(self.params.logger, "no remote description", nil);
@@ -2265,11 +2290,25 @@ impl PcTransport {
             }
         };
 
+        // The current description was validated on receipt. Restarts copy candidates
+        // into every media section, so its candidate count can exceed the input limit.
+        // Bound the repeated candidate and credential copies before the protocol helper allocates them.
+        if crd.sdp.len() + parsed_remote.media_descriptions.len() * sdp_fragment.len()
+            > limits::MAX_REMOTE_SDP_SIZE
+        {
+            return Err(Error::RemoteDescriptionLimit);
+        }
         if let Err(err) =
             parsed_fragment.patch_ice_credential_and_candidates_into_sdp(&mut parsed_remote)
         {
             warnw!(self.params.logger, "could not patch SDP fragment into remote description", err, "offer" => crd, "sdpFragment" => sdp_fragment);
             return Err(err.into());
+        }
+
+        // Duplicate credential attributes can expand more than the estimate above.
+        // Check the exact size before Marshal allocates the serialized description.
+        if marshal_size(&parsed_remote) > limits::MAX_REMOTE_SDP_SIZE {
+            return Err(Error::RemoteDescriptionLimit);
         }
 
         // `parsedRemote.Marshal()`, which cannot fail here
@@ -4192,6 +4231,21 @@ fn fec_pairs_from_sdp(s: &sdp::SessionDescription, logger: &Logger) -> HashMap<u
 }
 
 // ----------------------
+
+// pion's `SessionDescription.MarshalSize`, which the SDP crate of `rtc` does not have: the length
+// of what `marshal` gives, counted without making it.
+fn marshal_size(s: &sdp::SessionDescription) -> usize {
+    struct Counter(usize);
+    impl fmt::Write for Counter {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            self.0 += s.len();
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    let _ = fmt::write(&mut counter, format_args!("{s}"));
+    counter.0
+}
 
 struct IceCandidatePairStatsEncoder<'a> {
     stats: &'a [IceCandidatePairStats],

@@ -149,6 +149,10 @@ pub enum Error {
     #[error(transparent)]
     DataChannelWriter(#[from] crate::sfu::datachannel::Error),
 
+    // transport_sdp_limits.go
+    #[error("remote description exceeds transport limits")]
+    RemoteDescriptionLimit,
+
     // participant.go: `ErrMoveOldClientVersion` and the other error of `SupportsMoving`,
     // `FailedPrecondition`s of psrpc upstream, which is not ported
     #[error("participant client version does not support moving")]

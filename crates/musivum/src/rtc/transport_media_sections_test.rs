@@ -5,15 +5,19 @@
 // binds to the first codec of its MIME type it is offered, as pion's does. `t.Cleanup` is the
 // harness's `Drop`. The waits of the harness are on the runtime. `multiCodecTrack` embeds the
 // static track and hands its methods on to it; its `BindableCodecs` is the method of
-// `webrtc::TrackLocal` that stands for it (see `webrtc/track.rs`).
-// Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
+// `webrtc::TrackLocal` that stands for it (see `webrtc/track.rs`). `newOneShotMediaSectionsOffer`
+// gives the client with the transport, and its `t.Cleanup` is the `Drop` of what it gives.
+// Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 042900449
+// (livekit/livekit#5335).
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use parking_lot::Mutex;
 
-use super::transport_test::{codec, new_node, register_codecs, transport_params};
+use super::transport_test::{
+    codec, new_node, new_peer_connection_with, register_codecs, transport_params, web_rtc_config,
+};
 use super::*;
 use crate::rtc::transport::FakeHandler;
 use crate::testutils::eventually_async;
@@ -628,4 +632,188 @@ async fn test_suppress_codec_mismatched_sender() {
             );
         }
     }
+}
+
+#[test]
+fn test_remote_description_resource_limits() {
+    let media = || sdp::MediaDescription {
+        media_name: sdp::MediaName {
+            formats: vec!["96".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut description = sdp::SessionDescription {
+        media_descriptions: vec![media()],
+        ..Default::default()
+    };
+    assert_eq!(Ok(()), validate_remote_sdp(&description));
+    description.media_descriptions[0].media_name.formats =
+        vec![String::new(); limits::MAX_SDP_FORMATS + 1];
+    assert_eq!(
+        Err(Error::RemoteDescriptionLimit),
+        validate_remote_sdp(&description)
+    );
+    description.media_descriptions[0] = media();
+    description.media_descriptions[0].attributes =
+        vec![sdp::Attribute::default(); limits::MAX_SDP_ATTRIBUTES_PER_SECTION + 1];
+    assert_eq!(
+        Err(Error::RemoteDescriptionLimit),
+        validate_remote_sdp(&description)
+    );
+    description.media_descriptions = (0..1028).map(|_| media()).collect();
+    assert_eq!(Ok(()), validate_remote_sdp(&description));
+    description.media_descriptions =
+        vec![sdp::MediaDescription::default(); limits::MAX_SDP_MEDIA_SECTIONS + 1];
+    assert_eq!(
+        Err(Error::RemoteDescriptionLimit),
+        validate_remote_sdp(&description)
+    );
+    description.media_descriptions = vec![media()];
+    for _ in 0..limits::MAX_ICE_CANDIDATES + 1 {
+        description.media_descriptions[0]
+            .attributes
+            .push(sdp::Attribute::new(
+                "candidate".to_string(),
+                Some("1 1 udp 1 192.0.2.1 5000 typ host".to_string()),
+            ));
+    }
+    assert_eq!(
+        Err(Error::RemoteDescriptionLimit),
+        validate_remote_sdp(&description)
+    );
+}
+
+// What `newOneShotMediaSectionsOffer` gives; `t.Cleanup` is its `Drop`.
+struct OneShotMediaSectionsOffer {
+    tr: Arc<PcTransport>,
+    client: PeerConnection,
+    offer: SessionDescription,
+}
+
+impl Drop for OneShotMediaSectionsOffer {
+    fn drop(&mut self) {
+        self.tr.close();
+        let _ = self.client.close();
+    }
+}
+
+fn new_one_shot_media_sections_offer(num_media_sections: usize) -> OneShotMediaSectionsOffer {
+    let codecs = vec![codec(MIME_TYPE_VP8)];
+    let handler = Arc::new(FakeHandler::default());
+    let mut params = transport_params(&handler);
+    let mut config = (*web_rtc_config()).clone();
+    config.buffer_factory =
+        Some(buffer::FactoryOfBufferFactory::new(500, 200).create_buffer_factory());
+    params.config = Arc::new(config);
+    params.enabled_publish_codecs = codecs.clone();
+    params.use_one_shot_signalling_mode = true;
+    let tr = PcTransport::new(params).unwrap();
+    let engine = register_codecs(&codecs, RtcpFeedbackConfig::default());
+    let client = new_peer_connection_with(engine);
+    for _ in 0..num_media_sections {
+        client
+            .add_transceiver_from_kind(RtpCodecType::Video, sendonly())
+            .unwrap();
+    }
+    let offer = client.create_offer(None).unwrap();
+    client.set_local_description(offer.clone()).unwrap();
+    OneShotMediaSectionsOffer { tr, client, offer }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_restart_rejects_fragment_expansion_before_patching() {
+    let o = new_one_shot_media_sections_offer(32);
+    let tr = &o.tr;
+    tr.handle_remote_description(o.offer.clone(), 1).unwrap();
+    tr.get_answer().unwrap();
+    let before = tr.pc.current_remote_description().unwrap().sdp;
+    let mut fragment = format!(
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{}\r\na=ice-ufrag:restartUfrag\r\na=ice-pwd:restartPwd0123456789abcdef\r\n",
+        tr.pc.get_transceivers()[0].mid()
+    );
+    let address = format!("{}local", format!("{}.", "a".repeat(50)).repeat(4));
+    for i in 0..limits::MAX_ICE_CANDIDATES {
+        fragment +=
+            &format!("a=candidate:{i} 1 udp 2122260223 {address} 61764 typ host generation 0\r\n");
+    }
+    // Each input independently fits its limits; only their repeated expansion
+    // exceeds the budget. It must be rejected before mutating the current offer.
+    assert!(fragment.len() < limits::MAX_REMOTE_SDP_SIZE);
+    let mut parsed = lksdp::SdpFragment::default();
+    parsed.unmarshal(&fragment).unwrap();
+    assert_eq!(Ok(()), validate_ice_fragment(&parsed));
+    assert_eq!(
+        Err(Error::RemoteDescriptionLimit),
+        tr.handle_ice_restart_sdp_fragment(&fragment)
+    );
+    assert_eq!(before, tr.pc.current_remote_description().unwrap().sdp);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_restart_repeated_candidate_expansion() {
+    let o = new_one_shot_media_sections_offer(32);
+    let tr = &o.tr;
+    tr.handle_remote_description(o.offer.clone(), 1).unwrap();
+    tr.get_answer().unwrap();
+    let mut fragment = format!(
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{}\r\na=ice-ufrag:restartUfrag\r\na=ice-pwd:restartPwd0123456789abcdef\r\n",
+        tr.pc.get_transceivers()[0].mid()
+    );
+    const NUM_CANDIDATES: usize = 9;
+    for i in 0..NUM_CANDIDATES {
+        fragment += &format!(
+            "a=candidate:{i} 1 udp 2122260223 192.0.2.1 {} typ host\r\n",
+            5000 + i
+        );
+    }
+    tr.handle_ice_restart_sdp_fragment(&fragment).unwrap();
+    // Nine input candidates become 288 attributes across the 32 media sections.
+    // Those internal copies must not prevent another valid restart.
+    tr.handle_ice_restart_sdp_fragment(&fragment.replace("restartUfrag", "secondUfrag"))
+        .unwrap();
+
+    // Input limits still apply after accepting expanded descriptions.
+    let before = tr.pc.current_remote_description().unwrap().sdp;
+    let oversized_fragment = fragment
+        + &"a=candidate:1 1 udp 1 192.0.2.1 6000 typ host\r\n"
+            .repeat(limits::MAX_ICE_CANDIDATES - NUM_CANDIDATES + 1);
+    assert_eq!(
+        Err(Error::InvalidSdpFragment),
+        tr.handle_ice_restart_sdp_fragment(&oversized_fragment)
+    );
+    assert_eq!(before, tr.pc.current_remote_description().unwrap().sdp);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_restart_rejects_duplicate_credential_expansion() {
+    let mut o = new_one_shot_media_sections_offer(1);
+    let mut parsed_offer = o.offer.unmarshal().unwrap();
+    let (_, pwd) = lksdp::extract_ice_credential(&parsed_offer).unwrap();
+    for _ in 0..600 {
+        parsed_offer.media_descriptions[0]
+            .attributes
+            .push(sdp::Attribute::new(
+                "ice-pwd".to_string(),
+                Some(pwd.clone()),
+            ));
+    }
+    o.offer.sdp = parsed_offer.marshal();
+    let tr = &o.tr;
+    tr.handle_remote_description(o.offer.clone(), 1).unwrap();
+    tr.get_answer().unwrap();
+    let before = tr.pc.current_remote_description().unwrap().sdp;
+    let fragment = format!(
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:{}\r\na=ice-ufrag:restartUfrag\r\na=ice-pwd:{}\r\n",
+        tr.pc.get_transceivers()[0].mid(),
+        "x".repeat(4096)
+    );
+    // The coarse estimate fits, but replacing every duplicate password would
+    // make the serialized description exceed the limit.
+    assert!(before.len() + fragment.len() < limits::MAX_REMOTE_SDP_SIZE);
+    assert_eq!(
+        Err(Error::RemoteDescriptionLimit),
+        tr.handle_ice_restart_sdp_fragment(&fragment)
+    );
+    assert_eq!(before, tr.pc.current_remote_description().unwrap().sdp);
 }
