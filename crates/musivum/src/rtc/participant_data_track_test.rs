@@ -7,7 +7,7 @@
 // makes the participant of `newParticipantForTest` here. The room of a test is that of
 // room_test.rs.
 // Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163), 6c88c9860
-// (livekit/livekit#5246).
+// (livekit/livekit#5246), 042900449 (livekit/livekit#5335).
 
 use super::*;
 use crate::rtc::participant::participant_internal_test::{
@@ -239,5 +239,76 @@ async fn test_data_track_removed_from_room_when_publisher_closes() {
             std::time::Duration::from_millis(10),
         )
         .await; // subscribers not notified of the removal
+    }
+}
+
+// New for musivum: upstream bounds a data track's description since 042900449
+// (livekit/livekit#5335) without a test of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_publish_data_track_description_limits() {
+    let schema = |name: String| livekit::DataTrackSchemaId {
+        name,
+        ..Default::default()
+    };
+    let custom_encoding = |custom: String| livekit::DataTrackFrameEncoding {
+        value: Some(livekit::data_track_frame_encoding::Value::Custom(custom)),
+    };
+    for (name, req, accepted) in [
+        (
+            "schema name at the bound",
+            livekit::PublishDataTrackRequest {
+                schema: Some(schema("s".repeat(limits::MAX_IDENTIFIER_LENGTH))),
+                ..Default::default()
+            },
+            true,
+        ),
+        (
+            "schema name over the bound",
+            livekit::PublishDataTrackRequest {
+                schema: Some(schema("s".repeat(limits::MAX_IDENTIFIER_LENGTH + 1))),
+                ..Default::default()
+            },
+            false,
+        ),
+        (
+            "description over the bound",
+            livekit::PublishDataTrackRequest {
+                frame_encoding: Some(custom_encoding(
+                    "e".repeat(limits::MAX_DATA_TRACK_DESCRIPTION_SIZE),
+                )),
+                ..Default::default()
+            },
+            false,
+        ),
+    ] {
+        let p = new_data_track_participant_for_test("test");
+        let sink = fake_sink(&p);
+
+        p.handle_publish_data_track_request(&livekit::PublishDataTrackRequest {
+            pub_handle: 1,
+            name: "test-track".to_string(),
+            ..req
+        });
+
+        assert_eq!(1, sink.write_message_call_count(), "{name}");
+        assert_eq!(
+            accepted,
+            p.up_data_track_manager
+                .get_published_data_track(1)
+                .is_some(),
+            "{name}"
+        );
+        if !accepted {
+            let response = last_request_response(&sink, 0);
+            assert_eq!(
+                livekit::request_response::Reason::InvalidRequest,
+                response.reason(),
+                "{name}"
+            );
+            assert_eq!(
+                "data track description exceeds limits", response.message,
+                "{name}"
+            );
+        }
     }
 }

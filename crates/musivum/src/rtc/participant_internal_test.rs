@@ -30,12 +30,14 @@
 //   simulcast does it: the layer has no simulcast sender.
 // - What a stub of a fake sees is recorded and asserted on the test's thread, where the
 //   original calls `require` inside the stub (on the transport's thread).
+// - An unknown field set on a message (`ProtoReflect().SetUnknown`): prost's messages keep
+//   none, so a field the message has, of the same size, stands for it.
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 //   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
 //   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
 //   (livekit/livekit#5154), 2ff5c83ec (livekit/livekit#5158), fc8104b41
 //   (livekit/livekit#5166), 8af97efcf (livekit/livekit#5180), 5713a57a6
-//   (livekit/livekit#5275).
+//   (livekit/livekit#5275), 042900449 (livekit/livekit#5335).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -3166,6 +3168,37 @@ async fn test_perform_rpc_forwarded_response_timeout() {
         };
         assert_eq!(c.expected, rpc_request.response_timeout_ms, "{name}");
     }
+}
+
+#[test]
+fn test_add_track_description_limits() {
+    let good = livekit::AddTrackRequest {
+        cid: "cid".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        source: livekit::TrackSource::Camera as i32,
+        name: "a".repeat(limits::MAX_IDENTIFIER_LENGTH),
+        stream: "camera".to_string(),
+        layers: vec![livekit::VideoLayer {
+            quality: livekit::VideoQuality::High as i32,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(valid_add_track_request(&good));
+    let mut bad = good.clone();
+    bad.name += "x";
+    assert!(!valid_add_track_request(&bad));
+    let mut bad = good.clone();
+    bad.layers = vec![livekit::VideoLayer::default(); 4];
+    assert!(!valid_add_track_request(&bad));
+    // `bad.Layers[0].ProtoReflect().SetUnknown(...)` of 17 KiB: prost's messages keep no
+    // unknown fields, so a list of audio features of that size stands for it
+    let mut bad = good.clone();
+    bad.audio_features = vec![livekit::AudioTrackFeature::TfStereo as i32; 17 * 1024];
+    assert!(
+        !valid_add_track_request(&bad),
+        "retained fields count toward the description cap"
+    );
 }
 
 // ---- helpers of this file, new

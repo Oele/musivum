@@ -120,6 +120,7 @@ use super::{
 use crate::config;
 use crate::go::atomic;
 use crate::go::time::{self, Duration, Time, Timer};
+use crate::limits;
 use crate::mediatransportutil::twcc;
 use crate::protocol::auth;
 use crate::protocol::codecs::mime;
@@ -1743,6 +1744,16 @@ impl ParticipantImpl {
     // AddTrack is called when client intends to publish track.
     // records track details and lets client know it's ok to proceed
     pub fn add_track(&self, req: &livekit::AddTrackRequest) {
+        if !valid_add_track_request(req) {
+            warnw!(self.pub_logger, "track description exceeds limits", nil, "trackID" => req.sid, "size" => req.encoded_len());
+            let _ = self.send_request_response(livekit::RequestResponse {
+                reason: livekit::request_response::Reason::InvalidRequest as i32,
+                message: "track description exceeds limits".to_string(),
+                request: Some(livekit::request_response::Request::AddTrack(req.clone())),
+                ..Default::default()
+            });
+            return;
+        }
         debugw!(self.params.logger, "add track request", "trackID" => req.cid, "request" => req);
         if !self.can_publish_source(req.source()) {
             warnw!(self.pub_logger, "no permission to publish track", nil, "trackID" => req.sid, "kind" => track_type_string(req.r#type));
@@ -6240,6 +6251,30 @@ impl UpdateCache {
     pub(super) fn keys(&self) -> Vec<livekit::ParticipantId> {
         self.entries.iter().map(|(k, _)| k.clone()).collect()
     }
+}
+
+// validAddTrackRequest bounds the track description retained for the lifetime of a publication.
+fn valid_add_track_request(req: &livekit::AddTrackRequest) -> bool {
+    const MAX_LAYERS: usize = buffer::DEFAULT_MAX_LAYER_SPATIAL as usize + 1;
+    if req.encoded_len() > limits::MAX_TRACK_DESCRIPTION_SIZE
+        || req.cid.len() > limits::MAX_IDENTIFIER_LENGTH
+        || req.sid.len() > limits::MAX_IDENTIFIER_LENGTH
+        || req.name.len() > limits::MAX_IDENTIFIER_LENGTH
+        || req.stream.len() > limits::MAX_IDENTIFIER_LENGTH
+        || req.layers.len() > MAX_LAYERS
+        || req.simulcast_codecs.len() > limits::MAX_SIMULCAST_CODECS
+    {
+        return false;
+    }
+    for codec in &req.simulcast_codecs {
+        if codec.cid.len() > limits::MAX_IDENTIFIER_LENGTH
+            || codec.codec.len() > limits::MAX_IDENTIFIER_LENGTH
+            || codec.layers.len() > MAX_LAYERS
+        {
+            return false;
+        }
+    }
+    true
 }
 
 // --------------------------------------------------------------------------

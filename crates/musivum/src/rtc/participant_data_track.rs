@@ -11,10 +11,12 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
+use musivum_protocol::Message as _;
 
 use super::participant::ParticipantImpl;
 use super::types;
 use super::{BytesTrackStats, DataTrack, DataTrackParams};
+use crate::limits;
 use crate::protocol::datatrack;
 use crate::protocol::livekit;
 use crate::protocol::utils::{self as putils, TimedVersion, guid};
@@ -59,6 +61,22 @@ impl ParticipantImpl {
                 reason: livekit::request_response::Reason::InvalidName as i32,
                 message: "name should not be empty and should not exceed 256 characters"
                     .to_string(),
+                request: Some(livekit::request_response::Request::PublishDataTrack(
+                    req.clone(),
+                )),
+                ..Default::default()
+            });
+            return;
+        }
+
+        if req.encoded_len() > limits::MAX_DATA_TRACK_DESCRIPTION_SIZE
+            || req.schema.as_ref().map_or(0, |schema| schema.name.len())
+                > limits::MAX_IDENTIFIER_LENGTH
+        {
+            warnw!(self.pub_logger, "data track description exceeds limits", nil, "pubHandle" => req.pub_handle, "size" => req.encoded_len());
+            let _ = self.send_request_response(livekit::RequestResponse {
+                reason: livekit::request_response::Reason::InvalidRequest as i32,
+                message: "data track description exceeds limits".to_string(),
                 request: Some(livekit::request_response::Request::PublishDataTrack(
                     req.clone(),
                 )),
