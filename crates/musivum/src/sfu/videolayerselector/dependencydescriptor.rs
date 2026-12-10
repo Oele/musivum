@@ -27,6 +27,7 @@
 //   `invalidate_key_frame` and `restart`.
 // - The lines of logging that are commented out in the original are kept so, as the macros
 //   would be written.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -192,16 +193,8 @@ impl VideoLayerSelector for DependencyDescriptor {
             // ), "err" => err);
             return result;
         };
-        if sd == SelectorDecision::Dropped {
-            // a packet of an alreadty dropped frame, maintain decision
-            // debugw!(self.base.logger, format!("drop packet already dropped, incoming {}, fn: {}/{}, sn: {}",
-            //	incoming_layer,
-            //	dd.frame_number,
-            //	ext_frame_num,
-            //	ext_pkt.packet.sequence_number,
-            // ));
-            return result;
-        }
+        // A first packet carrying the structure can arrive after another packet
+        // of its frame was dropped. Apply its state before preserving that decision.
 
         if ddwdt.structure_updated {
             // debugw!(self.base.logger, "update dependency structure",
@@ -225,20 +218,31 @@ impl VideoLayerSelector for DependencyDescriptor {
             );
         }
 
-        if ddwdt.ext_key_frame_num != self.ext_key_frame_num {
-            // keyframe mismatch, drop and reset chains
-            debugw!(self.base.logger, "drop packet for keyframe mismatch", "incoming" => incoming_layer, "efn" => ext_frame_num, "sn" => ext_pkt.packet.sequence_number, "requiredKeyFrame" => ddwdt.ext_key_frame_num, "structureKeyFrame" => self.ext_key_frame_num);
-            self.decisions.lock().add_dropped(ext_frame_num);
-            self.invalidate_key_frame();
-            return result;
-        }
-
         if ddwdt.active_decode_targets_updated {
             // nil in the original would crash it here
             let Some(active_decode_targets_bitmask) = dd.active_decode_targets_bitmask else {
                 return result;
             };
             self.update_active_decode_targets(active_decode_targets_bitmask);
+        }
+
+        if sd == SelectorDecision::Dropped {
+            // a packet of an alreadty dropped frame, maintain decision
+            // debugw!(self.base.logger, format!("drop packet already dropped, incoming {}, fn: {}/{}, sn: {}",
+            //	incoming_layer,
+            //	dd.frame_number,
+            //	ext_frame_num,
+            //	ext_pkt.packet.sequence_number,
+            // ));
+            return result;
+        }
+
+        if ddwdt.ext_key_frame_num != self.ext_key_frame_num {
+            // keyframe mismatch, drop and reset chains
+            debugw!(self.base.logger, "drop packet for keyframe mismatch", "incoming" => incoming_layer, "efn" => ext_frame_num, "sn" => ext_pkt.packet.sequence_number, "requiredKeyFrame" => ddwdt.ext_key_frame_num, "structureKeyFrame" => self.ext_key_frame_num);
+            self.decisions.lock().add_dropped(ext_frame_num);
+            self.invalidate_key_frame();
+            return result;
         }
 
         if fd.chain_diffs.len() != self.chains.len() {

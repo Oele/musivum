@@ -11,11 +11,14 @@
 //   left out, see there. The calls are made as often as `testing.AllocsPerRun` makes them.
 // - `hex_decode_string` stands in for Go's `hex.DecodeString`.
 // - The two tests at the end are new for musivum and say so.
+// - The fixture of `TestDDSelectorAppliesStructureFromPreviouslyDroppedFrame` is in
+//   ddforwarder_test.rs, as it is in the original.
 // - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use super::super::ddforwarder::ddforwarder_test::DdForwarderTest;
 use super::*;
 use crate::protocol::logger;
 use crate::webrtc::rtp;
@@ -627,6 +630,39 @@ fn test_dependency_descriptor_select_allocations() {
         // The original asserts here that a selected packet does not allocate. Counting
         // allocations needs an allocator of the test binary's own, which needs `unsafe`.
     }
+}
+
+#[test]
+fn test_dd_selector_applies_structure_from_previously_dropped_frame() {
+    let fixture = DdForwarderTest::new();
+    let mut selector = DependencyDescriptor::new(logger::get_logger());
+    selector.set_target(buffer::VideoLayer {
+        spatial: 0,
+        temporal: 0,
+    });
+    selector.set_request_spatial(0);
+    selector.decisions.lock().add_dropped(10);
+    let mut key = fixture.packet(1, 10, true, 0);
+    {
+        let ddwdt = key.dependency_descriptor.as_mut().unwrap();
+        ddwdt.ext_key_frame_num = 10;
+        ddwdt.structure_updated = true;
+        ddwdt.active_decode_targets_updated = true;
+        let mask = 7u32;
+        ddwdt
+            .descriptor
+            .as_mut()
+            .unwrap()
+            .active_decode_targets_bitmask = Some(mask);
+    }
+    assert!(!selector.select(&key, 0).is_selected);
+    let mut next = fixture.packet(1, 11, false, 0);
+    {
+        let ddwdt = next.dependency_descriptor.as_mut().unwrap();
+        ddwdt.ext_key_frame_num = 10;
+        ddwdt.integrity = true;
+    }
+    assert!(selector.select(&next, 0).is_selected);
 }
 
 #[test]
