@@ -61,7 +61,12 @@
 // changes of the agents' dispatches (`agentDispatchMu`, `hasPendingJobs`, the store in
 // `DeleteAgentDispatch`, the bound of `createAgentDispatch` with
 // `oldestFinishedAgentDispatchLocked`, `isAgentDispatchFinishedLocked` and
-// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`.
+// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`. Not here yet, as
+// each waits for a change of another file: the bound of a simulated speaker update in
+// `onSimulateScenario` (its error, in errors.rs), the join timer's close cleanup in `Join`
+// (`ParticipantCloseKeyJoinTimer`, in types/interfaces.rs) and the destination SIDs of a
+// cached data message in `onDataMessage` (`DataMessageCache.DestSIDs`, in
+// types/interfaces.rs).
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room

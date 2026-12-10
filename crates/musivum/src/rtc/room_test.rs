@@ -16,7 +16,9 @@
 // (livekit/livekit#5175), 042900449 (livekit/livekit#5335). Of 042900449, the move of
 // `prometheus.Init` after the logger's in `init()` has nothing to move here, and
 // `TestDeletedDispatchLeavesPersistentStore` and `TestAgentDispatchCountBound`, of the
-// agents' dispatches, are not here.
+// agents' dispatches, are not here. Not here yet: `TestSimulatedSpeakerUpdateBound` and
+// `TestJoinWatchdogRegistersCloseCleanup`, which wait for the parts of room.rs they test (see
+// its header).
 
 use std::collections::HashMap;
 use std::ops::Deref;
