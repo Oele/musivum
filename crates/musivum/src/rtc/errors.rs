@@ -119,6 +119,8 @@ pub enum Error {
     NoLocalDescription,
     #[error("invalid sdp fragment")]
     InvalidSdpFragment,
+    #[error("too many pending remote descriptions")]
+    RemoteDescriptionQueueFull,
     #[error("could not get bundle mid")]
     NoBundleMid,
     #[error("media mid does not match bundle mid")]

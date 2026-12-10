@@ -14,9 +14,10 @@
 // ClientHello and `rtc` no setting to skip HelloVerify. `TestConfigureAudioTransceiver` has
 // an assertion more than the original, that an Opus codec was looked at, without which it
 // would pass without testing anything. `TestRestartOfferAnsweredWhileGathering` has no STUN
-// server, which the layer would not gather from (said at the test). Has upstream's fixes after
-// v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276), cbb259a34
-// (livekit/livekit#5296).
+// server, which the layer would not gather from (said at the test). The channels of Go that
+// the tests of 042900449 use as gates are `std::sync::mpsc` channels, closed by dropping the
+// sender. Has upstream's fixes after v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0
+// (livekit/livekit#5276), cbb259a34 (livekit/livekit#5296), 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -1845,4 +1846,43 @@ async fn test_ice_restart_offer_with_rejected_section() {
 
     tr.close();
     let _ = client.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_remote_description_queue_bound() {
+    let handler = Arc::new(FakeHandler::default());
+    let tr = PcTransport::new(transport_params(&handler)).unwrap();
+    let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+    let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+    tr.events_queue.enqueue(
+        move |_: Event| {
+            let _ = started_tx.send(());
+            let _ = gate_rx.recv();
+        },
+        Event {
+            pc_transport: Weak::new(),
+            signal: Signal::SendOffer,
+            data: EventData::None,
+        },
+    );
+    started_rx.recv().unwrap();
+    let offer = SessionDescription {
+        r#type: SdpType::Offer,
+        sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n".to_string(),
+    };
+    for i in 0..limits::MAX_PENDING_REMOTE_DESCRIPTIONS {
+        tr.handle_remote_description(offer.clone(), i as u32 + 1)
+            .unwrap();
+    }
+    assert_eq!(
+        Err(Error::RemoteDescriptionQueueFull),
+        tr.handle_remote_description(offer, 20)
+    );
+    assert_eq!(
+        limits::MAX_PENDING_REMOTE_DESCRIPTIONS as i32,
+        tr.pending_remote_descriptions.load()
+    );
+    // `t.Cleanup`: the gate is opened (its sender dropped) before the transport is closed
+    drop(gate_tx);
+    tr.close();
 }

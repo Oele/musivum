@@ -343,6 +343,7 @@ pub struct PcTransport {
     local_answer_id: atomic::Uint32,
 
     events_queue: utils::TypedOpsQueue<Event>,
+    pending_remote_descriptions: atomic::Int32,
 
     connection_details: types::IceConnectionDetails,
     selected_pair: atomic::Pointer<IceCandidatePair>,
@@ -784,6 +785,7 @@ impl PcTransport {
                     logger: params.logger.clone(),
                     ..Default::default()
                 }),
+                pending_remote_descriptions: atomic::Int32::new(0),
                 pc,
                 me,
                 sink,
@@ -2087,6 +2089,10 @@ impl PcTransport {
             return Ok(());
         }
 
+        if self.pending_remote_descriptions.inc() > limits::MAX_PENDING_REMOTE_DESCRIPTIONS as i32 {
+            self.pending_remote_descriptions.dec();
+            return Err(Error::RemoteDescriptionQueueFull);
+        }
         self.post_event(
             Signal::RemoteDescriptionReceived,
             EventData::RemoteDescription(Box::new(RemoteDescriptionData {
@@ -2802,6 +2808,10 @@ impl PcTransport {
                         true,
                         &format!("error handling event. err: {err}, event: {e}"),
                     );
+                }
+                // `defer t.pendingRemoteDescriptions.Dec()` in the arm of the signal
+                if e.signal == Signal::RemoteDescriptionReceived {
+                    t.pending_remote_descriptions.dec();
                 }
             },
             e,
