@@ -9,11 +9,13 @@
 // - The cache has no lock, as in the original. The selector and its frame chains share it as
 //   an `Arc<Mutex<SelectorDecisionCache>>` where the original shares a pointer. A function
 //   given to `expect_decision` is called with that lock held, so it must not call the cache.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::fmt;
 
 use super::Error;
+use crate::sfu::rtpextension::dependencydescriptor as dd;
 
 // ----------------------------------------------------------------------
 
@@ -61,7 +63,7 @@ pub struct SelectorDecisionCache {
     num_entries: u64,
     num_nack_entries: u64,
 
-    on_expect_entity_changed: HashMap<u64, Vec<OnExpectEntityChanged>>,
+    pub(super) on_expect_entity_changed: HashMap<u64, Vec<OnExpectEntityChanged>>,
 }
 
 impl SelectorDecisionCache {
@@ -117,11 +119,21 @@ impl SelectorDecisionCache {
             return false;
         }
 
-        if entity < self.last {
-            let offset = self.last.wrapping_sub(entity);
-            if offset >= self.num_entries {
-                return false; // too old
-            }
+        if entity > self.last && entity - self.last >= self.num_entries {
+            return false; // outside the bounded look-ahead window
+        }
+        if entity <= self.last && self.last - entity >= self.num_entries {
+            return false; // too old
+        }
+        // At most one callback for each chain can wait on a frame, and a descriptor
+        // has at most MaxDecodeTargets chains. Bound this API too, even if a caller
+        // fails to deduplicate.
+        if self
+            .on_expect_entity_changed
+            .get(&entity)
+            .is_some_and(|fns| fns.len() >= dd::MAX_DECODE_TARGETS)
+        {
+            return false;
         }
 
         self.on_expect_entity_changed

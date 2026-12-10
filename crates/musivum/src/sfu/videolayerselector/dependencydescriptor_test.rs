@@ -11,6 +11,7 @@
 //   left out, see there. The calls are made as often as `testing.AllocsPerRun` makes them.
 // - `hex_decode_string` stands in for Go's `hex.DecodeString`.
 // - The two tests at the end are new for musivum and say so.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -626,6 +627,36 @@ fn test_dependency_descriptor_select_allocations() {
         // The original asserts here that a selected packet does not allocate. Counting
         // allocations needs an allocator of the test binary's own, which needs `unsafe`.
     }
+}
+
+#[test]
+fn test_frame_chain_repeated_packets_share_expectation() {
+    let decisions = Arc::new(Mutex::new(SelectorDecisionCache::new(256, 80)));
+    decisions.lock().add_forwarded(1);
+    let chain = FrameChain::new(decisions.clone(), 0, logger::get_logger());
+    chain.inner.lock().active = true;
+    assert!(chain.on_frame(
+        1,
+        &dede::FrameDependencyTemplate {
+            chain_diffs: vec![0],
+            ..Default::default()
+        }
+    ));
+    for _ in 0..10000 {
+        assert!(chain.on_frame(
+            3,
+            &dede::FrameDependencyTemplate {
+                chain_diffs: vec![1],
+                ..Default::default()
+            }
+        ));
+    }
+    assert_eq!(1, chain.inner.lock().expect_frames.len());
+    assert_eq!(1, decisions.lock().on_expect_entity_changed[&2].len());
+    decisions.lock().add_dropped(2);
+    assert!(chain.broken());
+    assert!(chain.inner.lock().expect_frames.is_empty());
+    assert!(decisions.lock().on_expect_entity_changed.is_empty());
 }
 
 // New for musivum: the original has no test of the `recover()` in `Select`. The writer

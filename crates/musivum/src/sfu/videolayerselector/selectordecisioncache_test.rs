@@ -4,7 +4,8 @@
 // list behind a lock, since it has to be `Send + Sync`; `require.NoError` followed by
 // `require.Equal` on the decision is one comparison with `Ok(..)`; the time bound of
 // `test_selector_decision_cache_jump_is_bounded` is ten seconds in a build without
-// optimisation, see there.
+// optimisation, see there. Has upstream's fixes after v1.13.11: 042900449
+// (livekit/livekit#5335).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -78,4 +79,17 @@ fn test_selector_decision_cache_jump_is_bounded() {
     // it gets ten: uncapped, the loop walks 256 times as far and takes about 100 s.
     let bound = if cfg!(debug_assertions) { 10 } else { 1 };
     assert!(start.elapsed() < Duration::from_secs(bound));
+}
+
+#[test]
+fn test_selector_decision_cache_bounds_expectations() {
+    let mut s = SelectorDecisionCache::new(256, 80);
+    s.add_forwarded(1);
+    let callback = |_: u64, _: SelectorDecision| {};
+    assert!(!s.expect_decision(1 + s.num_entries, callback));
+    for _ in 0..dd::MAX_DECODE_TARGETS {
+        assert!(s.expect_decision(2, callback));
+    }
+    assert!(!s.expect_decision(2, callback));
+    assert_eq!(dd::MAX_DECODE_TARGETS, s.on_expect_entity_changed[&2].len());
 }

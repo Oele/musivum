@@ -11,6 +11,7 @@
 // - What the chain gives the cache to call holds the chain weakly, where the original's
 //   method value keeps it alive. A chain that nothing else holds any more would only change
 //   itself when called.
+// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::{Arc, Weak};
 
@@ -26,15 +27,15 @@ pub struct FrameChain {
     decisions: Arc<Mutex<SelectorDecisionCache>>,
     chain_idx: usize,
 
-    inner: Mutex<FrameChainInner>,
+    pub(super) inner: Mutex<FrameChainInner>,
 }
 
-struct FrameChainInner {
+pub(super) struct FrameChainInner {
     broken: bool,
-    active: bool,
+    pub(super) active: bool,
     updating_active: bool,
 
-    expect_frames: Vec<u64>,
+    pub(super) expect_frames: Vec<u64>,
 }
 
 impl FrameChain {
@@ -104,6 +105,13 @@ impl FrameChain {
             SelectorDecision::Unknown => {
                 // If the previous frame is unknown, means it has not arrived but could be recovered by NACK / out-of-order arrival,
                 // set up a expected callback here to determine if the chain is broken or intact
+                // Selection runs per packet, so every packet of a frame can wait on the
+                // same predecessor. Keep a single expectation per chain and predecessor.
+                for &expected in &fc.expect_frames {
+                    if expected == prev_frame_in_chain {
+                        return true;
+                    }
+                }
                 let weak: Weak<FrameChain> = Arc::downgrade(self);
                 let expected = self.decisions.lock().expect_decision(
                     prev_frame_in_chain,
