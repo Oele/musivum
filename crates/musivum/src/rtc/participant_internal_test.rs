@@ -3226,6 +3226,46 @@ async fn test_joining_reliable_packets_respect_destination_sids() {
     let _ = p.close(false, types::ParticipantCloseReason::None, false);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_participant_unsequenced_messages_do_not_fill_server_join_queue() {
+    let p = new_participant_for_test("joining");
+    p.send_data_message(
+        livekit::data_packet::Kind::Reliable,
+        &vec![0; C_MAX_JOINING_UNSEQUENCED_RELIABLE_BYTES],
+        &"publisher".into(),
+        0,
+    )
+    .unwrap();
+    assert!(
+        p.reliable_data_info
+            .joining_message_lock
+            .lock()
+            .unsequenced_messages
+            .is_empty()
+    );
+    p.send_data_message(
+        livekit::data_packet::Kind::Reliable,
+        b"server",
+        &livekit::ParticipantId::default(),
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        1,
+        p.reliable_data_info
+            .joining_message_lock
+            .lock()
+            .unsequenced_messages
+            .len()
+    );
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+// `TestUnlabeledParticipantMessagesDoNotFillServerJoinQueue`: not here. It tests
+// `BroadcastDataMessageForRoomFrom` and the holding of unlabeled messages while the reliable
+// channel opens, which came after v1.13.11 with livekit/livekit#5113, not taken: unlabeled
+// messages are not held here, so they cannot fill the queue.
+
 #[test]
 fn test_add_track_description_limits() {
     let good = livekit::AddTrackRequest {

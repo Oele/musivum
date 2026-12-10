@@ -5362,6 +5362,10 @@ impl ParticipantImpl {
             {
                 let mut joining = self.reliable_data_info.joining_message_lock.lock();
                 if !joining.can_write_reliable {
+                    if !sender.is_empty() {
+                        // Only server API messages use the unsequenced join hold queue.
+                        return Ok(());
+                    }
                     if joining.unsequenced_bytes + data.len()
                         > C_MAX_JOINING_UNSEQUENCED_RELIABLE_BYTES
                     {
@@ -6010,11 +6014,11 @@ impl ParticipantImpl {
             // `proto.Marshal` cannot fail here
             let data = rpc_request.encode_to_vec();
 
-            // using RPC ID as the unique ID for server to identify the response
+            // server-originated, so no sender; the response is matched on the RPC ID in the packet
             if let Err(err) = p.send_data_message(
                 livekit::data_packet::Kind::Reliable,
                 &data,
-                &livekit::ParticipantId::from(id.as_str()),
+                &livekit::ParticipantId::default(),
                 0,
             ) {
                 ack_timer.stop();
