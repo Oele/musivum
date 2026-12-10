@@ -1,12 +1,13 @@
 // Ported from LiveKit, pkg/utils/iceconfigcache_test.go at v1.13.11.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0. (The original
 // has no copyright line of its own; this is the notice of its repository.)
-// Changes: translated from Go to Rust. The original has one test, which only puts a config;
-// the others here are new and say so.
+// Changes: translated from Go to Rust. The original's `OnEviction` hook, which sees the
+// expired entry go, is a look at the cache's items after the `Put`. The tests that say so are
+// new.
+// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use super::*;
-use crate::go::time::{MILLISECOND, SECOND};
-use crate::testutils::eventually_async;
+use crate::go::time::{MILLISECOND, NANOSECOND, SECOND};
 
 struct StopOnDrop<'a, T: Eq + Hash + Send + 'static>(&'a IceConfigCache<T>);
 
@@ -60,12 +61,11 @@ fn get_before<K: Eq + Hash + Send + 'static>(
 }
 
 // New for musivum: an item is gone after its time to live, reading it does not prolong it,
-// and the worker removes it.
+// and `delete_expired` removes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_item_expires() {
     let ttl = 200 * MILLISECOND;
     let cache = TtlCache::<&'static str, u32>::new(ttl);
-    cache.clone().start();
 
     // the item is there until `ttl` after it was set, which is not before `expires_at`
     let expires_at = time::now().add(ttl);
@@ -82,13 +82,9 @@ async fn an_item_expires() {
     time::sleep(time::until(set_at.add(ttl)) + MILLISECOND).await;
     assert_eq!(None, cache.get(&"a"));
 
-    let c = cache.clone();
-    eventually_async(
-        move || c.len() == 0,
-        std::time::Duration::from_secs(5),
-        std::time::Duration::from_millis(10),
-    )
-    .await;
+    assert_eq!(1, cache.len());
+    cache.delete_expired();
+    assert_eq!(0, cache.len());
 
     // putting it again gives it a new time
     let expires_at = time::now().add(ttl);
@@ -96,23 +92,39 @@ async fn an_item_expires() {
     if let Some(got) = get_before(&cache, &"a", expires_at) {
         assert_eq!(Some(2), got);
     }
-    cache.stop();
 }
 
-// New for musivum: a cache that is dropped without having been stopped ends its worker, which
-// is the last to let go of the items.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_dropped_cache_ends_its_worker() {
-    let cache = IceConfigCache::<String>::new(10 * SECOND);
-    cache.put("test".to_string(), livekit::IceConfig::default());
-    let c = Arc::downgrade(&cache.c);
-    assert!(c.upgrade().is_some());
+async fn test_ice_config_cache_put_evicts_expired() {
+    let cache = IceConfigCache::<String>::new(Duration::ZERO);
 
-    drop(cache);
-    eventually_async(
-        move || c.upgrade().is_none(),
-        std::time::Duration::from_secs(5),
-        std::time::Duration::from_millis(10),
-    )
-    .await;
+    cache.c.set_with_ttl(
+        "expired".to_string(),
+        livekit::IceConfig {
+            preference_publisher: livekit::IceCandidateType::IctTls as i32,
+            ..Default::default()
+        },
+        NANOSECOND,
+    );
+    time::sleep(MILLISECOND).await;
+    assert_eq!(
+        livekit::IceCandidateType::IctNone as i32,
+        cache.get(&"expired".to_string()).preference_publisher
+    );
+
+    cache.put(
+        "active".to_string(),
+        livekit::IceConfig {
+            preference_publisher: livekit::IceCandidateType::IctTls as i32,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !cache.c.contains(&"expired".to_string()),
+        "expired entry not evicted by Put"
+    );
+    assert_eq!(
+        livekit::IceCandidateType::IctTls as i32,
+        cache.get(&"active".to_string()).preference_publisher
+    );
 }
