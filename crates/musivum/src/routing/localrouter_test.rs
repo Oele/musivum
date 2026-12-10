@@ -1,3 +1,10 @@
+// Ported from LiveKit, pkg/routing/localrouter_test.go, which upstream added after v1.13.11.
+// Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Changes: translated from Go to Rust; the original's one test is the last here, and the
+// tests before it are new for musivum (below). Its `countingNode` is the fake of `LocalNode`,
+// whose calls are counted, and `require.Never` is a loop over the same span and tick.
+// Has upstream's fixes after v1.13.11: e08b71d57 (livekit/livekit#5328), which added the file.
+
 //! Tests of the local router, new for musivum: the original has none of it, and none of its
 //! signal client but `TestSignal` of `pkg/service`, which needs the service's signal server.
 //!
@@ -22,9 +29,10 @@ use super::*;
 use crate::go::atomic;
 use crate::protocol::auth::{ClaimGrants, VideoGrant};
 use crate::routing::{
-    FakeRoomManagerClient, LocalNodeImpl, Message, MessageBus, MessageSink, MessageSource,
-    RoomManagerServerImpl, SignalServerImpl, create_router, new_local_message_bus,
-    new_room_manager_client, new_signal_client, participant_init_from_start_session,
+    FakeLocalNode, FakeRoomManagerClient, FakeSignalClient, LocalNodeImpl, Message, MessageBus,
+    MessageSink, MessageSource, RoomManagerServerImpl, SignalServerImpl, create_router,
+    new_local_message_bus, new_room_manager_client, new_signal_client,
+    participant_init_from_start_session,
 };
 
 struct Handed {
@@ -330,4 +338,39 @@ fn a_room_is_created_by_the_room_manager_of_the_node() {
     assert_eq!(Ok(()), router.register_node());
     assert_eq!(Ok(()), router.unregister_node());
     assert_eq!(Ok(()), router.remove_dead_nodes());
+}
+
+// A stopped router no longer updates node stats.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_local_router_stop_ends_stats_updates() {
+    let node = Arc::new(FakeLocalNode::default());
+    node.update_node_stats_returns(true);
+    let r = LocalRouter::new(
+        node.clone(),
+        Arc::new(FakeSignalClient::default()),
+        Arc::new(FakeRoomManagerClient::default()),
+        NodeStatsConfig {
+            stats_update_interval: time::MILLISECOND,
+            ..Default::default()
+        },
+    );
+    assert_eq!(Ok(()), r.start());
+    crate::testutils::eventually_async(
+        || node.update_node_stats_call_count() > 0,
+        Duration::from_secs(1),
+        Duration::from_millis(1),
+    )
+    .await;
+
+    r.stop();
+    // One update can be in progress when Stop is called.
+    let stopped = node.update_node_stats_call_count();
+    let deadline = std::time::Instant::now() + Duration::from_millis(100);
+    while std::time::Instant::now() < deadline {
+        assert!(
+            node.update_node_stats_call_count() <= stopped + 1,
+            "the condition held within 100ms"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
 }

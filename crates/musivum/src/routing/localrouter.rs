@@ -2,15 +2,18 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The context parameters are dropped. `NewLocalRouter`
 // returns an `Arc`, and the router keeps a weak reference to itself for its statistics
-// worker, a task that ends when the router is dropped (upstream it runs for as long as the
-// process; `Stop` does not end it in either). `requestChannels` and `responseChannels`, which
-// the original makes and never uses, are not here. The error log of
-// `StartParticipantSignalWithNodeID` has no connection ID: the signal client returns none
+// worker, a task that ends when the router is stopped or dropped (upstream when it is
+// stopped). The `core.Fuse` is a `CancellationToken`. `requestChannels` and
+// `responseChannels`, which the original makes and never uses, are not here. The error log
+// of `StartParticipantSignalWithNodeID` has no connection ID: the signal client returns none
 // with an error (see signal.rs). The commented-out `memStatsWorker` is not ported. The
-// methods are in three blocks, the router's own, `MessageRouter`'s and `Router`'s, each in the
-// original's order.
+// methods are in three blocks, the router's own, `MessageRouter`'s and `Router`'s, each in
+// the original's order.
+// Has upstream's fixes after v1.13.11: e08b71d57 (livekit/livekit#5328).
 
 use std::sync::{Arc, Weak};
+
+use tokio_util::sync::CancellationToken;
 
 use super::{
     Error, LocalNode, MessageRouter, NodeStatsConfig, ParticipantInit, RoomManagerClient, Router,
@@ -30,6 +33,7 @@ pub struct LocalRouter {
     node_stats_config: NodeStatsConfig,
 
     is_started: atomic::Bool,
+    stopped: CancellationToken,
     weak_self: Weak<LocalRouter>,
 }
 
@@ -46,6 +50,7 @@ impl LocalRouter {
             room_manager_client,
             node_stats_config,
             is_started: atomic::Bool::new(false),
+            stopped: CancellationToken::new(),
             weak_self: weak_self.clone(),
         })
     }
@@ -101,16 +106,20 @@ impl LocalRouter {
             let Some(r) = weak_self.upgrade() else {
                 return;
             };
-            if !r.is_started.load() {
-                return;
-            }
+            let stopped = r.stopped.clone();
             let interval = r.node_stats_config.stats_update_interval;
             drop(r);
-            time::sleep(interval).await;
-            let Some(r) = weak_self.upgrade() else {
-                return;
-            };
-            r.current_node.update_node_stats();
+            tokio::select! {
+                _ = stopped.cancelled() => {
+                    return;
+                }
+                _ = time::sleep(interval) => {
+                    let Some(r) = weak_self.upgrade() else {
+                        return;
+                    };
+                    r.current_node.update_node_stats();
+                }
+            }
         }
     }
 }
@@ -176,7 +185,9 @@ impl Router for LocalRouter {
             .set_state(livekit::NodeState::ShuttingDown);
     }
 
-    fn stop(&self) {}
+    fn stop(&self) {
+        self.stopped.cancel();
+    }
 
     fn get_region(&self) -> String {
         self.current_node.region()
