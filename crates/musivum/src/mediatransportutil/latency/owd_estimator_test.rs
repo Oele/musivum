@@ -203,3 +203,32 @@ fn the_initial_adjustment_is_made_once_and_only_downwards() {
     assert_eq!(50 * MS, o.initial_adjustment(-50 * MS));
     assert_eq!(50 * MS, o.estimated_propagation_delay());
 }
+
+// Upstream's own, from the owd_estimator_test.go of v0.0.0-20261116220501-6af81419a977.
+#[test]
+fn test_owd_estimator_step_rise_without_long_term_delta() {
+    let mut params = OWD_ESTIMATOR_PARAMS_DEFAULT;
+    params.propagation_delay_delta_high_reset_wait = Duration::from_millis(20);
+    let mut o = OwdEstimator::new(params);
+
+    let interval = Duration::from_secs(3).nanoseconds();
+    let mut sender = time::now().unix_nano();
+    let mut report = |o: &mut OwdEstimator, delay: Duration| {
+        sender += interval;
+        o.update(sender, sender + delay.nanoseconds())
+    };
+
+    let (mut estimate, _) = report(&mut o, Duration::from_millis(100));
+    assert_eq!(Duration::from_millis(100).nanoseconds(), estimate);
+
+    // path change before any small delta was seen, long term delta is still zero
+    let mut stepped = false;
+    for _ in 0..5 {
+        let step_change;
+        (estimate, step_change) = report(&mut o, Duration::from_millis(300));
+        stepped = stepped || step_change;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(stepped);
+    assert_eq!(Duration::from_millis(300).nanoseconds(), estimate);
+}

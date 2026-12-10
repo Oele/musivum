@@ -4,6 +4,8 @@
 // Changes: translated from Go to Rust; the default parameters, a variable upstream, are a
 // constant; `MarshalLogObject` is `Debug`, with the keys and the fields of the original; the
 // two closures of `Update` are functions inside `update` that take the estimator.
+// Has the fix of a zero long term delta from v0.0.0-20261116220501-6af81419a977, the version LiveKit's main
+// uses after v1.13.11.
 
 use std::fmt;
 
@@ -161,11 +163,11 @@ impl OwdEstimator {
                 .nanoseconds()
         {
             // ignore small changes for path change consideration
-            if self.long_term_delta_propagation_delay_ns != 0
-                && self.last_delta_propagation_delay_ns
-                    > self
-                        .long_term_delta_propagation_delay_ns
-                        .wrapping_mul(self.params.propagation_delay_delta_threshold_max_factor)
+            // a zero long term estimate must not skip this check, the estimate would never rise again
+            if self.last_delta_propagation_delay_ns
+                > self
+                    .long_term_delta_propagation_delay_ns
+                    .wrapping_mul(self.params.propagation_delay_delta_threshold_max_factor)
             {
                 self.propagation_delay_delta_high_count += 1;
                 if self.propagation_delay_delta_high_start_time.is_zero() {

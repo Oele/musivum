@@ -4,6 +4,8 @@
 // Changes: translated from Go to Rust; the errors are variants of the package's `Error`
 // (vp8.rs); `BitReader` borrows its data; Go's `uint` is `u64` and the number of bits to read
 // is a `usize`, so the original's check for a negative number is not there.
+// Has the fix of a crop larger than the frame from v0.0.0-20261116220501-6af81419a977, the version LiveKit's
+// main uses after v1.13.11.
 
 use super::{Error, VideoSize};
 
@@ -426,6 +428,14 @@ pub(super) fn parse_h264_sps(nal: &[u8]) -> Result<SpsInfo, Error> {
         crop_unit_y = crop_unit_y.wrapping_mul(2);
     }
 
+    // a crop larger than the frame gives 0, not a wrapped size
+    let display_width = (width as i64)
+        .wrapping_sub((crop_left.wrapping_add(crop_right) as i64).wrapping_mul(crop_unit_x as i64))
+        .max(0);
+    let display_height = (height as i64)
+        .wrapping_sub((crop_top.wrapping_add(crop_bottom) as i64).wrapping_mul(crop_unit_y as i64))
+        .max(0);
+
     let info = SpsInfo {
         chroma_format_idc,
         pic_width_in_luma_samples: width,
@@ -441,10 +451,8 @@ pub(super) fn parse_h264_sps(nal: &[u8]) -> Result<SpsInfo, Error> {
         conf_win_bottom_offset: crop_bottom,
         coded_width: width,
         coded_height: height,
-        display_width: width
-            .wrapping_sub(crop_left.wrapping_add(crop_right).wrapping_mul(crop_unit_x)),
-        display_height: height
-            .wrapping_sub(crop_top.wrapping_add(crop_bottom).wrapping_mul(crop_unit_y)),
+        display_width: display_width as u64,
+        display_height: display_height as u64,
     };
 
     Ok(info)

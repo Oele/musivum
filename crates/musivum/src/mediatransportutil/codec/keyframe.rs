@@ -3,6 +3,8 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the VP9 packet that `is_vp9_key_frame` may be given is
 // an `Option<&Vp9Packet>`.
+// Has the fix of a VP9 packet given without frame bytes from v0.0.0-20261116220501-6af81419a977, the
+// version LiveKit's main uses after v1.13.11.
 
 use super::Vp8;
 use crate::debugw;
@@ -142,15 +144,14 @@ pub fn is_vp9_key_frame(vp9: Option<&codecs::Vp9Packet>, payload: &[u8]) -> bool
         Some(vp9) => vp9,
         None => {
             parsed = codecs::Vp9Packet::default();
-            let res = parsed.unmarshal(payload);
-            if res.is_err() || parsed.payload.is_empty() {
+            if parsed.unmarshal(payload).is_err() {
                 return false;
             }
             &parsed
         }
     };
 
-    if !vp9.b {
+    if !vp9.b || vp9.payload.is_empty() {
         return false;
     }
 

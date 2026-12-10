@@ -92,6 +92,16 @@ fn test_parse_h264_sps_empty_after_strip_start_code() {
 }
 
 #[test]
+fn test_parse_h264_sps_crop_larger_than_frame() {
+    // 16x16 baseline SPS with frame_crop_right_offset 9, which crops 18 luma columns
+    let sps = [0x67, 0x42, 0x00, 0x1e, 0xdd, 0xf8, 0xae];
+    let info = parse_h264_sps(&sps).unwrap();
+    assert_eq!(16, info.coded_width);
+    assert_eq!(0, info.display_width);
+    assert_eq!(16, info.display_height);
+}
+
+#[test]
 fn test_parse_h264_sps_unbounded_poc_type_loop() {
     #[rustfmt::skip]
     let payload = [0x27, 0x08, 0x30, 0x30, 0x30, 0x41, 0x30,

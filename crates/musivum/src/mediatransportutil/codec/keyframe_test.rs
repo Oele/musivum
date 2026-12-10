@@ -218,3 +218,17 @@ fn vp9_key_frame_of_a_packet_that_is_parsed_already() {
         assert_eq!(want, is_vp9_key_frame(None, &p), "{payload}");
     }
 }
+
+// Upstream's own, from the keyframe_test.go of v0.0.0-20261116220501-6af81419a977.
+#[test]
+fn test_is_vp9_key_frame_empty_payload() {
+    // B bit set, no optional fields, no VP9 frame bytes
+    let payload = [0x08];
+
+    let mut vp9 = Vp9Packet::default();
+    vp9.unmarshal(&payload).unwrap();
+    assert!(vp9.payload.is_empty());
+
+    assert!(!is_vp9_key_frame(Some(&vp9), &payload));
+    assert!(!is_vp9_key_frame(None, &payload));
+}
