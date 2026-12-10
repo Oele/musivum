@@ -4,7 +4,8 @@
 // participant of the params is a `Weak` (see below), and a manager whose participant is
 // gone tells no listener; `to_proto` returns the infos by value. The tests before
 // `test_up_data_track_manager_close` are new: the original has none at v1.13.11.
-// Has upstream's fixes after v1.13.11: 6c88c9860 (livekit/livekit#5246).
+// Has upstream's fixes after v1.13.11: 6c88c9860 (livekit/livekit#5246), 042900449
+// (livekit/livekit#5335).
 // Who holds whom: the manager holds the data tracks strongly until they are removed or it
 // is closed. It belongs to its participant, which it holds weakly.
 
@@ -13,6 +14,7 @@ use std::sync::{Arc, Weak};
 
 use parking_lot::RwLock;
 
+use crate::config;
 use crate::protocol::datatrack;
 use crate::protocol::livekit;
 use crate::protocol::logger::Logger;
@@ -21,6 +23,7 @@ use crate::rtc::types;
 pub struct UpDataTrackManagerParams {
     pub logger: Logger,
     pub participant: Weak<dyn types::Participant>,
+    pub limit_config: config::LimitConfig,
 }
 
 pub struct UpDataTrackManager {
@@ -67,17 +70,58 @@ impl UpDataTrackManager {
         }
     }
 
-    pub fn add_published_data_track(&self, dt: Arc<dyn types::DataTrack>) {
-        self.inner
-            .write()
-            .data_tracks
-            .insert(dt.pub_handle(), dt.clone());
+    pub fn add_published_data_track(
+        &self,
+        dt: Arc<dyn types::DataTrack>,
+    ) -> livekit::request_response::Reason {
+        let mut inner = self.inner.write();
+        let mut reason = livekit::request_response::Reason::Ok;
+        if inner.closed {
+            reason = livekit::request_response::Reason::NotAllowed;
+        } else if inner.data_tracks.contains_key(&dt.pub_handle()) {
+            reason = livekit::request_response::Reason::DuplicateHandle;
+        } else if !self
+            .params
+            .limit_config
+            .can_add_data_track(inner.data_tracks.len())
+        {
+            reason = livekit::request_response::Reason::LimitExceeded;
+        } else {
+            for existing in inner.data_tracks.values() {
+                if existing.name() == dt.name() {
+                    reason = livekit::request_response::Reason::DuplicateName;
+                    break;
+                }
+            }
+        }
+        if reason != livekit::request_response::Reason::Ok {
+            drop(inner);
+            dt.close();
+            return reason;
+        }
+        inner.data_tracks.insert(dt.pub_handle(), dt.clone());
+        drop(inner);
 
         if let Some(participant) = self.params.participant.upgrade() {
             participant
                 .get_participant_listener()
-                .on_data_track_published(participant.clone(), dt);
+                .on_data_track_published(participant.clone(), dt.clone());
         }
+
+        // Close/remove can race the notification. Ensure the final notification
+        // removes the track even when publication completed after its close.
+        let removed = !self
+            .inner
+            .read()
+            .data_tracks
+            .get(&dt.pub_handle())
+            .is_some_and(|data_track| Arc::ptr_eq(data_track, &dt));
+        if removed && let Some(participant) = self.params.participant.upgrade() {
+            participant
+                .get_participant_listener()
+                .on_data_track_unpublished(participant.clone(), dt);
+        }
+        livekit::request_response::Reason::Ok
     }
 
     pub fn remove_published_data_track(&self, dt: Arc<dyn types::DataTrack>) {

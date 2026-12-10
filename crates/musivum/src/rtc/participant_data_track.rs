@@ -5,7 +5,8 @@
 // details or reporter here (signalanddatastats.rs). A request is logged by its `Debug`, where
 // the original logs it through `logger.Proto`. A message of the data track that does not
 // decode is taken from the slice of the data channel into `Bytes`, as the decoder takes it.
-// Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163).
+// Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163), 042900449
+// (livekit/livekit#5335).
 
 use std::sync::Arc;
 
@@ -140,7 +141,19 @@ impl ParticipantImpl {
             &dti,
         );
 
-        self.up_data_track_manager.add_published_data_track(dt);
+        let reason = self.up_data_track_manager.add_published_data_track(dt);
+        if reason != livekit::request_response::Reason::Ok {
+            warnw!(self.pub_logger, "cannot publish data track", nil, "req" => req, "reason" => reason);
+            let _ = self.send_request_response(livekit::RequestResponse {
+                reason: reason as i32,
+                message: "cannot publish data track".to_string(),
+                request: Some(livekit::request_response::Request::PublishDataTrack(
+                    req.clone(),
+                )),
+                ..Default::default()
+            });
+            return;
+        }
 
         let _ = self.send_publish_data_track_response(&dti);
 

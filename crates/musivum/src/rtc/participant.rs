@@ -87,7 +87,8 @@
 // - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
 // (livekit/livekit#5102), 8eb162f10 (livekit/livekit#5117), 0dd174b3e (livekit/livekit#5146),
 // beee7b0ea (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154), 2ff5c83ec
-// (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166), 5713a57a6 (livekit/livekit#5275).
+// (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166), 5713a57a6 (livekit/livekit#5275),
+// 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -569,7 +570,8 @@ impl ParticipantImpl {
             let lp: Weak<dyn LocalParticipant> = this.clone();
             let (signalling, signal_handler, signaller) =
                 Self::setup_signalling(&params.logger, this);
-            let up_data_track_manager = Self::setup_up_data_track_manager(&pub_logger, this);
+            let up_data_track_manager =
+                Self::setup_up_data_track_manager(&params, &pub_logger, this);
             let subscription_manager =
                 Self::setup_subscription_manager(&params, &sub_logger, this, lp);
 
@@ -2975,6 +2977,7 @@ impl ParticipantImpl {
     }
 
     fn setup_up_data_track_manager(
+        params: &ParticipantParams,
         pub_logger: &Logger,
         this: &Weak<ParticipantImpl>,
     ) -> UpDataTrackManager {
@@ -2982,6 +2985,7 @@ impl ParticipantImpl {
         UpDataTrackManager::new(UpDataTrackManagerParams {
             logger: pub_logger.clone(),
             participant,
+            limit_config: params.limit_config.clone(),
         })
     }
 
