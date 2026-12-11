@@ -1,12 +1,13 @@
-// Ported from LiveKit, pkg/sfu/bwe/sendsidebwe/traffic_stats.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/bwe/sendsidebwe/traffic_stats.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `MarshalLogObject` is `Debug`, written to read like a
 // derived one, with the values the original adds to the fields; the counts of packets and
 // bytes are `i64`, as the original's `int` can go below zero in a packet group; `math.Exp` and
 // `math.Log10` are `f64::exp` and `f64::log10`, which may differ from Go's in the last bit
 // (the session of reference_test.rs gives the same weighted losses to nine decimals and the
-// same loss penalties and bitrates); the `yaml` tags of the configuration are doc comments on
-// its fields, as nothing reads a configuration file yet.
+// same loss penalties and bitrates); `Merge` takes the stats it adds by value, `merge` by
+// reference; the `yaml` tags of the configuration are doc comments on its fields, as nothing
+// reads a configuration file yet.
 
 use std::fmt;
 
