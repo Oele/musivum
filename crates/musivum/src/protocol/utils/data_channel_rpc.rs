@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/data_channel_rpc.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0. (The original
 // has no copyright line of its own; this is the notice of its repository.)
 // Changes: translated from Go to Rust; the error code stays a number with named values, not
@@ -24,6 +24,8 @@ pub const DATA_CHANNEL_RPC_RECIPIENT_DISCONNECTED: DataChannelRpcErrorCode =
 pub const DATA_CHANNEL_RPC_RESPONSE_PAYLOAD_TOO_LARGE: DataChannelRpcErrorCode =
     DataChannelRpcErrorCode(1504);
 pub const DATA_CHANNEL_RPC_SEND_FAILED: DataChannelRpcErrorCode = DataChannelRpcErrorCode(1505);
+pub const DATA_CHANNEL_RPC_CONNECTION_CLOSED: DataChannelRpcErrorCode =
+    DataChannelRpcErrorCode(1506);
 
 pub const DATA_CHANNEL_RPC_UNSUPPORTED_METHOD: DataChannelRpcErrorCode =
     DataChannelRpcErrorCode(1400);
@@ -50,6 +52,7 @@ fn data_channel_rpc_error_messages(code: DataChannelRpcErrorCode) -> &'static st
         DATA_CHANNEL_RPC_RECIPIENT_DISCONNECTED => "Recipient disconnected",
         DATA_CHANNEL_RPC_RESPONSE_PAYLOAD_TOO_LARGE => "Response payload too large",
         DATA_CHANNEL_RPC_SEND_FAILED => "Failed to send",
+        DATA_CHANNEL_RPC_CONNECTION_CLOSED => "Connection closed",
 
         DATA_CHANNEL_RPC_UNSUPPORTED_METHOD => "Method not supported at destination",
         DATA_CHANNEL_RPC_RECIPIENT_NOT_FOUND => "Recipient not found",
