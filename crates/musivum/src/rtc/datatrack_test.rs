@@ -22,6 +22,7 @@ use crate::protocol::livekit::request_response::Reason;
 use crate::protocol::logger;
 use crate::rtc::datatrack_stats::DataTrackStatsInner;
 use crate::rtc::participant::participant_internal_test::new_participant_for_test;
+use crate::rtc::room::ALLOWED_SUBSCRIBERS_MAP_THRESHOLD;
 use crate::rtc::types::{
     FakeDataTrack, FakeDataTrackTransport, FakeLocalParticipant, FakeLocalParticipantListener,
     FakeParticipant, FakeParticipantTelemetryListener, Participant,
@@ -135,10 +136,6 @@ fn assert_elements_match(expected: &[&str], actual: Vec<livekit::ParticipantIden
     actual.sort();
     assert_eq!(expected, actual, "{name}");
 }
-
-// `allowedSubscribersMapThreshold` of room.go, which room.rs does not have yet (see the
-// header of datatrack.rs).
-const ALLOWED_SUBSCRIBERS_MAP_THRESHOLD: usize = 8;
 
 #[test]
 fn test_data_track_revoke_disallowed_subscribers_large_allowlist() {

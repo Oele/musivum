@@ -15,10 +15,7 @@
 // observability (see signalanddatastats.rs). The stats are made with a function that asks
 // the subscriber for its telemetry listener through a `Weak` (the stats would otherwise hold
 // the subscriber, which holds its down tracks); once the subscriber is gone it gives a
-// listener that does nothing. `revoke_disallowed_subscribers` looks each identity up in the
-// list: `buildAllowedSubscriberSet` and `isSubscriberAllowed` (livekit/livekit#5272), which
-// it calls upstream to look them up in a set for a long list, are room.go's and wait for
-// room.rs; until then it does what `isSubscriberAllowed` does without a set.
+// listener that does nothing.
 // Who holds whom: the track holds its subscribers (the participants) and their down tracks
 // strongly, the down tracks a second time in the spreader, until `remove_subscriber` or a
 // down track's `close` takes them out; `close` of the track itself takes nothing out, as
@@ -34,7 +31,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::datadowntrack::{DataDownTrack, DataDownTrackParams};
 use super::datatrack_stats::{DataTrackStats, DataTrackStatsParams};
-use super::room::is_participant_exempt_from_track_permissions_restrictions;
+use super::room::{
+    build_allowed_subscriber_set, is_participant_exempt_from_track_permissions_restrictions,
+    is_subscriber_allowed,
+};
 use super::signalanddatastats::BytesTrackStats;
 use crate::infow;
 use crate::protocol::datatrack;
@@ -215,8 +215,8 @@ impl DataTrack {
             return Vec::new();
         }
 
-        // `allowedSet := buildAllowedSubscriberSet(len(d.subscribedTracks),
-        // allowedSubscriberIdentities)`: see the header
+        let allowed_set =
+            build_allowed_subscriber_set(subscribed_tracks.len(), allowed_subscriber_identities);
 
         let mut disallowed: Option<HashMap<livekit::ParticipantId, livekit::ParticipantIdentity>> =
             None;
@@ -228,9 +228,11 @@ impl DataTrack {
             }
 
             let sub_identity = subscribed_track.subscriber.identity();
-            // `isSubscriberAllowed(allowedSubscriberIdentities, allowedSet, subIdentity)`: see
-            // the header
-            if !allowed_subscriber_identities.contains(&sub_identity) {
+            if !is_subscriber_allowed(
+                allowed_subscriber_identities,
+                allowed_set.as_ref(),
+                &sub_identity,
+            ) {
                 disallowed
                     .get_or_insert_with(HashMap::new)
                     .insert(sub_id.clone(), sub_identity);
