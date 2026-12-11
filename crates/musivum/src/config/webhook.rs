@@ -4,10 +4,7 @@
 // Changes: translated from Go to Rust. The configuration structs and their defaults are in
 // `crate::protocol::webhook` with the notifiers that read them, as upstream; this module
 // re-exports them under the names the configuration has used so far, and has their reading
-// from YAML (the struct tags of the original), which is the configuration's. The three keys
-// that this version adds to `WebHookConfig` (`block_private_addresses`, `blocked_cidrs`,
-// `allowed_cidrs`) are not read yet: they come with the notifier's struct in
-// `crate::protocol::webhook`.
+// from YAML (the struct tags of the original), which is the configuration's.
 
 pub use crate::protocol::webhook::{
     DEFAULT_RESOURCE_URL_NOTIFIER_CONFIG, DEFAULT_URL_NOTIFIER_CONFIG, DEFAULT_WEB_HOOK_CONFIG,
@@ -22,11 +19,9 @@ yaml_struct!(WebHookConfig, "webhook.WebHookConfig", {
     url_notifier: "url_notifier",
     resource_url_notifier: "resource_url_notifier",
     filter_params: "filter_params",
-    // new at LiveKit v1.14.0, not read here yet: block_private_addresses, blocked_cidrs,
-    // allowed_cidrs
-    block_private_addresses: skip,
-    blocked_cidrs: skip,
-    allowed_cidrs: skip,
+    block_private_addresses: "block_private_addresses",
+    blocked_cidrs: "blocked_cidrs",
+    allowed_cidrs: "allowed_cidrs",
 });
 yaml_struct!(FilterParams, "webhook.FilterParams", {
     include_events: "include_events",

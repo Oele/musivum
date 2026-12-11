@@ -581,7 +581,7 @@ fn assert_equals_the_original(conf: Config, original: &str) -> usize {
 fn test_default_config_equals_the_original() {
     let conf = Config::new("", true).unwrap();
     let compared = assert_equals_the_original(conf, include_str!("testdata/go-default.txt"));
-    assert_eq!(330, compared);
+    assert_eq!(333, compared);
 }
 
 // New for musivum: LiveKit's sample file with the options it has as comments set
@@ -623,7 +623,7 @@ fn test_sample_config_equals_the_original() {
     assert_eq!(5, log.lines().count(), "{log}");
 
     let compared = assert_equals_the_original(conf, include_str!("testdata/go-sample.txt"));
-    assert_eq!(335, compared);
+    assert_eq!(338, compared);
 }
 
 // New for musivum: a configuration that writes its values in the less common ways YAML has
@@ -634,7 +634,7 @@ fn test_sample_config_equals_the_original() {
 fn test_edge_config_equals_the_original() {
     let conf = Config::new(include_str!("testdata/config-edge.yaml"), true).unwrap();
     let compared = assert_equals_the_original(conf, include_str!("testdata/go-edge.txt"));
-    assert_eq!(368, compared);
+    assert_eq!(371, compared);
 }
 
 // New for musivum: what is wrong in a configuration is said in the original's words, all
@@ -654,6 +654,17 @@ fn test_config_unknown_keys_without_strict_mode() {
     let content = "unknown: 10\nroom:\n  empty_timeout: 10\n  nor_this: {a: [1, 2]}";
     let conf = Config::new(content, false).unwrap();
     assert_eq!(10u32, conf.room.empty_timeout);
+}
+
+// New for musivum: the keys of the webhooks' dial guard (protocol's `WebHookConfig`) are read
+// into the configuration the notifier is made from.
+#[test]
+fn test_webhook_dial_guard_keys() {
+    let content = "webhook:\n  block_private_addresses: true\n  blocked_cidrs: [192.0.2.0/24]\n  allowed_cidrs:\n    - 192.0.2.8/29\n";
+    let conf = Config::new(content, true).unwrap();
+    assert!(conf.web_hook.block_private_addresses);
+    assert_eq!(vec!["192.0.2.0/24"], conf.web_hook.blocked_cidrs);
+    assert_eq!(vec!["192.0.2.8/29"], conf.web_hook.allowed_cidrs);
 }
 
 // New for musivum: the flags of the server's command line are laid over the file before
