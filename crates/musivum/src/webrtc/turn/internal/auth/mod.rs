@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/auth/auth.go at v5.0.13.
+// Ported from pion/turn, internal/auth/auth.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The handler is an `Arc` of a function; the TLS
 // connection state is `net::ConnectionState`.
