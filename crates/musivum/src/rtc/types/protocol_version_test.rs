@@ -1,8 +1,6 @@
-// Ported from LiveKit, pkg/rtc/types/protocol_version_test.go, which upstream added after
-// v1.13.11.
+// Ported from LiveKit, pkg/rtc/types/protocol_version_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use super::*;
 

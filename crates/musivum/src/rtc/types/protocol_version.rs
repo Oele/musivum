@@ -1,18 +1,17 @@
-// Ported from LiveKit, pkg/rtc/types/protocol_version.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/types/protocol_version.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `ProtocolVersion`, an `int` upstream, is a struct
 // around the number, 32 bits wide as the field of the protocol it is converted from
 // (`ClientInfo.protocol`); `CurrentProtocol`, an untyped constant upstream that is used both
-// as that field and as a `ProtocolVersion`, is the number. `CurrentProtocol` is 19, as
-// upstream has it after v1.13.11 since 0d762b4 (livekit/livekit#5122), which tells clients
-// that they can stop transceivers (transportmanager.rs finds the m-section that recycles one).
-// The test at the end is new: the original has none.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// as that field and as a `ProtocolVersion`, is the number. The test at the end is new: the
+// original's protocol_version_test.go is protocol_version_test.rs.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProtocolVersion(pub i32);
 
-pub const CURRENT_PROTOCOL: i32 = 19;
+// 20: DataPacket.DataStreamOnBehalfOfIdentity and DataStreamActualSenderIdentity are set
+// whenever an agent sends a packet on behalf of another participant.
+pub const CURRENT_PROTOCOL: i32 = 20;
 
 // MaxProtocolVersion bounds client-sent protocol versions in metric labels.
 // Versions below it pass through, including ones newer than this server.
@@ -123,7 +122,7 @@ mod tests {
 
     // New for musivum: the original has no tests. The table is what the original gives: for
     // each feature the first version that supports it (printed by a Go test that walked the
-    // versions from -2 to 30 through the methods at the pin).
+    // versions from -2 to 30 through the methods at v1.13.11; v1.14.0 changes none of them).
     #[test]
     fn each_feature_starts_at_the_version_of_the_original() {
         type Supports = fn(ProtocolVersion) -> bool;
@@ -225,14 +224,16 @@ mod tests {
             }
         }
 
-        assert_eq!(19, CURRENT_PROTOCOL);
-        // the current protocol supports everything, and so does the one before it: 19 asks
-        // nothing new of the server's answers, it tells clients they can stop transceivers
+        assert_eq!(20, CURRENT_PROTOCOL);
+        // the current protocol supports everything, and so do the two before it: 19 and 20
+        // ask nothing new of the server's answers; 19 tells clients they can stop
+        // transceivers, 20 that the server sets who a data packet was sent on behalf of
         for (name, supports, _) in table {
             assert!(supports(ProtocolVersion(CURRENT_PROTOCOL)), "{name}");
             assert!(supports(ProtocolVersion(CURRENT_PROTOCOL - 1)), "{name}");
+            assert!(supports(ProtocolVersion(CURRENT_PROTOCOL - 2)), "{name}");
         }
-        let before = ProtocolVersion(CURRENT_PROTOCOL - 2);
+        let before = ProtocolVersion(CURRENT_PROTOCOL - 3);
         assert!(before.supports_packet_trailer());
         assert!(!before.supports_negotiated_data_channels());
         assert!(!ProtocolVersion::default().supports_protobuf());
