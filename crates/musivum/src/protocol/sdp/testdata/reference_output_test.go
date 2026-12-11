@@ -5,23 +5,22 @@
 // reference_output.txt, the expected values of ../reference_test.rs, which asks the port the
 // same.
 //
-// It runs inside a copy of livekit/protocol at the pin, with the change of d883594245dd
-// (livekit/protocol#2028, after the pin) to sdp/sdp.go applied to the copy before the run, as
-// sdp.rs had it. sdp.rs is now at the protocol version of LiveKit v1.14.0
-// (v1.56.1-0.20261208141146-21c02abf2b6c); the lines of reference_output.txt that version
-// changes were changed by hand, not printed: a patched fragment's candidates are only in the
-// first section of its mid (livekit/protocol#1941), and the error of a payload type that is
-// not found names it. From the root of the repository, or of a git worktree of it (`reference` is
-// in the main checkout), with the cap on memory and time that docs/porting-guide.md asks for:
+// It runs next to a copy of sdp/sdp.go of livekit/protocol at the version the pin names, in
+// a scratch module that has LiveKit's requirements, so that pion's webrtc and sdp are the
+// versions LiveKit is built with (LiveKit replaces pion/webrtc with its own fork, and
+// protocol's own go.mod names versions that are not in reference/gomod). From the root of
+// the repository, or of a git worktree of it (`reference` is in the main checkout), with the
+// cap on memory and time that docs/porting-guide.md asks for:
 //
 //	d=$PWD/crates/musivum/src/protocol/sdp/testdata
-//	m=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference/gomod
-//	rm -rf target/protocol-copy && mkdir -p target
-//	cp -r $m/github.com/livekit/protocol@v1.53.1-0.20261023175527-46332a036e25 target/protocol-copy
-//	chmod -R u+w target/protocol-copy && cp $d/reference_output_test.go target/protocol-copy/sdp/
-//	(cd target/protocol-copy && ulimit -d 8388608 && MUSIVUM_SDP_TESTDATA=$d GOMODCACHE=$m \
-//	    GOFLAGS=-modcacherw GOCACHE=$HOME/.cache/musivum/gocache GOPROXY=off \
-//	    timeout 600 go test -count=1 -run TestReferenceOutput -v ./sdp) | grep '^REF ' > $d/reference_output.txt
+//	r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference
+//	o=$r/gomod/github.com/livekit/protocol@v1.56.1-0.20261208141146-21c02abf2b6c/sdp
+//	t=$PWD/target/sdp-reference; rm -rf $t; mkdir -p $t
+//	sed '1s/.*/module sdpreference/' $r/livekit/go.mod > $t/go.mod; cp $r/livekit/go.sum $t/
+//	cp $o/sdp.go $d/reference_output_test.go $t/
+//	(cd $t; ulimit -d 8388608; GOMODCACHE=$r/gomod GOFLAGS="-modcacherw -mod=mod" GOPROXY=off \
+//	    GOCACHE=$HOME/.cache/musivum/gocache MUSIVUM_SDP_TESTDATA=$d \
+//	    timeout 600 go test -count=1 -run TestReferenceOutput -v .) | grep '^REF ' > $d/reference_output.txt
 package sdp
 
 import (
