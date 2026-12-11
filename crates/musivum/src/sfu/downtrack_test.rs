@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/sfu/downtrack_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/downtrack_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust; the subtests are blocks of the one test. Upstream added
-// this file after v1.13.11. The helpers of downtrack_downstream_integration_test.go it uses
-// are in that file here. The down track holds its listener as a `Weak`, so the test holds
-// the listener; `t.Cleanup(dt.Close)` is the drop of what holds both. `require.Same` and the
-// equality of two receivers compare the `Arc`s. Has upstream's fixes after v1.13.11:
-// 08770220c (livekit/livekit#5179).
+// Changes: translated from Go to Rust; the subtests are blocks of the one test. The helpers
+// of downtrack_downstream_integration_test.go it uses are in that file here. The down track
+// holds its listener as a `Weak`, so the test holds the listener; `t.Cleanup(dt.Close)` is
+// the drop of what holds both. `require.Same` and the equality of two receivers compare the
+// `Arc`s.
 
 use std::sync::{Arc, Weak};
 
@@ -53,6 +52,7 @@ async fn test_down_track_set_receiver() {
             disable_sender_report_pass_through: false,
             supports_codec_change: false,
             strip_packet_trailer: false,
+            disable_blank_video_frames: false,
             enable_start_at_desired_quality: false,
             rtx_budget: Default::default(),
             bindable_codecs: Vec::new(),

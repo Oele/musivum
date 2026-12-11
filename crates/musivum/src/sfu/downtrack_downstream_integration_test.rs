@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/downtrack_downstream_integration_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/downtrack_downstream_integration_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The original binds a down track through two pion
 // peer connections on pion's virtual network and reads what arrives on the far side. There
@@ -24,8 +24,8 @@
 // test, as the original runs its sub-tests, and takes as long as the original (about a
 // minute): it waits on real timers. `testing.Short()` has no counterpart: it always runs.
 //
-// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213). What
-// `downtrack_restart_test.rs` takes from here is visible to the module of the down track.
+// What `downtrack_restart_test.rs` and `downtrack_blankframes_integration_test.rs` take
+// from here is visible to the module of the down track.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -85,7 +85,7 @@ fn secs(n: u64) -> StdDuration {
 // -----------------------------------------------------------------------------
 
 #[derive(Default)]
-struct PacketCapture {
+pub(super) struct PacketCapture {
     packets: Mutex<Vec<rtp::Packet>>,
 }
 
@@ -94,11 +94,11 @@ impl PacketCapture {
         self.packets.lock().push(p);
     }
 
-    fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.packets.lock().len()
     }
 
-    fn all(&self) -> Vec<rtp::Packet> {
+    pub(super) fn all(&self) -> Vec<rtp::Packet> {
         self.packets.lock().clone()
     }
 }
@@ -514,6 +514,7 @@ fn new_down_track(
         disable_sender_report_pass_through: false,
         supports_codec_change: false,
         strip_packet_trailer: false,
+        disable_blank_video_frames: false,
         enable_start_at_desired_quality: false,
         rtx_budget,
         listener: weak_listener,
@@ -522,7 +523,7 @@ fn new_down_track(
 }
 
 // The transceiver that `AddTransceiverFromTrack` gives in the original.
-fn new_transceiver(me_cfg: MediaEngineConfig) -> Arc<dyn webrtc::RtpTransceiver> {
+pub(super) fn new_transceiver(me_cfg: MediaEngineConfig) -> Arc<dyn webrtc::RtpTransceiver> {
     let (codecs, header_extensions, _) = negotiate(me_cfg);
     Arc::new(TestTransceiver {
         sender: Arc::new(TestSender {
@@ -538,7 +539,7 @@ fn new_transceiver(me_cfg: MediaEngineConfig) -> Arc<dyn webrtc::RtpTransceiver>
 }
 
 // What the sender connection binds its track with when the negotiation is done.
-fn new_context(
+pub(super) fn new_context(
     me_cfg: MediaEngineConfig,
     capture: &Arc<PacketCapture>,
 ) -> Arc<dyn webrtc::TrackLocalContext> {

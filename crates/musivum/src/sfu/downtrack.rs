@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/downtrack.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/downtrack.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewDownTrack` is `DownTrack::new` and gives an `Arc`; the down track keeps a `Weak` of
@@ -70,9 +70,20 @@
 // - `DebugInfo` is a JSON object; the bind state is in it as its number, which is what the
 //   original's value becomes when it is written as JSON.
 // - `io.EOF` from the receiver's `ReadRTP` is `Error::Eof`.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 4cbf2d3eb
-// (livekit/livekit#5125), 08770220c (livekit/livekit#5179), 9ceb00633 (livekit/livekit#5182),
-// 1d0bae0f7 (livekit/livekit#5213).
+// - `GetPrimaryStreamLastReceiverReportTime` turns the mono time of the last receiver report
+//   into a time of the wall clock; here every time is of one clock, so it is the report's
+//   time as it is (zero when there is none, as in the original).
+// - The buffer factory gives an RTCP reader as one variant of an enum
+//   (`into_rtcp_reader`), which stands for the original's checked type assertion.
+// - Not yet here: downstream FlexFEC (livekit/livekit#5195), which is to be ported with
+//   `sfu/flexfec`'s encoder and the pacer's part of it. Its places in the original: the
+//   `FECState` of `DownTrackState` (with `GetState`, `SeedState` and `MarshalLogObject`),
+//   `EnableFlexFEC` and `OnFECSent` of `DownTrackParams`, the `fec...` fields of `DownTrack`
+//   and `fecTransportWideExtID` (set in `setRTPHeaderExtensions`), `bindFEC` in `Bind`,
+//   `closeFEC` in `Unbind`, `CloseWithFlush` and `StopWriteAndGetState`, the FEC encoder, key
+//   frame flag and transport-cc id of the pacer packet and `setFECMeasurementLayer` in
+//   `WriteRTP`, `getLayeredBitrateWithFEC` where the allocation functions ask the receiver
+//   for its layered bitrate, and the loss samples of receiver reports in `handleRTCP`.
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
@@ -310,6 +321,7 @@ pub struct DownTrackParams {
     pub disable_sender_report_pass_through: bool,
     pub supports_codec_change: bool,
     pub strip_packet_trailer: bool,
+    pub disable_blank_video_frames: bool, // subscriber needs no blank key frames to flush its video decoder on close
     pub enable_start_at_desired_quality: bool,
     pub rtx_budget: RtxBudgetConfig,
     pub listener: Weak<dyn DownTrackListener>,
@@ -2349,6 +2361,10 @@ impl DownTrack {
                     return;
                 }
 
+                if d.kind == webrtc::RtpCodecType::Video && d.params.disable_blank_video_frames {
+                    return;
+                }
+
                 let mime_type = d.mime();
                 let get_blank_frame: GetBlankFrame = match mime_type {
                     mime::MimeType::Opus => Box::new(|d: &DownTrack, frame_end_needed| {
@@ -3677,3 +3693,7 @@ pub(super) mod downtrack_downstream_integration_test;
 #[cfg(test)]
 #[path = "downtrack_restart_test.rs"]
 mod downtrack_restart_test;
+
+#[cfg(test)]
+#[path = "downtrack_blankframes_integration_test.rs"]
+mod downtrack_blankframes_integration_test;

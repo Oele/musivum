@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/downtrack_restart_test.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/sfu/downtrack_restart_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The file is a module of downtrack.rs, compiled for
 // tests only, and takes the harness of `downtrack_downstream_integration_test.rs` (see its
@@ -6,7 +6,6 @@
 // the original runs as sub-tests, are a loop whose assertions name the stage; the
 // `t.Cleanup` of the receiver is a guard that closes it, the pacer is stopped at the end of
 // each stage. `t.Errorf` on a repair that is wrong is an assertion, which stops the stage.
-// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213), which added the file.
 
 use std::sync::{Arc, Weak};
 

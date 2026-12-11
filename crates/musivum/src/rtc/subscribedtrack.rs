@@ -228,6 +228,7 @@ impl SubscribedTrack {
             pacer: params.subscriber.get_pacer(),
             trailer: Bytes::from(trailer),
             strip_packet_trailer,
+            disable_blank_video_frames: false,
             logger: logger_with_track(
                 &params
                     .subscriber

@@ -68,6 +68,7 @@ fn new_down_track() -> TestDownTrack {
         disable_sender_report_pass_through: false,
         supports_codec_change: false,
         strip_packet_trailer: false,
+        disable_blank_video_frames: false,
         enable_start_at_desired_quality: false,
         rtx_budget: sfu::RtxBudgetConfig::default(),
         listener: weak_listener,

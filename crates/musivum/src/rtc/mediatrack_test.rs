@@ -274,6 +274,7 @@ async fn test_clear_all_receivers_closes_primary_red_subscribers() {
         disable_sender_report_pass_through: false,
         supports_codec_change: false,
         strip_packet_trailer: false,
+        disable_blank_video_frames: false,
         enable_start_at_desired_quality: false,
         rtx_budget: Default::default(),
         listener: Arc::downgrade(&listener),
