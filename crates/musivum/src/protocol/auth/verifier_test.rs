@@ -1141,10 +1141,10 @@ fn unusual_tokens_are_taken_and_refused_as_the_go_implementation_does() {
         ),
     );
 
-    // The header. At the pin before v1.14.0 the original refused another known algorithm
-    // as "token signature is invalid: signing method {alg} is invalid"; since v1.14.0 it
-    // compares the token's algorithm with the key's first (written from the release's code,
-    // not from a run of it).
+    // The header. At v1.13.11 the original refused another known algorithm as "token
+    // signature is invalid: signing method {alg} is invalid"; since v1.14.0 it compares the
+    // token's algorithm with the key's first (these four given to it at the protocol version
+    // of v1.14.0).
     let claims = format!("{{{base},\"exp\":{exp}}}");
     for alg in ["HS512", "none", "RS256", "EdDSA"] {
         assert_outcome(
