@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/receiver.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/receiver.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `WebRTCReceiver` embeds `*ReceiverBase`. Here the base is the field `receiver_base`
@@ -26,8 +26,6 @@
 // - `get_delta_stats` gives the map by value, and `get_last_sender_report_time` the zero
 //   `Time` where the original gives a zero `time.Time`, as the provider's trait has them.
 // - `notify_max_expected_layer`: a track info is never nil here.
-// - Has upstream's fixes after v1.13.11: 13b23fa72 (livekit/livekit#5121), 1d0bae0f7
-//   (livekit/livekit#5213), 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
