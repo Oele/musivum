@@ -375,6 +375,7 @@ fn client_params(handler: &Arc<FakeHandler>) -> TransportParams {
         client_info: Default::default(),
         is_offerer: true,
         is_send_side: false,
+        migration: false,
         allow_playout_delay: false,
         use_one_shot_signalling_mode: false,
         exclude_ipv6_local_candidates: false,

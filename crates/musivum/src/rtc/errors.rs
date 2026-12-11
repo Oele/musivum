@@ -110,6 +110,8 @@ pub enum Error {
     IceRestartWithoutLocalSdp,
     #[error("ICE restart on closed peer connection")]
     IceRestartOnClosedPeerConnection,
+    #[error("ICE restart after ICE shutdown")]
+    IceRestartAfterShutdown,
     #[error("no transceiver")]
     NoTransceiver,
     #[error("no sender")]

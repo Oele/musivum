@@ -1,8 +1,12 @@
-// Ported from LiveKit, pkg/rtc/transport_fec_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/transport_fec_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The offer of `TestMediaEngineRegistersFlexFEC` is made
 // by a connection of musivum's layer on a node of its own, where the original uses pion's API.
-// The subtests are blocks that carry their names in the messages of their assertions.
+// The subtests are blocks that carry their names in the messages of their assertions. The
+// four tests v1.14.0 adds at the end (`TestWebRTCConfigSetFlexFEC`,
+// `TestWebRTCConfigDownstreamFlexFEC`, `TestSinglePCDownstreamFlexFEC`,
+// `TestSinglePCUpstreamFlexFECWithSubscription`) test downstream FlexFEC
+// (livekit/livekit#5195), which is not taken now, and are not here.
 
 use std::collections::HashMap;
 use std::io::Cursor;

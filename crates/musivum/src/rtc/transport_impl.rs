@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transport.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/transport.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, against musivum's connection layer
 // (`crate::webrtc::peerconnection`, docs/webrtc-library.md) where the original is written
@@ -66,23 +66,50 @@
 //   that are logged when ICE may have failed are those `rtc` has: no time stamps of the
 //   first and last requests and responses.
 // - `CreateDataChannelIfEmpty` gives the id 0 where the original dereferences a nil id.
-// - Upstream's nomination follower (`nominationfollower.go`, since 05318853f, after v1.13.11),
-// which `newPeerConnection` installs on an answerer's pion agent as a binding request handler,
-// is not a file here: `rtc` has no such handler, and the follower is a rule of the controlled
-// selector of musivum's copy of `rtc-ice` (third_party/rtc-ice, MUSIVUM.md), always on for a
-// full agent. Its switch `DisableNominationFollower` (in these parameters, the manager's and
-// the participant's) has nothing to turn off there and is not carried; nothing upstream sets it
-// (at 05318853f).
-// - The bounds on client input of 042900449 (livekit/livekit#5335, after v1.13.11): the size
-//   check after an ICE restart fragment is patched in uses pion's `MarshalSize`, which the SDP
-//   crate of `rtc` does not have; `marshal_size` at the end of this file counts what
-//   `marshal` would write without writing it. The ICE fragment handlers read the current
-//   remote description through `current_remote_description`, as upstream since then, so as
-//   not to let pion's `Unmarshal` replace the parse pion caches in its own description while
-//   pion reads it; the layer gives a copy and caches no parse, so that race is not there.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117),
-// 0ad326e7f (livekit/livekit#5186), 2e002d5d0 (livekit/livekit#5276), 05318853f
-// (livekit/livekit#5333), 042900449 (livekit/livekit#5335).
+// - Upstream's nomination follower (`nominationfollower.go` and its test), which
+//   `newPeerConnection` installs on the pion agent of an answerer that is not migrated in as
+//   a binding request handler, is not a file here: `rtc` has no such handler, and the follower
+//   is a rule of the controlled selector of musivum's copy of `rtc-ice` (third_party/rtc-ice,
+//   MUSIVUM.md), on for a full agent, which a migrated-in answerer is not (it is ICE lite).
+//   Its switch `DisableNominationFollower` (in these parameters and the manager's) has
+//   nothing to turn off there and is not carried; LiveKit's server never sets it.
+// - The bounds on client input of livekit/livekit#5335: the size check after an ICE restart
+//   fragment is patched in uses pion's `MarshalSize`, which the SDP crate of `rtc` does not
+//   have; `marshal_size` at the end of this file counts what `marshal` would write without
+//   writing it. The ICE fragment handlers read the current remote description through
+//   `current_remote_description`, as upstream, so as not to let pion's `Unmarshal` replace
+//   the parse pion caches in its own description while pion reads it; the layer gives a copy
+//   and caches no parse, so that race is not there.
+// - `handleShutdownICE` (livekit/livekit#5301): pion's `CreateOffer` with `ICERestart`
+//   restarts the ICE agent at once, and the old credentials are no longer answered. `rtc`'s
+//   `create_offer` only stages the restart, which `set_local_description` applies, so the
+//   offer is also set as the local description. The connection is then in have-local-offer;
+//   nothing negotiates on it after the shutdown, whose events are dropped.
+// - `dataChannelLogObject` with `zap.Inline` is `DataChannelLogObject::log`, which writes
+//   the line with its fields in it.
+// - An ICE lite answerer (one migrated in, since livekit/livekit#5262) is given no ICE
+//   servers. The configuration has STUN servers when the node has neither `node_ip` nor
+//   `use_external_ip`, and the ICE agent refuses servers it would not use, as pion's does
+//   (`ErrUselessUrlsProvided`): pion makes its agent at the first description, where the
+//   answer would fail; `rtc` makes it with the connection, which would fail to be made. The
+//   layer gathers nothing from the servers in either case. Upstream's
+//   `TestMigratingInParticipantWaitsForReconnectResponse` makes such a participant.
+// - Not taken from v1.14.0, and why:
+//   - The answering DTLS role (`SetAnsweringDTLSRole(webrtc.DTLSRoleServer)` when
+//     `ClientInfo.SupportsAnswerDTLSRoleServer()`, livekit/livekit#5143 and #5260) needs that
+//     method of clientinfo.rs, and config.go of v1.14.0 no longer sets the role for ICE lite,
+//     which config.rs still does: the role is taken from the configuration
+//     (`answering_dtls_role`) as at v1.13.11, until those files are moved.
+//     `TestAnsweringDTLSRole` waits with it.
+//   - `EnableDTLSPQC` (livekit/livekit#5310) orders the DTLS curves, which `rtc` cannot set
+//     (see above): the switch is not carried, as `DisableNominationFollower` is not.
+//   - `SendDataMessageUnlabeled(data)` (livekit/livekit#5113) leaves the conversion of an
+//     unlabeled message to a `UserPacket` on the reliable channel to the participant, whose
+//     part of that change participant.rs does not have yet: the v1.13.11 form, with `use_raw`
+//     and `sender`, is kept.
+//   - Downstream FlexFEC (livekit/livekit#5195, not taken now): the union of the FlexFEC
+//     settings of both directions on a sending transport (`newPeerConnection`), and
+//     `keepFlexFEC` in `queueOrConfigureSender` and `restrictReceiverCodecsToPublishList`.
 //
 // Who holds whom: the transport holds its connection (the only handle), its sink, stream
 // allocator, estimator, pacer, the writers of its data channels and, in its parameters, its
@@ -108,7 +135,7 @@ use crate::mediatransportutil::rtcconfig;
 use crate::mediatransportutil::twcc;
 use crate::protocol::codecs::mime;
 use crate::protocol::livekit;
-use crate::protocol::logger::Logger;
+use crate::protocol::logger::{Level, Logger};
 use crate::protocol::sdp as lksdp;
 use crate::protocol::utils::mono;
 use crate::rtc::transport::{Handler, NegotiationState};
@@ -202,6 +229,7 @@ enum Signal {
     SendOffer,
     RemoteDescriptionReceived,
     IceRestart,
+    ShutdownIce,
 }
 
 impl fmt::Display for Signal {
@@ -213,6 +241,7 @@ impl fmt::Display for Signal {
             Signal::SendOffer => "SEND_OFFER",
             Signal::RemoteDescriptionReceived => "REMOTE_DESCRIPTION_RECEIVED",
             Signal::IceRestart => "ICE_RESTART",
+            Signal::ShutdownIce => "SHUTDOWN_ICE",
         })
     }
 }
@@ -316,6 +345,7 @@ pub struct PcTransport {
     lock: RwLock<PcTransportInner>,
 
     reset_short_conn_on_ice_restart: atomic::Bool,
+    ice_shutdown: atomic::Bool,
     signaling_rtt: atomic::Uint32, // milliseconds
 
     debounced_negotiate: sfuutils::Debouncer,
@@ -442,6 +472,7 @@ pub struct TransportParams {
     pub client_info: ClientInfo,
     pub is_offerer: bool,
     pub is_send_side: bool,
+    pub migration: bool,
     pub allow_playout_delay: bool,
     pub use_one_shot_signalling_mode: bool,
     pub exclude_ipv6_local_candidates: bool,
@@ -492,7 +523,8 @@ fn new_peer_connection(
     )?;
 
     let mut se = params.config.web_rtc_config.setting_engine.build();
-    // `SetAnsweringDTLSRole` of config.go, on the node's engine upstream
+    // the answering DTLS role of the configuration, as config.go of v1.13.11 sets it on the
+    // node's engine (v1.14.0 sets it below for a client that supports it: see the header)
     se.answering_dtls_role = params.config.answering_dtls_role;
     // `se.DisableMediaEngineCopy(true)`: a connection of the layer has the media engine it
     // is given
@@ -502,7 +534,8 @@ fn new_peer_connection(
 
     // Change elliptic curve to improve connectivity
     // https://github.com/pion/dtls/pull/474
-    // (`se.SetDTLSEllipticCurves(elliptic.X25519, elliptic.P384, elliptic.P256)`: not in `rtc`)
+    // (`se.SetDTLSEllipticCurves(...)`, with X25519MLKEM768 first or second when
+    // `EnableDTLSPQC`: not in `rtc`, see the header)
 
     // Disable close by dtls to avoid peerconnection close too early in migration
     // https://github.com/pion/webrtc/pull/2961
@@ -555,6 +588,8 @@ fn new_peer_connection(
         // As Firefox does not support migration, ICE Lite can be disabled.
         se.lite = false;
     }
+    // (`if params.ClientInfo.SupportsAnswerDTLSRoleServer() {
+    // se.SetAnsweringDTLSRole(webrtc.DTLSRoleServer) }`: see the header)
     // ICE checks already prove the remote address, so the HelloVerifyRequest cookie only adds a round trip.
     // pion applies this only when this side ends up as the DTLS server.
     // (`se.SetDTLSInsecureSkipHelloVerify(true)`, `se.SetDTLSConnectContextMaker`: not in
@@ -627,6 +662,16 @@ fn new_peer_connection(
             "send side BWE interceptor is not available, using remote BWE",
             nil
         );
+    }
+    if !params.is_offerer {
+        // (the RTT from XR responder with its empty callback is the sink's, below)
+        // A migrated-in session keeps the ICE Lite. In the client's ICE restart,
+        // a full agent's checks can reach libwebrtc before it applies our answer; it then prunes the
+        // resulting peer reflexive pair behind the still writable pair to the previous node, keeps that
+        // pair and sends the DTLS handshake to the previous node.
+        se.lite = params.migration;
+        // (`se.SetICEBindingRequestHandler(nominationFollower.handleBindingRequest)` unless
+        // `Migration` or `DisableNominationFollower`: see the header)
     }
     let mut sink = None;
     if let Some(buffer_factory) = &params.config.buffer_factory {
@@ -703,8 +748,13 @@ fn new_peer_connection(
         &params.node,
         Configuration {
             media_engine: me.clone(),
+            ice_servers: if se.lite {
+                // a lite agent takes no ICE servers (see the header)
+                Vec::new()
+            } else {
+                params.config.web_rtc_config.ice_servers.clone()
+            },
             setting_engine: se,
-            ice_servers: params.config.web_rtc_config.ice_servers.clone(),
             packet_sink: sink.clone().map(|s| s as Arc<dyn PacketSink>),
             logger: params.logger.clone(),
         },
@@ -818,6 +868,7 @@ impl PcTransport {
                     ..Default::default()
                 }),
                 reset_short_conn_on_ice_restart: atomic::Bool::new(false),
+                ice_shutdown: atomic::Bool::new(false),
                 signaling_rtt: atomic::Uint32::new(0),
                 debounced_negotiate: sfuutils::Debouncer::new(NEGOTIATION_FREQUENCY),
                 stream_allocator,
@@ -1162,6 +1213,10 @@ impl PcTransport {
     }
 
     fn handle_connection_failed(&self, force_short_conn: bool) {
+        if self.ice_shutdown.load() {
+            return;
+        }
+
         let mut is_short = force_short_conn;
         if !is_short {
             let duration;
@@ -1244,10 +1299,7 @@ impl PcTransport {
 
     // The function the original gives `dc.OnOpen` in `onDataChannel`.
     fn on_data_channel_open(&self, dc: &Arc<DataChannel>, release: &Release) {
-        debugw!(
-            self.params.logger,
-            &format!("{} data channel open", dc.label())
-        );
+        DataChannelLogObject { dc }.log(&self.params.logger, Level::Info, "data channel open");
         let mut kind = livekit::data_packet::Kind::Reliable;
         let mut is_data_track = false;
         let mut is_unlabeled = false;
@@ -1259,7 +1311,6 @@ impl PcTransport {
             DATA_TRACK_DATA_CHANNEL => is_data_track = true,
 
             _ => {
-                infow!(self.params.logger, "unlabeled datachannel added", "label" => dc.label());
                 is_unlabeled = true;
             }
         }
@@ -1386,7 +1437,7 @@ impl PcTransport {
                 // `io.ErrShortBuffer`, which ends the reading; the channel is closed on the way
                 // out (`defer rawDC.Close()`)
                 stopped.store(true);
-                warnw!(t.params.logger, "error reading data channel", "short buffer", "label" => label);
+                debugw!(t.params.logger, "error reading data channel", "error" => "short buffer", "label" => label);
                 if let Some(dc) = weak_dc.upgrade() {
                     let _ = dc.close();
                 }
@@ -1704,7 +1755,6 @@ impl PcTransport {
             _ => {
                 slot = None;
                 is_unlabeled = true;
-                infow!(self.params.logger, "unlabeled datachannel added", "label" => dc.label());
             }
         }
 
@@ -1772,9 +1822,10 @@ impl PcTransport {
                     }
                 }
             }
-            debugw!(
-                t.params.logger,
-                &format!("{} data channel open", dc.label())
+            DataChannelLogObject { dc: &dc }.log(
+                &t.params.logger,
+                Level::Info,
+                "data channel open",
             );
 
             t.read_data_channel(
@@ -2406,12 +2457,9 @@ impl PcTransport {
             }
         };
 
-        // The current description was validated on receipt. Restarts copy candidates
-        // into every media section, so its candidate count can exceed the input limit.
-        // Bound the repeated candidate and credential copies before the protocol helper allocates them.
-        if crd.sdp.len() + parsed_remote.media_descriptions.len() * sdp_fragment.len()
-            > limits::MAX_REMOTE_SDP_SIZE
-        {
+        // The protocol helper patches candidates into one media section and replaces
+        // credentials in place, so the patched description grows by about one fragment.
+        if crd.sdp.len() + sdp_fragment.len() > limits::MAX_REMOTE_SDP_SIZE {
             return Err(Error::RemoteDescriptionLimit);
         }
         if let Err(err) =
@@ -2590,6 +2638,15 @@ impl PcTransport {
 
         self.post_event(Signal::IceRestart, EventData::None);
         Ok(())
+    }
+
+    pub fn shutdown_ice(&self) {
+        self.ice_shutdown.store(true);
+        self.post_event(Signal::ShutdownIce, EventData::None);
+    }
+
+    pub fn is_ice_shutdown(&self) -> bool {
+        self.ice_shutdown.load()
     }
 
     pub fn reset_short_conn_on_ice_restart(&self) {
@@ -2904,6 +2961,12 @@ impl PcTransport {
                 let Some(t) = e.pc_transport.upgrade() else {
                     return;
                 };
+                if t.ice_shutdown.load() && e.signal != Signal::ShutdownIce {
+                    // (`defer t.pendingRemoteDescriptions.Dec()` is in the arm of the signal,
+                    // which is not reached)
+                    return;
+                }
+
                 let res = match e.signal {
                     Signal::IceGatheringComplete => t.handle_ice_gathering_complete(&e),
                     Signal::LocalIceCandidate => t.handle_local_ice_candidate(&e),
@@ -2911,6 +2974,10 @@ impl PcTransport {
                     Signal::SendOffer => t.handle_send_offer(&e),
                     Signal::RemoteDescriptionReceived => t.handle_remote_description_received(&e),
                     Signal::IceRestart => t.handle_ice_restart(&e),
+                    Signal::ShutdownIce => {
+                        t.handle_shutdown_ice();
+                        Ok(())
+                    }
                 };
                 if let Err(err) = res
                     && !t.is_closed.load()
@@ -3799,6 +3866,19 @@ impl PcTransport {
         }
     }
 
+    fn handle_shutdown_ice(&self) {
+        // `rtc` applies the restart that the offer stages when it is set (see the header)
+        let res = self
+            .pc
+            .create_offer(Some(OfferOptions { ice_restart: true }))
+            .and_then(|offer| self.pc.set_local_description(offer));
+        if let Err(err) = res {
+            warnw!(self.params.logger, "failed to shut down ICE", err);
+            return;
+        }
+        debugw!(self.params.logger, "ICE shut down");
+    }
+
     fn handle_ice_restart(&self, _e: &Event) -> Result<(), Error> {
         self.do_ice_restart()
     }
@@ -4439,6 +4519,44 @@ impl fmt::Debug for IceCandidatePairStats {
             .field("requestsReceived", &self.requests_received)
             .field("responsesSent", &self.responses_sent)
             .finish()
+    }
+}
+
+// ----------------------
+
+// dataChannelLogObject logs a data channel's negotiated options alongside its label
+struct DataChannelLogObject<'a> {
+    dc: &'a DataChannel,
+}
+
+impl DataChannelLogObject<'_> {
+    // `logger.Infow(msg, zap.Inline(d))` at `level`: the fields go into the line itself
+    fn log(&self, logger: &Logger, level: Level, msg: &str) {
+        if !logger.enabled(level) {
+            return;
+        }
+        let label = self.dc.label();
+        let id = self.dc.id();
+        let ordered = self.dc.ordered();
+        let max_retransmits = self.dc.max_retransmits();
+        let max_packet_life_time = self.dc.max_packet_life_time();
+        let protocol = self.dc.protocol();
+        let negotiated = self.dc.negotiated();
+
+        let mut kvs: Vec<(&str, &dyn fmt::Debug)> = vec![("label", &label)];
+        if let Some(id) = &id {
+            kvs.push(("id", id));
+        }
+        kvs.push(("ordered", &ordered));
+        if let Some(n) = &max_retransmits {
+            kvs.push(("maxRetransmits", n));
+        }
+        if let Some(lifetime) = &max_packet_life_time {
+            kvs.push(("maxPacketLifeTime", lifetime));
+        }
+        kvs.push(("protocol", &protocol));
+        kvs.push(("negotiated", &negotiated));
+        logger.log(level, msg, None, &kvs);
     }
 }
 

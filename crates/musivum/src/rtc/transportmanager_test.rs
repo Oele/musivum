@@ -75,6 +75,7 @@ fn client_params(
         client_info: Default::default(),
         is_offerer,
         is_send_side: false,
+        migration: false,
         allow_playout_delay: false,
         use_one_shot_signalling_mode: false,
         exclude_ipv6_local_candidates: false,

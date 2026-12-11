@@ -322,6 +322,7 @@ impl TransportManager {
             client_info: params.client_info.clone(),
             is_offerer: false,
             is_send_side: params.use_one_shot_signalling_mode || params.use_single_peer_connection,
+            migration: params.migration,
             allow_playout_delay: params.allow_playout_delay,
             transport: livekit::SignalTarget::Publisher,
             handler: Arc::new(TransportManagerTransportHandler {
@@ -359,6 +360,7 @@ impl TransportManager {
                 client_info: params.client_info.clone(),
                 is_offerer: true,
                 is_send_side: true,
+                migration: false,
                 allow_playout_delay: params.allow_playout_delay,
                 data_channel_max_buffered_amount: params.data_channel_max_buffered_amount,
                 datachannel_slow_threshold: params.datachannel_slow_threshold,

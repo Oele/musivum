@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transport_media_sections_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/transport_media_sections_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The client is a connection of musivum's layer on a
 // node of its own; `webrtc.NewTrackLocalStaticRTP` is `StaticTrack` here, a local track that
@@ -7,8 +7,6 @@
 // static track and hands its methods on to it; its `BindableCodecs` is the method of
 // `webrtc::TrackLocal` that stands for it (see `webrtc/track.rs`). `newOneShotMediaSectionsOffer`
 // gives the client with the transport, and its `t.Cleanup` is the `Drop` of what it gives.
-// Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 042900449
-// (livekit/livekit#5335).
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -723,8 +721,9 @@ pub(super) fn new_one_shot_media_sections_offer(
     OneShotMediaSectionsOffer { tr, client, offer }
 }
 
+// Candidates go to one media section, so a large fragment fits even with many sections.
 #[tokio::test(flavor = "multi_thread")]
-async fn test_ice_restart_rejects_fragment_expansion_before_patching() {
+async fn test_ice_restart_accepts_large_fragment_with_many_sections() {
     let o = new_one_shot_media_sections_offer(32);
     let tr = &o.tr;
     tr.handle_remote_description(o.offer.clone(), 1).unwrap();
@@ -739,17 +738,18 @@ async fn test_ice_restart_rejects_fragment_expansion_before_patching() {
         fragment +=
             &format!("a=candidate:{i} 1 udp 2122260223 {address} 61764 typ host generation 0\r\n");
     }
-    // Each input independently fits its limits; only their repeated expansion
-    // exceeds the budget. It must be rejected before mutating the current offer.
-    assert!(fragment.len() < limits::MAX_REMOTE_SDP_SIZE);
-    let mut parsed = lksdp::SdpFragment::default();
-    parsed.unmarshal(&fragment).unwrap();
-    assert_eq!(Ok(()), validate_ice_fragment(&parsed));
+    // A copy per media section would exceed the limit.
+    assert!(before.len() + 32 * fragment.len() > limits::MAX_REMOTE_SDP_SIZE);
+    tr.handle_ice_restart_sdp_fragment(&fragment).unwrap();
     assert_eq!(
-        Err(Error::RemoteDescriptionLimit),
-        tr.handle_ice_restart_sdp_fragment(&fragment)
+        limits::MAX_ICE_CANDIDATES,
+        tr.pc
+            .remote_description()
+            .unwrap()
+            .sdp
+            .matches("a=candidate:")
+            .count()
     );
-    assert_eq!(before, tr.pc.current_remote_description().unwrap().sdp);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -770,8 +770,8 @@ async fn test_ice_restart_repeated_candidate_expansion() {
         );
     }
     tr.handle_ice_restart_sdp_fragment(&fragment).unwrap();
-    // Nine input candidates become 288 attributes across the 32 media sections.
-    // Those internal copies must not prevent another valid restart.
+    // A restart patches the current description, so the next restart starts from the patched one.
+    // It must still succeed.
     tr.handle_ice_restart_sdp_fragment(&fragment.replace("restartUfrag", "secondUfrag"))
         .unwrap();
 

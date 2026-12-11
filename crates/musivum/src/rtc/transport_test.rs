@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transport_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/transport_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Every transport is on a node of its own (on the
 // loopback interface, a port of the system's choosing), where the original's has sockets of
@@ -15,9 +15,12 @@
 // an assertion more than the original, that an Opus codec was looked at, without which it
 // would pass without testing anything. `TestRestartOfferAnsweredWhileGathering` has no STUN
 // server, which the layer would not gather from (said at the test). The channels of Go that
-// the tests of 042900449 use as gates are `std::sync::mpsc` channels, closed by dropping the
-// sender. Has upstream's fixes after v1.13.11: 0ad326e7f (livekit/livekit#5186), 2e002d5d0
-// (livekit/livekit#5276), cbb259a34 (livekit/livekit#5296), 042900449 (livekit/livekit#5335).
+// the tests of livekit/livekit#5335 use as gates are `std::sync::mpsc` channels, closed by
+// dropping the sender. `TestAnsweringDTLSRole` is left out with the answering DTLS role of
+// v1.14.0 (transport_impl.rs says why). `TestShutdownICE` reads the selected pair from the
+// connection (no `iceTransport`), sends its checks from a socket on the loopback interface
+// (the original's takes any address), builds them with the STUN crate of `rtc`, and has
+// `require.Never` as a loop.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -79,6 +82,7 @@ pub(super) fn transport_params(handler: &Arc<FakeHandler>) -> TransportParams {
         client_info: Default::default(),
         is_offerer: false,
         is_send_side: false,
+        migration: false,
         allow_playout_delay: false,
         use_one_shot_signalling_mode: false,
         exclude_ipv6_local_candidates: false,
@@ -1141,17 +1145,20 @@ async fn until_transports_connected(transports: &[&Arc<FakeHandler>]) {
         let hdlr = {
             let triggered = triggered.clone();
             move || {
-                if !done.load(Ordering::SeqCst) {
-                    done.store(true, Ordering::SeqCst);
+                if done
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
                     triggered.fetch_add(1, Ordering::SeqCst);
                 }
             }
         };
 
+        // register before checking the count, so a call in between is not missed
+        t.on_initial_connected_calls(hdlr.clone());
         if t.on_initial_connected_call_count() != 0 {
             hdlr();
         }
-        t.on_initial_connected_calls(hdlr);
     }
     eventually_async(
         || triggered.load(Ordering::SeqCst) == transports.len(),
@@ -1852,6 +1859,196 @@ async fn test_ice_restart_offer_with_rejected_section() {
 
     tr.close();
     let _ = client.close();
+}
+
+// (`TestAnsweringDTLSRole` is not here: the transport does not set the answering DTLS role
+// of v1.14.0 yet, see transport_impl.rs.)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_lite_placement() {
+    let js = ClientInfo {
+        client_info: Some(Arc::new(livekit::ClientInfo {
+            sdk: livekit::client_info::Sdk::Js as i32,
+            ..Default::default()
+        })),
+    };
+    struct Case {
+        name: &'static str,
+        config_lite: bool, // server use_ice_lite
+        is_offerer: bool,  // true = subscriber (SFU offers); false = publisher (SFU answers)
+        migration: bool,
+        expect_lite: bool,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "subscriber honors lite", config_lite: true, is_offerer: true, migration: false, expect_lite: true },
+        Case { name: "subscriber full when off", config_lite: false, is_offerer: true, migration: false, expect_lite: false },
+        Case { name: "publisher stays full despite lite", config_lite: true, is_offerer: false, migration: false, expect_lite: false },
+        Case { name: "publisher full when off", config_lite: false, is_offerer: false, migration: false, expect_lite: false },
+        Case { name: "migrated publisher honors lite", config_lite: true, is_offerer: false, migration: true, expect_lite: true },
+        Case { name: "migrated publisher lite when off", config_lite: false, is_offerer: false, migration: true, expect_lite: true },
+    ];
+    for c in &cases {
+        let mut conf = (*web_rtc_config()).clone();
+        conf.web_rtc_config.setting_engine.lite = c.config_lite;
+        let handler = Arc::new(FakeHandler::default());
+        let mut params = transport_params(&handler);
+        params.config = Arc::new(conf);
+        params.protocol_version = types::ProtocolVersion(16);
+        params.client_info = js.clone();
+        params.is_offerer = c.is_offerer;
+        params.migration = c.migration;
+        let tr = PcTransport::new(params).unwrap();
+
+        let desc = if c.is_offerer {
+            tr.pc.create_data_channel("test", None).unwrap();
+            tr.pc.create_offer(None).unwrap()
+        } else {
+            // `webrtc.NewPeerConnection(webrtc.Configuration{})`
+            let mut me = MediaEngine::default();
+            me.register_default_codecs().unwrap();
+            let offerer = new_peer_connection_with(me);
+            offerer.create_data_channel("test", None).unwrap();
+            let offer = offerer.create_offer(None).unwrap();
+            tr.pc.set_remote_description(offer).unwrap();
+            let answer = tr.pc.create_answer().unwrap();
+            let _ = offerer.close();
+            answer
+        };
+
+        let parsed = desc.unmarshal().unwrap();
+        let has_lite = sdp::attribute(&parsed.attributes, sdp::ATTR_KEY_ICE_LITE).is_some();
+        assert_eq!(c.expect_lite, has_lite, "a=ice-lite presence: {}", c.name);
+        tr.close();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_shutdown_ice() {
+    use crate::webrtc::stun::message::{BINDING_REQUEST, BINDING_SUCCESS, Message, TransactionId};
+    use crate::webrtc::turn::internal::server::crypto;
+    use ::rtc::stun::attributes::{ATTR_PRIORITY, ATTR_USERNAME, RawAttribute};
+    use ::rtc::stun::fingerprint::FINGERPRINT;
+    use ::rtc::stun::integrity::MessageIntegrity;
+    use ::rtc::stun::textattrs::TextAttribute;
+
+    let handler_a = Arc::new(FakeHandler::default());
+    let mut params_a = transport_params(&handler_a);
+    params_a.is_offerer = true;
+    let transport_a = PcTransport::new(params_a).unwrap();
+    transport_a
+        .pc
+        .create_data_channel(RELIABLE_DATA_CHANNEL, None)
+        .unwrap();
+
+    let handler_b = Arc::new(FakeHandler::default());
+    let mut params_b = transport_params(&handler_b);
+    params_b.is_offerer = false;
+    let transport_b = PcTransport::new(params_b).unwrap();
+
+    handle_ice_exchange(&transport_a, &transport_b, &handler_a, &handler_b);
+    connect_transports(
+        &transport_a,
+        &transport_b,
+        &handler_a,
+        &handler_b,
+        false,
+        1,
+        1,
+    )
+    .await;
+
+    // `transportB.iceTransport.GetSelectedCandidatePair()`: the connection's
+    let pair = transport_b.pc.get_selected_candidate_pair().unwrap();
+    let b_addr =
+        std::net::SocketAddr::new(pair.local().address.parse().unwrap(), pair.local().port);
+    let b_local_sdp_parsed = transport_b
+        .pc
+        .local_description()
+        .unwrap()
+        .unmarshal()
+        .unwrap();
+    let (b_ufrag, b_pwd) = lksdp::extract_ice_credential(&b_local_sdp_parsed).unwrap();
+    let a_local_sdp_parsed = transport_a
+        .pc
+        .local_description()
+        .unwrap()
+        .unmarshal()
+        .unwrap();
+    let (a_ufrag, _) = lksdp::extract_ice_credential(&a_local_sdp_parsed).unwrap();
+
+    // a check from A's ufrag at a new address, as a remote would send on a new pair to this node
+    // (from the loopback interface, where the original's socket takes any address)
+    let conn = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let probe = || -> bool {
+        let mut req = Message::new();
+        req.build(&[
+            Box::new(BINDING_REQUEST),
+            Box::new(TransactionId::new()),
+            Box::new(TextAttribute::new(
+                ATTR_USERNAME,
+                format!("{b_ufrag}:{a_ufrag}"),
+            )),
+            Box::new(RawAttribute {
+                typ: ATTR_PRIORITY,
+                value: vec![0x6e, 0x00, 0x00, 0xff],
+                ..Default::default()
+            }),
+            Box::new(MessageIntegrity::new_short_term_integrity_with_provider(
+                b_pwd.clone(),
+                crypto(),
+            )),
+            Box::new(FINGERPRINT),
+        ])
+        .unwrap();
+        if conn.send_to(&req.raw, b_addr).is_err() {
+            return false;
+        }
+
+        let mut buf = [0u8; 1500];
+        let deadline = std::time::Instant::now() + StdDuration::from_millis(300);
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            conn.set_read_timeout(Some(remaining)).unwrap();
+            let Ok((n, _)) = conn.recv_from(&mut buf) else {
+                return false;
+            };
+            let mut res = Message::new();
+            if res.unmarshal_binary(&buf[..n]).is_ok()
+                && res.typ == BINDING_SUCCESS
+                && res.transaction_id == req.transaction_id
+            {
+                return true;
+            }
+        }
+    };
+    // "check not answered before shutdown"
+    eventually_async(&probe, 5 * SECOND, TEN_MS).await;
+
+    let candidate_count = handler_b.on_ice_candidate_call_count();
+    let answer_count = handler_b.on_answer_call_count();
+
+    transport_b.shutdown_ice();
+    // "check still answered after shutdown"
+    eventually_async(|| !probe(), 5 * SECOND, TEN_MS).await;
+    // "check answered after shutdown" (`require.Never` for 2 s, every 100 ms)
+    let until = std::time::Instant::now() + 2 * SECOND;
+    while std::time::Instant::now() < until {
+        assert!(!probe(), "check answered after shutdown");
+        std::thread::sleep(StdDuration::from_millis(100));
+    }
+
+    // the restart's offer and candidates are dropped, and the stalled ICE is not reported
+    assert_eq!(candidate_count, handler_b.on_ice_candidate_call_count());
+    assert_eq!(answer_count, handler_b.on_answer_call_count());
+    assert_eq!(0, handler_b.on_offer_call_count());
+    assert_eq!(0, handler_b.on_failed_call_count());
+
+    transport_a.close();
+    transport_b.close();
 }
 
 #[tokio::test(flavor = "multi_thread")]
