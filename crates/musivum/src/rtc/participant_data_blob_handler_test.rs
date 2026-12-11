@@ -13,8 +13,6 @@
 // `SetPermission` does. `TestDataBlobUnknownFields` sets unknown fields on the messages it
 // hands in; prost's messages have none to set, so the test decodes requests that carry
 // them, as the signal connection decodes what a client sends.
-// `TestHandleStoreDataBlobRequest_ReplacementLimit` is ignored until `CanAddDataBlob` of
-// config.go counts a replaced blob once (livekit/livekit#5183, in config.rs).
 
 use std::sync::Arc;
 
@@ -403,7 +401,6 @@ fn test_handle_store_data_blob_request() {
 }
 
 #[test]
-#[ignore = "needs LimitConfig::can_add_data_blob of livekit/livekit#5183 (config.rs)"]
 fn test_handle_store_data_blob_request_replacement_limit() {
     struct Test {
         name: &'static str,
