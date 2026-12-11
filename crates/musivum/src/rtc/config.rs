@@ -17,9 +17,6 @@
 // - The sizes of `ReceiverConfig`, `int`s that count packets, are `usize`.
 // - A feedback of the tables is written with `rtcp_feedback(type, parameter)`, where the
 //   original has a struct literal.
-// - Left out for now: downstream FlexFEC (livekit/livekit#5195), which another step takes
-//   across all files: `SetFlexFEC`, `FlexFEC`, the FlexFEC of the subscriber's direction
-//   (`getSubscriberConfig`'s parameter) and what `SetBufferFactory` tells the factory.
 // - The tests at the end are new: the original has none.
 
 use std::sync::Arc;
@@ -108,6 +105,7 @@ impl WebRtcConfig {
         let mut subscriber_config = get_subscriber_config(
             rtc_conf.congestion_control.use_send_side_bwe_interceptor
                 || rtc_conf.congestion_control.use_send_side_bwe,
+            flex_fec,
         );
         subscriber_config.rtx_budget = rtc_conf.rtx_budget;
 
@@ -136,12 +134,35 @@ impl WebRtcConfig {
         let rtx_budget = self.subscriber.rtx_budget;
         self.subscriber = get_subscriber_config(
             cc_conf.use_send_side_bwe_interceptor || cc_conf.use_send_side_bwe,
+            self.flex_fec,
         );
         self.subscriber.rtx_budget = rtx_budget;
     }
 
+    // SetFlexFEC replaces the FlexFEC settings of this config, for example with
+    // per-session values. It updates both directions now and is kept for later
+    // UpdatePublisherConfig and UpdateSubscriberConfig calls, so the order of the
+    // calls does not matter. Upstream also applies to the buffer factory, set
+    // before or after this call, so that the publisher's buffers use the repairs
+    // the session negotiates. Call it before the session creates buffers.
+    pub fn set_flex_fec(&mut self, flex_fec: config::FlexFecConfig) {
+        self.flex_fec = flex_fec;
+        self.publisher.flex_fec.enabled = flex_fec.upstream_enabled;
+        self.subscriber.flex_fec.enabled = flex_fec.downstream_enabled;
+        if let Some(buffer_factory) = &self.buffer_factory {
+            buffer_factory.set_flex_fec_enabled(flex_fec.upstream_enabled);
+        }
+    }
+
+    // FlexFEC returns the FlexFEC settings of this config.
+    pub fn flex_fec(&self) -> config::FlexFecConfig {
+        self.flex_fec
+    }
+
     pub fn set_buffer_factory(&mut self, factory: Arc<buffer::Factory>) {
-        self.buffer_factory = Some(factory);
+        self.buffer_factory = Some(factory.clone());
+        // buffers follow this config's upstream FlexFEC, which SetFlexFEC can set per session
+        factory.set_flex_fec_enabled(self.flex_fec.upstream_enabled);
         // `c.SettingEngine.BufferFactory = factory.GetOrNew`: see the header
     }
 }
@@ -233,8 +254,11 @@ fn get_publisher_config(consolidated: bool, flex_fec: config::FlexFecConfig) -> 
     }
 }
 
-fn get_subscriber_config(enable_twcc: bool) -> DirectionConfig {
+fn get_subscriber_config(enable_twcc: bool, flex_fec: config::FlexFecConfig) -> DirectionConfig {
     let mut subscriber_config = DirectionConfig {
+        flex_fec: FlexFecDirectionConfig {
+            enabled: flex_fec.downstream_enabled,
+        },
         rtp_header_extension: RtpHeaderExtensionConfig {
             video: [dd::EXTENSION_URI, act::ABS_CAPTURE_TIME_URI]
                 .map(String::from)
