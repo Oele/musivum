@@ -1,12 +1,11 @@
-// Ported from LiveKit, pkg/sfu/buffer/fps_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/fps_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the cases of a test are a list, run in the order they
 // are written in (the original ranges over a map), and `verify_fps` is given the name of the
 // case for its messages; a test frame is a value: a frame that the original has twice in a
 // list (a duplicate) is a copy, and a lost one, nil there, is `None`; `create_frames` adds a
 // frame to its list when it has its frame diffs, where the original appends it first and
-// goes on writing through the pointer. Has upstream's fixes after v1.13.11: 042900449
-// (livekit/livekit#5335).
+// goes on writing through the pointer.
 
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/fps.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/fps.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `FrameRateCalculator` is a trait whose `recv_packet` takes `&mut self`: the calculators
@@ -28,7 +28,6 @@
 // - The calculators of the VP9 calculator's spatial layers are values, so the checks for a
 //   nil one are gone.
 // - `fn` is a keyword: the field and the parameter of that name are `r#fn`.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
