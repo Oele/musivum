@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_receiver.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_receiver.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the lock is the outer type's and everything else,
 // with the `rtpStatsBase` the original embeds, is in `RtpStatsReceiverInner` (see
@@ -10,7 +10,13 @@
 // line is written, and `zap.Inline(rulf)` is `rulf.log(level, message, r, more)`;
 // `RTPFlowUnhandledReason` is an enum whose `Debug` is its `String()`; the sender report
 // state is taken and kept by value (see `rtpstats_base.rs`); `LastSenderReportTime` gives the
-// zero `Time` where the original gives a zero `time.Time`.
+// zero `Time` where the original gives a zero `time.Time`. The closures `expectedTSJump` and
+// `loggingFields` of `Update` are macros, which read the variables where they are used, and
+// the `dropped *int` that `dropPacketLocked` is given is a function that gives that counter
+// of the statistics object. Left out: downstream FlexFEC (livekit/livekit#5195, not taken
+// now), that is `IsLossFilled` of `RTPFlowState` and where `Update` sets it, `UpdateRepaired`,
+// and the repaired packets that `GetRtcpReceptionReport` counts as lost; its cap of the
+// fraction lost at 255 is what `as u8` here does already.
 
 use std::fmt;
 
@@ -44,6 +50,13 @@ const C_REPORT_SLACK: f64 = 60.0;
 const C_TS_JUMP_TOO_HIGH_FACTOR: f64 = 1.5;
 
 pub(super) const RESTART_THRESHOLD: usize = 5;
+
+// a run of rejected packets must last this long, with no accepted packet, to be a restart.
+// Restarts are rare, the wait covers enough packets to tell a restart from a burst of bad packets.
+pub(super) const RESTART_MIN_DURATION: i64 = time::SECOND.0;
+
+// sequence number gap allowed inside a run of rejected packets, covers loss and padding
+pub(super) const RESTART_MAX_SN_GAP: u16 = 16;
 
 // ---------------------------------------------------------------------
 
@@ -103,6 +116,34 @@ pub struct RtpFlowState {
 pub(super) struct Packet {
     pub(super) sequence_number: u16,
     pub(super) timestamp: u32,
+}
+
+// ---------------------------------------------------------------------
+
+// restartRun is a run of rejected packets that move forward like a stream.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct RestartRun {
+    pub(super) start_time: i64,
+    pub(super) first: Packet,
+    pub(super) last: Packet,
+    pub(super) count: usize,
+    pub(super) is_declared: bool,
+}
+
+impl fmt::Debug for RestartRun {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut e = f.debug_struct("RestartRun");
+        if self.count == 0 {
+            return e.finish();
+        }
+
+        e.field("startTime", &Time::unix(0, self.start_time))
+            .field("first", &self.first)
+            .field("last", &self.last)
+            .field("count", &self.count)
+            .field("isDeclared", &self.is_declared)
+            .finish()
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -182,20 +223,18 @@ pub(super) struct RtpStatsReceiverInner {
 
     pub(super) history: Bitmap<u64>,
 
+    pub(super) restart_run: RestartRun,
+
     pub(super) propagation_delay_estimator: OwdEstimator,
 
     pub(super) clock_skew_count: i64,
     pub(super) clock_skew_media_path_count: i64,
     pub(super) out_of_order_sender_report_count: i64,
-    pub(super) time_reversed_count: i64,
 
     pub(super) packets_dropped_pre_start_timestamp: i64,
     pub(super) packets_dropped_old_timestamp: i64,
     pub(super) packets_dropped_pre_start_sequence_number: i64,
     pub(super) packets_dropped_old_sequence_number: i64,
-
-    pub(super) restart_packets_buf: [Packet; RESTART_THRESHOLD],
-    pub(super) restart_packets_n: usize,
 }
 
 forward_rtp_stats_base_lite!(RtpStatsReceiver, rtp_stats_base.rtp_stats_base_lite);
@@ -214,17 +253,15 @@ impl RtpStatsReceiver {
                     is_restart_allowed: false,
                 }),
                 history: Bitmap::new(C_HISTORY_SIZE),
+                restart_run: RestartRun::default(),
                 propagation_delay_estimator: OwdEstimator::new(OWD_ESTIMATOR_PARAMS_DEFAULT),
                 clock_skew_count: 0,
                 clock_skew_media_path_count: 0,
                 out_of_order_sender_report_count: 0,
-                time_reversed_count: 0,
                 packets_dropped_pre_start_timestamp: 0,
                 packets_dropped_old_timestamp: 0,
                 packets_dropped_pre_start_sequence_number: 0,
                 packets_dropped_old_sequence_number: 0,
-                restart_packets_buf: [Packet::default(); RESTART_THRESHOLD],
-                restart_packets_n: 0,
             }),
         }
     }
@@ -302,10 +339,9 @@ impl RtpStatsReceiver {
         let mut res_sn: WrapAroundUpdateResult<u64>;
         let mut gap_sn: i64;
         let res_ts: WrapAroundUpdateResult<u64>;
-        let mut gap_ts: i64 = 0;
-        let mut expected_ts_jump: i64 = 0;
-        let mut time_since_highest: i64 = 0;
-        let mut ts_rollover_count: i32 = 0;
+        let gap_ts: i64;
+        let time_since_highest: i64;
+        let ts_rollover_count: i32;
         let mut sn_rollover_count: i32 = 0;
 
         if !r.rtp_stats_base.rtp_stats_base_lite.initialized {
@@ -343,75 +379,62 @@ impl RtpStatsReceiver {
                 "rtpStats" => r,
             );
         } else {
+            // needs a division, the packet path uses it only for a sequence number that went back
+            //
+            // `expectedTSJump` and `loggingFields` are closures over the variables above
+            // upstream; here they are macros, which read the variables where they are used.
+            macro_rules! expected_ts_jump {
+                () => {
+                    r.rtp_stats_base
+                        .rtp_converter()
+                        .to_rtp_ext(Duration(time_since_highest)) as i64
+                };
+            }
+            macro_rules! logging_fields {
+                () => {
+                    ReceiverUpdateLoggingFields {
+                        packet_time,
+                        sequence_number,
+                        timestamp,
+                        marker,
+                        hdr_size,
+                        payload_size,
+                        padding_size,
+                        res_sn,
+                        gap_sn,
+                        res_ts,
+                        gap_ts,
+                        sn_rollover_count,
+                        expected_ts_jump: expected_ts_jump!(),
+                        ts_rollover_count,
+                        time_since_highest,
+                    }
+                };
+            }
+
             res_sn = r.sequence_number.update(sequence_number);
             gap_sn = res_sn
                 .extended_val
                 .wrapping_sub(res_sn.pre_extended_highest) as i64;
 
             time_since_highest = packet_time.wrapping_sub(r.rtp_stats_base.highest_time);
-            expected_ts_jump = r
-                .rtp_stats_base
-                .rtp_converter()
-                .to_rtp_ext(Duration(time_since_highest)) as i64;
             ts_rollover_count = r.get_ts_rollover_count(time_since_highest, timestamp);
             res_ts = r.timestamp.rollover(timestamp, ts_rollover_count);
             gap_ts = res_ts
                 .extended_val
                 .wrapping_sub(res_ts.pre_extended_highest) as i64;
             if res_ts.is_unhandled {
-                r.undo_updates_locked(res_sn, res_ts);
-
-                r.packets_dropped_pre_start_timestamp += 1;
-                let rulf = ReceiverUpdateLoggingFields {
-                    packet_time,
-                    sequence_number,
-                    timestamp,
-                    marker,
-                    hdr_size,
-                    payload_size,
-                    padding_size,
-                    res_sn,
-                    gap_sn,
-                    res_ts,
-                    gap_ts,
-                    sn_rollover_count,
-                    expected_ts_jump,
-                    ts_rollover_count,
-                    time_since_highest,
-                };
-                if should_log(r.packets_dropped_pre_start_timestamp) {
-                    rulf.log(Level::Warn, "dropping packet, pre-start timestamp", r, &[]);
-                }
-
-                if r.maybe_restart(sequence_number, timestamp, payload_size) {
-                    rulf.log(Level::Info, "potential restart", r, &[]);
-                    r.reset_restart();
-                    flow_state.unhandled_reason = RtpFlowUnhandledReason::Restart;
-                } else {
-                    flow_state.unhandled_reason = RtpFlowUnhandledReason::PreStartTimestamp;
-                }
+                flow_state.unhandled_reason = r.drop_packet_locked(
+                    &logging_fields!(),
+                    |r| &mut r.packets_dropped_pre_start_timestamp,
+                    "dropping packet, pre-start timestamp",
+                    RtpFlowUnhandledReason::PreStartTimestamp,
+                );
                 return flow_state;
             }
 
             if ts_rollover_count >= 0 && payload_size > 0 {
-                let rulf = ReceiverUpdateLoggingFields {
-                    packet_time,
-                    sequence_number,
-                    timestamp,
-                    marker,
-                    hdr_size,
-                    payload_size,
-                    padding_size,
-                    res_sn,
-                    gap_sn,
-                    res_ts,
-                    gap_ts,
-                    sn_rollover_count,
-                    expected_ts_jump,
-                    ts_rollover_count,
-                    time_since_highest,
-                };
-                rulf.log(Level::Warn, "potential time stamp roll over", r, &[]);
+                logging_fields!().log(Level::Warn, "potential time stamp roll over", r, &[]);
             }
 
             if !res_sn.is_unhandled {
@@ -428,82 +451,27 @@ impl RtpStatsReceiver {
                 //  Use a threshold against expected to ignore these.
                 if gap_sn < 0
                     && gap_ts > 0
-                    && gap_ts > (expected_ts_jump as f64 * C_TS_JUMP_TOO_HIGH_FACTOR) as i64
+                    && gap_ts > (expected_ts_jump!() as f64 * C_TS_JUMP_TOO_HIGH_FACTOR) as i64
                 {
-                    r.undo_updates_locked(res_sn, res_ts);
-
-                    r.packets_dropped_old_timestamp += 1;
-                    let rulf = ReceiverUpdateLoggingFields {
-                        packet_time,
-                        sequence_number,
-                        timestamp,
-                        marker,
-                        hdr_size,
-                        payload_size,
-                        padding_size,
-                        res_sn,
-                        gap_sn,
-                        res_ts,
-                        gap_ts,
-                        sn_rollover_count,
-                        expected_ts_jump,
-                        ts_rollover_count,
-                        time_since_highest,
-                    };
-                    if should_log(r.packets_dropped_old_timestamp) {
-                        rulf.log(Level::Warn, "dropping packet, old timestamp", r, &[]);
-                    }
-
-                    if r.maybe_restart(sequence_number, timestamp, payload_size) {
-                        rulf.log(Level::Info, "potential restart", r, &[]);
-                        r.reset_restart();
-                        flow_state.unhandled_reason = RtpFlowUnhandledReason::Restart;
-                    } else {
-                        flow_state.unhandled_reason = RtpFlowUnhandledReason::OldTimestamp;
-                    }
+                    flow_state.unhandled_reason = r.drop_packet_locked(
+                        &logging_fields!(),
+                        |r| &mut r.packets_dropped_old_timestamp,
+                        "dropping packet, old timestamp",
+                        RtpFlowUnhandledReason::OldTimestamp,
+                    );
                     return flow_state;
                 }
 
                 // Case 2:
-                //  Sequence number looks like it is moving forward, but it is actually a very old packet.
+                //  Sequence number moves forward, but the time stamp goes back.
+                //  Either a very old packet or a publisher that stepped its time stamp back.
                 if gap_ts < 0 && gap_sn > 0 {
-                    r.undo_updates_locked(res_sn, res_ts);
-
-                    expected_ts_jump = r
-                        .rtp_stats_base
-                        .rtp_converter()
-                        .to_rtp_ext(Duration(time_since_highest))
-                        as i64;
-
-                    r.packets_dropped_old_sequence_number += 1;
-                    let rulf = ReceiverUpdateLoggingFields {
-                        packet_time,
-                        sequence_number,
-                        timestamp,
-                        marker,
-                        hdr_size,
-                        payload_size,
-                        padding_size,
-                        res_sn,
-                        gap_sn,
-                        res_ts,
-                        gap_ts,
-                        sn_rollover_count,
-                        expected_ts_jump,
-                        ts_rollover_count,
-                        time_since_highest,
-                    };
-                    if should_log(r.packets_dropped_old_sequence_number) {
-                        rulf.log(Level::Warn, "dropping packet, old sequence number", r, &[]);
-                    }
-
-                    if r.maybe_restart(sequence_number, timestamp, payload_size) {
-                        rulf.log(Level::Info, "potential restart", r, &[]);
-                        r.reset_restart();
-                        flow_state.unhandled_reason = RtpFlowUnhandledReason::Restart;
-                    } else {
-                        flow_state.unhandled_reason = RtpFlowUnhandledReason::OldSequenceNumber;
-                    }
+                    flow_state.unhandled_reason = r.drop_packet_locked(
+                        &logging_fields!(),
+                        |r| &mut r.packets_dropped_old_sequence_number,
+                        "dropping packet, old sequence number",
+                        RtpFlowUnhandledReason::OldSequenceNumber,
+                    );
                     return flow_state;
                 }
             }
@@ -521,64 +489,17 @@ impl RtpStatsReceiver {
                     .sequence_number
                     .rollover(sequence_number, sn_rollover_count);
                 if !res_sn.is_unhandled {
-                    let rulf = ReceiverUpdateLoggingFields {
-                        packet_time,
-                        sequence_number,
-                        timestamp,
-                        marker,
-                        hdr_size,
-                        payload_size,
-                        padding_size,
-                        res_sn,
-                        gap_sn,
-                        res_ts,
-                        gap_ts,
-                        sn_rollover_count,
-                        expected_ts_jump,
-                        ts_rollover_count,
-                        time_since_highest,
-                    };
-                    rulf.log(Level::Warn, "forcing sequence number rollover", r, &[]);
+                    logging_fields!().log(Level::Warn, "forcing sequence number rollover", r, &[]);
                 }
             }
 
             if res_sn.is_unhandled {
-                r.undo_updates_locked(res_sn, res_ts);
-
-                r.packets_dropped_pre_start_sequence_number += 1;
-                let rulf = ReceiverUpdateLoggingFields {
-                    packet_time,
-                    sequence_number,
-                    timestamp,
-                    marker,
-                    hdr_size,
-                    payload_size,
-                    padding_size,
-                    res_sn,
-                    gap_sn,
-                    res_ts,
-                    gap_ts,
-                    sn_rollover_count,
-                    expected_ts_jump,
-                    ts_rollover_count,
-                    time_since_highest,
-                };
-                if should_log(r.packets_dropped_pre_start_sequence_number) {
-                    rulf.log(
-                        Level::Warn,
-                        "dropping packet, pre-start sequence number",
-                        r,
-                        &[],
-                    );
-                }
-
-                if r.maybe_restart(sequence_number, timestamp, payload_size) {
-                    rulf.log(Level::Info, "potential restart", r, &[]);
-                    r.reset_restart();
-                    flow_state.unhandled_reason = RtpFlowUnhandledReason::Restart;
-                } else {
-                    flow_state.unhandled_reason = RtpFlowUnhandledReason::PreStartSequenceNumber;
-                }
+                flow_state.unhandled_reason = r.drop_packet_locked(
+                    &logging_fields!(),
+                    |r| &mut r.packets_dropped_pre_start_sequence_number,
+                    "dropping packet, pre-start sequence number",
+                    RtpFlowUnhandledReason::PreStartSequenceNumber,
+                );
                 return flow_state;
             }
         }
@@ -617,37 +538,6 @@ impl RtpStatsReceiver {
             flow_state.is_out_of_order = true;
         } else {
             // in-order
-            if res_ts.extended_val < res_ts.pre_extended_highest
-                && r.rtp_stats_base.rtp_stats_base_lite.bytes > 0
-            {
-                r.time_reversed_count += 1;
-                if should_log(r.time_reversed_count) {
-                    let rulf = ReceiverUpdateLoggingFields {
-                        packet_time,
-                        sequence_number,
-                        timestamp,
-                        marker,
-                        hdr_size,
-                        payload_size,
-                        padding_size,
-                        res_sn,
-                        gap_sn,
-                        res_ts,
-                        gap_ts,
-                        sn_rollover_count,
-                        expected_ts_jump,
-                        ts_rollover_count,
-                        time_since_highest,
-                    };
-                    rulf.log(
-                        Level::Warn,
-                        "time reversed",
-                        r,
-                        &[("count", &r.time_reversed_count)],
-                    );
-                }
-            }
-
             // update gap histogram
             r.rtp_stats_base.update_gap_histogram(gap_sn);
 
@@ -702,7 +592,10 @@ impl RtpStatsReceiver {
                     .update_jitter(res_ts.extended_val, packet_time);
             }
         }
-        r.reset_restart();
+        // skipped sequence numbers are reported with no payload, they do not show that the stream is alive
+        if payload_size > 0 {
+            r.reset_restart(packet_time);
+        }
         flow_state
     }
 }
@@ -827,7 +720,7 @@ impl RtpStatsReceiverInner {
         {
             self.clock_skew_count += 1;
             if should_log(self.clock_skew_count) {
-                infow!(
+                debugw!(
                     self.rtp_stats_base.rtp_stats_base_lite.logger,
                     "received sender report, clock skew",
                     "current" => WrappedRtcpSenderReportStateLogger {
@@ -885,7 +778,7 @@ impl RtpStatsReceiverInner {
         {
             self.clock_skew_media_path_count += 1;
             if should_log(self.clock_skew_media_path_count) {
-                infow!(
+                debugw!(
                     self.rtp_stats_base.rtp_stats_base_lite.logger,
                     "received sender report, clock skew against media path",
                     "current" => WrappedRtcpSenderReportStateLogger {
@@ -1175,43 +1068,119 @@ impl RtpStatsReceiver {
 }
 
 impl RtpStatsReceiverInner {
-    pub(super) fn maybe_restart(&mut self, sn: u16, ts: u32, payload_size: usize) -> bool {
-        if payload_size > 0 {
-            if self.restart_packets_n < RESTART_THRESHOLD {
-                self.restart_packets_buf[self.restart_packets_n] = Packet {
-                    sequence_number: sn,
-                    timestamp: ts,
-                };
-                self.restart_packets_n += 1;
-            } else {
-                // keep last restartThreshold entries: shift left and append
-                self.restart_packets_buf.copy_within(1.., 0);
-                self.restart_packets_buf[RESTART_THRESHOLD - 1] = Packet {
-                    sequence_number: sn,
-                    timestamp: ts,
-                };
-            }
+    // dropPacketLocked rolls back a rejected packet and checks if it is part of a restart.
+    //
+    // `dropped *int` of the original is a function that gives the counter of this object.
+    fn drop_packet_locked(
+        &mut self,
+        rulf: &ReceiverUpdateLoggingFields,
+        dropped: fn(&mut RtpStatsReceiverInner) -> &mut i64,
+        msg: &str,
+        reason: RtpFlowUnhandledReason,
+    ) -> RtpFlowUnhandledReason {
+        self.undo_updates_locked(rulf.res_sn, rulf.res_ts);
+
+        *dropped(self) += 1;
+        if should_log(*dropped(self)) {
+            rulf.log(Level::Warn, msg, self, &[]);
         }
-        if self.restart_packets_n < RESTART_THRESHOLD {
+
+        if self.maybe_restart(
+            rulf.packet_time,
+            rulf.sequence_number,
+            rulf.timestamp,
+            rulf.payload_size,
+        ) {
+            rulf.log(
+                Level::Info,
+                "potential restart",
+                self,
+                &[("reason", &reason)],
+            );
+            return RtpFlowUnhandledReason::Restart;
+        }
+        reason
+    }
+
+    // maybeRestart reports a likely restart, false positives are possible.
+    // A declared run that ends with an accepted packet logs "stream recovered without restart".
+    pub(super) fn maybe_restart(
+        &mut self,
+        packet_time: i64,
+        sn: u16,
+        ts: u32,
+        payload_size: usize,
+    ) -> bool {
+        let rr = &mut self.restart_run;
+        if payload_size == 0 {
+            // padding moves the run forward in sequence number, it does not count towards a restart
+            if rr.count != 0
+                && sn.wrapping_sub(rr.last.sequence_number).wrapping_sub(1) < RESTART_MAX_SN_GAP
+            {
+                rr.last.sequence_number = sn;
+            }
             return false;
         }
 
-        // check for contiguous sequence numbers and equal or increasing timestamps
-        for i in 1..self.restart_packets_n {
-            let p = &self.restart_packets_buf[i];
-            let prev = &self.restart_packets_buf[i - 1];
-            if p.sequence_number != prev.sequence_number.wrapping_add(1)
-                || p.timestamp.wrapping_sub(prev.timestamp) > (1 << 31)
-            {
-                return false;
-            }
+        // a reordered or duplicate packet of the run does not change the run
+        if rr.count != 0 && rr.last.sequence_number.wrapping_sub(sn) < RESTART_MAX_SN_GAP {
+            return false;
         }
 
+        // a declared run is final, the time to recover is measured from its first packet
+        if rr.is_declared {
+            rr.last = Packet {
+                sequence_number: sn,
+                timestamp: ts,
+            };
+            rr.count += 1;
+            return false;
+        }
+
+        // a run moves forward in sequence number and does not go back in timestamp
+        if rr.count == 0
+            || sn.wrapping_sub(rr.last.sequence_number).wrapping_sub(1) >= RESTART_MAX_SN_GAP
+            || ts.wrapping_sub(rr.last.timestamp) > (1 << 31)
+        {
+            *rr = RestartRun {
+                start_time: packet_time,
+                first: Packet {
+                    sequence_number: sn,
+                    timestamp: ts,
+                },
+                ..Default::default()
+            };
+        }
+        rr.last = Packet {
+            sequence_number: sn,
+            timestamp: ts,
+        };
+        rr.count += 1;
+
+        if rr.count < RESTART_THRESHOLD
+            || packet_time.wrapping_sub(rr.start_time) < RESTART_MIN_DURATION
+        {
+            return false;
+        }
+
+        rr.is_declared = true;
         true
     }
 
-    pub(super) fn reset_restart(&mut self) {
-        self.restart_packets_n = 0;
+    pub(super) fn reset_restart(&mut self, packet_time: i64) {
+        if self.restart_run.count == 0 {
+            return;
+        }
+
+        if self.restart_run.is_declared {
+            infow!(
+                self.rtp_stats_base.rtp_stats_base_lite.logger,
+                "stream recovered without restart",
+                "duration" => Duration(packet_time.wrapping_sub(self.restart_run.start_time)),
+                "rtpStats" => self,
+            );
+        }
+        self.restart_run = RestartRun::default();
     }
 }
 
@@ -1257,7 +1226,6 @@ impl fmt::Debug for RtpStatsReceiverInner {
             "outOfOrderSenderReportCount",
             &self.out_of_order_sender_report_count,
         );
-        e.field("timeReversedCount", &self.time_reversed_count);
 
         e.field(
             "packetsDroppedPreStartTimestamp",
@@ -1276,10 +1244,7 @@ impl fmt::Debug for RtpStatsReceiverInner {
             &self.packets_dropped_old_sequence_number,
         );
 
-        e.field(
-            "restartPackets",
-            &&self.restart_packets_buf[..self.restart_packets_n],
-        );
+        e.field("restartRun", &self.restart_run);
         e.finish()
     }
 }

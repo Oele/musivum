@@ -801,7 +801,7 @@ fn the_port_logs_the_pinned_script_without_changing_its_answers() {
     );
     assert!(
         lines[1].contains(
-            " clockSkewCount: 0, clockSkewMediaPathCount: 0, outOfOrderSenderReportCount: 0, timeReversedCount: 0, packetsDroppedPreStartTimestamp: 1, packetsDroppedOldTimestamp: 0, packetsDroppedPreStartSequenceNumber: 0, packetsDroppedOldSequenceNumber: 0, restartPackets: [] }"
+            " clockSkewCount: 0, clockSkewMediaPathCount: 0, outOfOrderSenderReportCount: 0, packetsDroppedPreStartTimestamp: 1, packetsDroppedOldTimestamp: 0, packetsDroppedPreStartSequenceNumber: 0, packetsDroppedOldSequenceNumber: 0, restartRun: RestartRun }"
         ),
         "{}",
         lines[1]

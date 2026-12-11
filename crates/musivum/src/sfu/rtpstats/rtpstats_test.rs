@@ -12,7 +12,7 @@ use std::cell::Cell;
 use bytes::Bytes;
 
 use super::rtpstats_base_lite::C_FIRST_SNAPSHOT_ID;
-use super::rtpstats_receiver::RESTART_THRESHOLD;
+use super::rtpstats_receiver::{RESTART_MAX_SN_GAP, RESTART_MIN_DURATION};
 use super::rtpstats_sender::{C_MAX_PROCESSED_RECEPTION_REPORTS, WrappedReceptionReportsLogger};
 use super::*;
 use crate::go::time;
@@ -428,31 +428,196 @@ fn test_rtp_stats_receiver_update_fec() {
 
 #[test]
 fn test_rtp_stats_receiver_restart() {
-    let clock_rate = 90000u32;
-    let r = RtpStatsReceiver::new(RtpStatsParams::default());
-    r.set_clock_rate(clock_rate);
+    let frame = 33 * time::MILLISECOND.0;
+    // one packet per frame, returns the reason of each packet
+    let feed = |r: &RtpStatsReceiver,
+                at: &mut i64,
+                sn: u16,
+                ts: u32,
+                n: usize|
+     -> Vec<RtpFlowUnhandledReason> {
+        let mut reasons = Vec::with_capacity(n);
+        for i in 0..n {
+            let fs = r.update(
+                *at,
+                sn.wrapping_add(i as u16),
+                ts.wrapping_add((i as u32).wrapping_mul(3000)),
+                true,
+                12,
+                1000,
+                0,
+            );
+            reasons.push(fs.unhandled_reason);
+            *at += frame;
+        }
+        reasons
+    };
+    // `t.Cleanup(r.Stop)` of the original is a `stop` at the end of each block
+    let new_receiver = || -> (RtpStatsReceiver, i64) {
+        let r = RtpStatsReceiver::new(RtpStatsParams::default());
+        r.set_clock_rate(90000);
+        let at = time::now().unix_nano();
+        (r, at)
+    };
+    let count_restarts = |reasons: &[RtpFlowUnhandledReason]| -> usize {
+        let mut n = 0;
+        for reason in reasons {
+            if *reason == RtpFlowUnhandledReason::Restart {
+                n += 1;
+            }
+        }
+        n
+    };
 
-    // should not restart till there are at least threshold packets
-    assert!(!r.lock.lock().maybe_restart(10, 20, 1000));
-    assert!(!r.lock.lock().maybe_restart(11, 20, 1000));
-    assert!(!r.lock.lock().maybe_restart(13, 20, 1000));
-    assert!(!r.lock.lock().maybe_restart(14, 20, 1000));
-    // although adding 5th packet should have enough packets for a check,
-    // still should not restart as there is a sequence number gap between 11 and 13
-    assert!(!r.lock.lock().maybe_restart(15, 20, 1000));
-    assert!(!r.lock.lock().maybe_restart(16, 19, 1000));
-    // has enough packets, but still cannot restart because timestamps are not increasing
-    assert!(!r.lock.lock().maybe_restart(17, 21, 1000));
-    assert!(!r.lock.lock().maybe_restart(18, 21, 1000));
-    assert!(!r.lock.lock().maybe_restart(19, 21, 1000));
-    // can restart as there are enough packets with proper sequencing
-    assert!(r.lock.lock().maybe_restart(20, 21, 1000));
-    assert_eq!(RESTART_THRESHOLD, r.lock.lock().restart_packets_n);
+    {
+        let name = "late packets from before the start do not restart";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 7784, 1554058566, 1);
+        for sn in 7779u16..7784 {
+            let fs = r.update(at, sn, 1554058566, false, 12, 1000, 0);
+            assert_eq!(
+                RtpFlowUnhandledReason::PreStartSequenceNumber,
+                fs.unhandled_reason,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            0,
+            count_restarts(&feed(&r, &mut at, 7785, 1554058566 + 3000, 60)),
+            "{name}"
+        );
+        assert_eq!(0, r.lock.lock().restart_run.count, "{name}");
+        r.stop();
+    }
 
-    r.lock.lock().reset_restart();
-    assert_eq!(0, r.lock.lock().restart_packets_n);
+    {
+        let name = "timestamp jump with continuous sequence numbers restarts once";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 3411, 3099713139, 29);
+        let reasons = feed(&r, &mut at, 3440, 1127077245, 90);
+        assert_eq!(1, count_restarts(&reasons), "{name}");
+        // declared only after the run lasted restartMinDuration
+        let declared_at = reasons
+            .iter()
+            .position(|reason| *reason == RtpFlowUnhandledReason::Restart)
+            .map_or(-1, |i| i as i64);
+        assert!(declared_at * frame >= RESTART_MIN_DURATION, "{name}");
+        assert!((declared_at - 1) * frame < RESTART_MIN_DURATION, "{name}");
+        assert!(r.lock.lock().restart_run.is_declared, "{name}");
+        assert_eq!(90, r.lock.lock().restart_run.count, "{name}");
+        r.stop();
+    }
 
-    r.stop();
+    {
+        let name = "timestamp steps back after the start and moves forward from there";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 100, 500_000_000, 300);
+        // sequence numbers continue, timestamp is behind the highest but ahead of the start
+        let fs = r.update(at, 400, 500_000_000 + 30_000, true, 12, 1000, 0);
+        assert_eq!(
+            RtpFlowUnhandledReason::OldSequenceNumber,
+            fs.unhandled_reason,
+            "{name}"
+        );
+        assert_eq!(
+            1,
+            count_restarts(&feed(&r, &mut at, 401, 500_000_000 + 33_000, 90)),
+            "{name}"
+        );
+        r.stop();
+    }
+
+    {
+        let name = "loss inside the run still restarts";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 3411, 3099713139, 29);
+        let mut restarts = 0;
+        let (mut sn, mut ts) = (3440u16, 1127077245u32);
+        while sn < 3540 {
+            restarts += count_restarts(&feed(&r, &mut at, sn, ts, 2));
+            (sn, ts) = (sn.wrapping_add(3), ts.wrapping_add(9000));
+        }
+        assert_eq!(1, restarts, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "accepted packet ends the run";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 3411, 3099713139, 29);
+        assert_eq!(
+            0,
+            count_restarts(&feed(&r, &mut at, 3440, 1127077245, 20)),
+            "{name}"
+        );
+        assert_eq!(20, r.lock.lock().restart_run.count, "{name}");
+        // the stream returns to its timeline before the run lasted long enough
+        assert_eq!(
+            0,
+            count_restarts(&feed(&r, &mut at, 3460, 3099713139 + 49 * 3000, 60)),
+            "{name}"
+        );
+        assert_eq!(0, r.lock.lock().restart_run.count, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "reordered and duplicate packets inside the run still restart";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 3411, 3099713139, 29);
+        let mut restarts = 0;
+        let (mut sn, mut ts) = (3440u16, 1127077245u32);
+        while sn < 3540 {
+            restarts += count_restarts(&feed(&r, &mut at, sn, ts, 10));
+            // a duplicate of the last packet and a packet from 3 back
+            restarts += count_restarts(&feed(&r, &mut at, sn + 9, ts + 9 * 3000, 1));
+            restarts += count_restarts(&feed(&r, &mut at, sn + 6, ts + 6 * 3000, 1));
+            (sn, ts) = (sn.wrapping_add(10), ts.wrapping_add(30000));
+        }
+        assert_eq!(1, restarts, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "padding burst inside the run still restarts";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 3411, 3099713139, 29);
+        let mut restarts = 0;
+        let (mut sn, mut ts) = (3440u16, 1127077245u32);
+        for _ in 0..10 {
+            restarts += count_restarts(&feed(&r, &mut at, sn, ts, 10));
+            (sn, ts) = (sn.wrapping_add(10), ts.wrapping_add(30000));
+            // padding burst longer than restartMaxSNGap at the timestamp of the last packet
+            for _ in 0..2 * RESTART_MAX_SN_GAP {
+                let fs = r.update(at, sn, ts.wrapping_sub(3000), false, 12, 0, 200);
+                assert_ne!(
+                    RtpFlowUnhandledReason::Restart,
+                    fs.unhandled_reason,
+                    "{name}"
+                );
+                sn = sn.wrapping_add(1);
+            }
+        }
+        assert_eq!(1, restarts, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "skipped sequence numbers do not end the run";
+        let (r, mut at) = new_receiver();
+        feed(&r, &mut at, 3411, 3099713139, 29);
+        let mut restarts = 0;
+        let (mut sn, mut ts) = (3440u16, 1127077245u32);
+        for _ in 0..10 {
+            // skipped sequence number is reported at the highest timestamp with no payload
+            r.update(at, sn, r.highest_timestamp(), false, 0, 0, 0);
+            sn = sn.wrapping_add(1);
+            restarts += count_restarts(&feed(&r, &mut at, sn, ts, 10));
+            (sn, ts) = (sn.wrapping_add(10), ts.wrapping_add(30000));
+        }
+        assert_eq!(1, restarts, "{name}");
+        r.stop();
+    }
 }
 
 #[test]
