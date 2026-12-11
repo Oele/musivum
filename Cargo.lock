@@ -1391,6 +1391,7 @@ dependencies = [
  "rand 0.10.3",
  "rayon",
  "rcgen",
+ "regex",
  "reqwest",
  "ring",
  "rtc",

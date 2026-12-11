@@ -156,6 +156,8 @@ mod tests {
     // time, so what is compared is the difference, at least what this test added.
     #[test]
     fn a_local_nodes_stats_count_rooms_and_participants() {
+        // the tests of the gauges of rooms compare them exactly while they hold it to write
+        let _room_gauges = prometheus::ROOM_GAUGE_TESTS.read();
         let mut conf = Config::default();
         assert_eq!(
             Err(Error::IpNotSet),

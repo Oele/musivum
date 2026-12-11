@@ -56,9 +56,8 @@
 // - New: `get_rooms`, every room of the node, for a server that builds musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
 // - Not yet here, as they wait for the parts of pkg/rtc they call: `EnableDTLSPQC` of the
-//   participant's parameters (livekit/livekit#5310). Nor are `prometheus.RoomIncludedStarted`
-//   and `RoomIncludedEnded` (livekit/livekit#5239, of the telemetry). `egress.AutoRoomRequest` (livekit/livekit#5294)
-//   is egress, which is not ported.
+//   participant's parameters (livekit/livekit#5310). `egress.AutoRoomRequest`
+//   (livekit/livekit#5294) is egress, which is not ported.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -902,6 +901,7 @@ impl RoomManager {
                 let room_info = new_room.to_proto();
                 r.telemetry.room_ended(&room_info, reason.to_proto());
                 prometheus::room_ended(Time::unix(room_info.creation_time, 0));
+                prometheus::room_included_ended(&room_name);
                 if let Err(err) = r.delete_room_state(&room_name) {
                     errorw!(new_room.logger(), "could not delete room", err);
                 }
@@ -938,7 +938,7 @@ impl RoomManager {
             });
         }
 
-        rooms.insert(room_name, new_room.clone());
+        rooms.insert(room_name.clone(), new_room.clone());
 
         drop(rooms);
 
@@ -946,6 +946,7 @@ impl RoomManager {
 
         self.telemetry.room_started(&new_room.to_proto());
         prometheus::room_started();
+        prometheus::room_included_started(&room_name);
 
         // Not here: the room composite egress of the request or its preset (`createRoom.Egress`
         // and `r.egressLauncher.StartEgress`), egress is not ported.

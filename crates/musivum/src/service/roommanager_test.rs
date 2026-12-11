@@ -64,6 +64,9 @@ struct TestNode {
     store: Arc<LocalStore>,
     telemetry: Arc<FakeTelemetryService>,
     signal_server: SignalServer,
+    // the rooms this node starts and ends count in the gauges of rooms, which the tests of
+    // `telemetry::prometheus` compare exactly while they hold this lock to write
+    _room_gauges: parking_lot::RwLockReadGuard<'static, ()>,
 }
 
 // `t.Cleanup(rm.Stop)`
@@ -75,6 +78,7 @@ impl Drop for TestNode {
 }
 
 fn new_test_node(change: impl FnOnce(&mut Config)) -> TestNode {
+    let room_gauges = crate::telemetry::prometheus::ROOM_GAUGE_TESTS.read();
     let mut conf = Config::new("", true).unwrap();
     // no fixed RTC ports, so that the test does not bind the defaults
     conf.rtc.rtc_config.tcp_port = 0;
@@ -127,6 +131,7 @@ fn new_test_node(change: impl FnOnce(&mut Config)) -> TestNode {
         store,
         telemetry,
         signal_server,
+        _room_gauges: room_gauges,
     }
 }
 

@@ -23,9 +23,8 @@
 // - `startServer` starts a tokio runtime for the server after the configuration, the node
 //   and the server are made; the signals are tokio's.
 // - `getConfigString` names the file in its error, as Go's `os.ReadFile` does.
-// - Not yet here: `prometheus.InitRoomIncludedStats` (livekit/livekit#5239), with its error
-//   for an invalid `prometheus.room_exclude_regex`; it comes with
-//   `musivum::telemetry::prometheus`'s counters of included rooms.
+// - The error of an invalid `prometheus.room_exclude_regex` ends with the text of the `regex`
+//   crate, where the original's ends with that of Go's `regexp`.
 
 mod commands;
 
@@ -37,7 +36,8 @@ use clap::{Args, Parser, Subcommand};
 use musivum::config::{BaseFlags, Config, LoggingConfig};
 use musivum::infow;
 use musivum::protocol::logger;
-use musivum::routing::LocalNodeImpl;
+use musivum::routing::{LocalNode, LocalNodeImpl};
+use musivum::telemetry::prometheus;
 use musivum_server::service::initialize_server;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -252,6 +252,14 @@ fn start_server(c: &Flags) -> Result<(), Error> {
     conf.load_turn_secrets()?;
 
     let current_node = LocalNodeImpl::new(Some(&conf))?;
+
+    if let Err(err) = prometheus::init_room_included_stats(
+        current_node.node_id().as_str(),
+        current_node.node_type(),
+        &conf.prometheus.room_exclude_regex,
+    ) {
+        return Err(format!("invalid prometheus.room_exclude_regex: {err}").into());
+    }
 
     let server = initialize_server(conf, current_node)?;
 

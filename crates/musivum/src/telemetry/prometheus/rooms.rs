@@ -6,10 +6,7 @@
 // labels `node_id` and `node_type` are left to whoever serves the metrics. The labels of
 // `promPubSubTime` are written out, where the original appends to `promStreamLabels` of
 // `packets.go`. A count of cancels or failures that is negative panics as the original's
-// counter does. `RecordSessionJoinLatency` is not ported. `rooms_included.go` and its test
-// (livekit/livekit#5239, the opt-in gauge `livekit_room_included_total`) are not ported: the
-// gauge needs regular expressions, which musivum has no dependency for, and the setting
-// `prometheus.room_exclude_regex`, which its configuration does not have.
+// counter does. `RecordSessionJoinLatency` is not ported.
 
 use std::collections::HashMap;
 

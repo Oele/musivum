@@ -55,6 +55,7 @@ mod node;
 mod packets;
 mod quality;
 mod rooms;
+mod rooms_included;
 mod transport;
 
 pub use collectors::*;
@@ -64,6 +65,7 @@ pub use node::*;
 pub use packets::*;
 pub use quality::*;
 pub use rooms::*;
+pub use rooms_included::*;
 
 /// Every metric of the package as it stands now, for whoever serves them.
 pub fn gather() -> Vec<MetricFamily> {
@@ -71,6 +73,8 @@ pub fn gather() -> Vec<MetricFamily> {
     node::collect(&mut families);
     packets::collect(&mut families);
     rooms::collect(&mut families);
+    // only once it is registered (rooms_included.rs)
+    rooms_included::collect(&mut families);
     quality::collect(&mut families);
     datapacket::collect(&mut families);
     // the collectors of the protocol's webhook package, which upstream registers with these
@@ -88,7 +92,13 @@ mod tests {
     fn gather_has_every_metric_under_the_name_prometheus_gives_it() {
         record_forward_latency_sample(1);
         let families = gather();
-        let names: Vec<&str> = families.iter().map(|family| family.name).collect();
+        // `livekit_room_included_total` is there once a test of rooms_included.rs has
+        // registered it, which may have happened or not
+        let names: Vec<&str> = families
+            .iter()
+            .map(|family| family.name)
+            .filter(|name| *name != "livekit_room_included_total")
+            .collect();
         assert_eq!(
             names,
             [
