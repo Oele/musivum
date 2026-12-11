@@ -4519,8 +4519,8 @@ impl DataChannelLogObject<'_> {
     }
 }
 
-// What the tests of transportmanager.rs reach into, as upstream's tests in the same package
-// do with the fields.
+// What the tests of transportmanager.rs and participant.rs reach into, as upstream's tests in
+// the same package do with the fields.
 #[cfg(test)]
 impl PcTransport {
     // `t.pc`
@@ -4541,6 +4541,11 @@ impl PcTransport {
     // `t.iceFirstConnectedAt = at`
     pub(super) fn test_set_ice_first_connected_at(&self, at: Time) {
         self.lock.write().ice_first_connected_at = at;
+    }
+
+    // `t.isClosed.Load()`
+    pub(super) fn test_is_closed(&self) -> bool {
+        self.is_closed.load()
     }
 }
 

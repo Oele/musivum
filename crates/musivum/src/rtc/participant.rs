@@ -89,9 +89,8 @@
 //   its closure cannot hold the timer; its `expire` is given the participant. The type of an
 //   unsupported data packet is logged as `%T` writes it (`data_packet_payload_type`).
 // - Not here yet, as what they call is not in the files they live in here (a comment stands at
-//   the place of each): `TransportManager.PublisherShutdownICE` in the migration timer
-//   (livekit/livekit#5301), `EnableDTLSPQC` and `DisableNominationFollower` for the
-//   transport manager (livekit/livekit#5310, #5333), and `LimitConfig.CheckLKAttributesSize`
+//   the place of each): `EnableDTLSPQC` and `DisableNominationFollower` for the transport
+//   manager (livekit/livekit#5310, #5333), and `LimitConfig.CheckLKAttributesSize`
 //   and its error (livekit/livekit#5130). `SimulateICEFallback` asks whether the node has a
 //   TCP listener where the original asks for the configuration's `TCPMuxListener`, as the
 //   transport manager does (`canUseICETCP`). The data track's name for
@@ -2256,9 +2255,8 @@ impl ParticipantImpl {
                     return;
                 }
 
-                // Not here yet: `p.pubLogger.Debugw("shutting down publisher ICE to aid
-                // migration")` and `p.TransportManager.PublisherShutdownICE()`, which
-                // transportmanager.rs does not have yet (see the header).
+                debugw!(p.pub_logger, "shutting down publisher ICE to aid migration");
+                p.transport_manager.publisher_shutdown_ice();
 
                 if p.params.use_single_peer_connection {
                     return;

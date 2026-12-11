@@ -58,8 +58,7 @@
 // - Not here yet, as what they test is not in this port yet (a comment stands at the place of
 //   each): TestCheckMetadataLimitsLKAttributes and the `lk.` parts of
 //   TestUpdateMetadataChecksMergedAttributes (`MaxLKAttributesSize`, livekit/livekit#5130,
-//   config.rs), TestMigrationTimerShutsDownPublisherICE (`PublisherShutdownICE`,
-//   livekit/livekit#5301, transportmanager.rs).
+//   config.rs).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -4332,9 +4331,35 @@ fn disconnect_expiry(p: &Arc<ParticipantImpl>) {
     );
 }
 
-// `TestMigrationTimerShutsDownPublisherICE`: not here yet. It tests
-// `TransportManager.PublisherShutdownICE` (livekit/livekit#5301), which transportmanager.rs
-// does not have yet (see the header of participant.rs).
+#[tokio::test(flavor = "multi_thread")]
+async fn test_migration_timer_shuts_down_publisher_ice() {
+    let p = new_participant_for_test_with_opts(
+        "test",
+        Some(ParticipantOpts {
+            publisher: true,
+            ..Default::default()
+        }),
+    );
+
+    p.notify_migration();
+
+    let publisher = p.transport_manager.publisher.clone();
+    let subscriber = p.transport_manager.subscriber.clone().unwrap();
+    assert!(!publisher.is_ice_shutdown());
+    eventually_async(
+        || publisher.is_ice_shutdown() && subscriber.test_is_closed(),
+        (MIGRATION_WAIT_DURATION + Duration::from_secs(2)).to_std(),
+        StdDuration::from_millis(50),
+    )
+    .await;
+    assert!(!publisher.test_is_closed());
+
+    let _ = p.close(
+        false,
+        types::ParticipantCloseReason::ClientRequestLeave,
+        false,
+    );
+}
 
 // The metrics are shared by every test of the crate, which run at the same time: what the close
 // adds is compared with "at least", as in transport_test.rs.
