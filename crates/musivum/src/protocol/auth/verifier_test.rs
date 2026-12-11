@@ -229,7 +229,7 @@ fn verifies_the_tokens_of_the_go_implementation() {
     assert!(sip.admin && sip.call);
     let agent = grants.agent.as_ref().unwrap();
     assert!(agent.admin && agent.dispatch_admin);
-    assert!(!agent.simulation_admin && !agent.database_admin);
+    assert!(!agent.simulation_admin);
     assert!(grants.inference.as_ref().unwrap().perform);
     assert!(grants.observability.as_ref().unwrap().write);
     assert!(grants.agent_endpoint.as_ref().unwrap().allows("a", "prod"));

@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, auth/grants.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, auth/grants.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A grant that the original holds by a pointer is an
 // `Option`, and so is a `*bool`. `Clone()` is the derived `Clone` (a clone of nothing is the
@@ -7,7 +7,10 @@
 // written with serde to the names and the `omitempty` of the original's tags, and read by
 // Go's rules (`json.rs`). `MarshalLogObject` is `Debug`, with the keys of the original; the
 // room configuration is logged without what it could give away, see there. A value of an
-// enumeration of the protocol is taken as the enumeration or as the number a message holds.
+// enumeration of the protocol is taken as the enumeration or as the number a message holds;
+// the sensitivity classes a grant gives are known values, which are all a list of them keeps
+// after `normalizeSensitivityClasses`. `strings.EqualFold` of a class's name is `json.rs`'s,
+// which is Go's where one side is ASCII.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -18,7 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::interfaces::Error;
 use super::json::{self, is_false};
-use crate::protocol::livekit::{self, TrackSource, participant_info};
+use crate::protocol::livekit::{self, SensitivityClass, TrackSource, participant_info};
 
 #[derive(Clone, Default, PartialEq)]
 pub struct RoomConfiguration(pub livekit::RoomConfiguration);
@@ -243,6 +246,8 @@ pub struct ClaimGrants {
     pub video: Option<VideoGrant>,
     #[serde(rename = "sip", skip_serializing_if = "Option::is_none")]
     pub sip: Option<SipGrant>,
+    #[serde(rename = "messaging", skip_serializing_if = "Option::is_none")]
+    pub messaging: Option<MessagingGrant>,
     #[serde(rename = "agent", skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentGrant>,
     #[serde(rename = "inference", skip_serializing_if = "Option::is_none")]
@@ -253,6 +258,8 @@ pub struct ClaimGrants {
     pub agent_endpoint: Option<AgentEndpointGrant>,
     #[serde(rename = "agentThread", skip_serializing_if = "Option::is_none")]
     pub agent_thread: Option<AgentThreadGrant>,
+    #[serde(rename = "agentDatabase", skip_serializing_if = "Option::is_none")]
+    pub agent_database: Option<AgentDatabaseGrant>,
     // Room configuration to use if this participant initiates the room
     #[serde(rename = "roomConfig", skip_serializing_if = "Option::is_none")]
     pub room_config: Option<RoomConfiguration>,
@@ -309,11 +316,13 @@ impl fmt::Debug for ClaimGrants {
             .field("KindDetails", &self.kind_details)
             .field("Video", &self.video)
             .field("SIP", &self.sip)
+            .field("Messaging", &self.messaging)
             .field("Agent", &self.agent)
             .field("Inference", &self.inference)
             .field("Observability", &self.observability)
             .field("AgentEndpoint", &self.agent_endpoint)
             .field("AgentThread", &self.agent_thread)
+            .field("AgentDatabase", &self.agent_database)
             .field("RoomConfig", &self.room_config)
             .field("RoomPreset", &self.room_preset)
             .finish()
@@ -341,8 +350,10 @@ pub struct VideoGrant {
     #[serde(rename = "room", skip_serializing_if = "String::is_empty")]
     pub room: String,
 
-    // permissions within a room, if none of the permissions are set explicitly
-    // it will be granted with all publish and subscribe permissions
+    // permissions within a room. each is optional and evaluated on its own: an
+    // unset (nil) field defaults to granted, so setting only one of these still
+    // leaves the others granted. set a field to false to deny it. CanPublishData,
+    // when unset, defaults to the effective CanPublish value.
     #[serde(rename = "canPublish", skip_serializing_if = "Option::is_none")]
     pub can_publish: Option<bool>,
     #[serde(rename = "canSubscribe", skip_serializing_if = "Option::is_none")]
@@ -392,6 +403,14 @@ pub struct VideoGrant {
     )]
     pub can_manage_agent_session: Option<bool>,
 
+    // Sensitivity classes of data packets a participant may receive, e.g. ["call_input"] for SC_CALL_INPUT
+    #[serde(
+        rename = "canReceiveSensitiveData",
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "json::string_list"
+    )]
+    pub can_receive_sensitive_data: Vec<String>,
+
     // destination room which this participant can forward to
     #[serde(rename = "destinationRoom", skip_serializing_if = "String::is_empty")]
     pub destination_room: String,
@@ -427,6 +446,14 @@ impl VideoGrant {
 
     pub fn set_can_manage_agent_session(&mut self, val: bool) {
         self.can_manage_agent_session = Some(val);
+    }
+
+    pub fn set_can_receive_sensitive_data<C: Into<i32> + Copy>(&mut self, classes: &[C]) {
+        self.can_receive_sensitive_data = Vec::new();
+        for c in normalize_sensitivity_classes(classes) {
+            self.can_receive_sensitive_data
+                .push(sensitivity_class_to_string(c));
+        }
     }
 
     pub fn get_can_publish(&self) -> bool {
@@ -485,6 +512,27 @@ impl VideoGrant {
         self.can_manage_agent_session.unwrap_or(false)
     }
 
+    pub fn get_can_receive_sensitive_data(&self) -> Vec<SensitivityClass> {
+        let mut classes = Vec::new();
+        for s in &self.can_receive_sensitive_data {
+            classes.push(sensitivity_class_to_proto(s));
+        }
+        normalize_sensitivity_classes(&classes)
+    }
+
+    pub fn can_receive_sensitivity_class(&self, c: impl Into<i32>) -> bool {
+        let c = c.into();
+        if c == SensitivityClass::ScNone as i32 {
+            return false;
+        }
+        for s in &self.can_receive_sensitive_data {
+            if sensitivity_class_to_proto(s) as i32 == c {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn matches_permission(&self, permission: Option<&livekit::ParticipantPermission>) -> bool {
         let Some(permission) = permission else {
             return false;
@@ -508,9 +556,7 @@ impl VideoGrant {
         if self.recorder != permission.recorder {
             return false;
         }
-        if self.agent != permission.agent {
-            return false;
-        }
+        // Agent is skipped, it comes only from a signed token
         if !self
             .get_can_publish_sources()
             .into_iter()
@@ -523,6 +569,11 @@ impl VideoGrant {
             return false;
         }
         if self.get_can_manage_agent_session() != permission.can_manage_agent_session {
+            return false;
+        }
+        if self.get_can_receive_sensitive_data()
+            != normalize_sensitivity_classes(&permission.can_receive_sensitive_data)
+        {
             return false;
         }
 
@@ -541,9 +592,10 @@ impl VideoGrant {
         self.set_can_update_own_metadata(permission.can_update_metadata);
         self.hidden = permission.hidden;
         self.recorder = permission.recorder;
-        self.agent = permission.agent;
+        // Agent is skipped, it comes only from a signed token
         self.set_can_subscribe_metrics(permission.can_subscribe_metrics);
         self.set_can_manage_agent_session(permission.can_manage_agent_session);
+        self.set_can_receive_sensitive_data(&permission.can_receive_sensitive_data);
     }
 
     pub fn to_permission(&self) -> livekit::ParticipantPermission {
@@ -562,7 +614,11 @@ impl VideoGrant {
             agent: self.agent,
             can_subscribe_metrics: self.get_can_subscribe_metrics(),
             can_manage_agent_session: self.get_can_manage_agent_session(),
-            can_receive_sensitive_data: Vec::new(),
+            can_receive_sensitive_data: self
+                .get_can_receive_sensitive_data()
+                .into_iter()
+                .map(i32::from)
+                .collect(),
         }
     }
 
@@ -607,6 +663,7 @@ impl fmt::Debug for VideoGrant {
                 "CanManageAgentSession",
                 &BoolPtr(self.can_manage_agent_session),
             )
+            .field("CanReceiveSensitiveData", &self.can_receive_sensitive_data)
             .field("DestinationRoom", &self.destination_room)
             .finish()
     }
@@ -640,6 +697,30 @@ impl fmt::Debug for SipGrant {
 
 // ------------------------------------------------------------------
 
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessagingGrant {
+    // Admin grants access to all messaging features.
+    #[serde(rename = "admin", skip_serializing_if = "is_false")]
+    pub admin: bool,
+
+    // Send allows sending outbound messages.
+    #[serde(rename = "send", skip_serializing_if = "is_false")]
+    pub send: bool,
+}
+
+// Clone: derived.
+
+// MarshalLogObject of the original.
+impl fmt::Debug for MessagingGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MessagingGrant")
+            .field("Admin", &self.admin)
+            .field("Send", &self.send)
+            .finish()
+    }
+}
+
 // ------------------------------------------------------------------
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -651,9 +732,6 @@ pub struct AgentGrant {
     // SimulationAdmin grants access to manage simulations and scenarios for evaluating agents.
     #[serde(rename = "simulationAdmin", skip_serializing_if = "is_false")]
     pub simulation_admin: bool,
-    // DatabaseAdmin grants access to a project's agent databases (AgentDB).
-    #[serde(rename = "databaseAdmin", skip_serializing_if = "is_false")]
-    pub database_admin: bool,
     // DispatchAdmin grants access to manage a project's agent dispatch queue.
     #[serde(rename = "dispatchAdmin", skip_serializing_if = "is_false")]
     pub dispatch_admin: bool,
@@ -667,7 +745,6 @@ impl fmt::Debug for AgentGrant {
         f.debug_struct("AgentGrant")
             .field("Admin", &self.admin)
             .field("SimulationAdmin", &self.simulation_admin)
-            .field("DatabaseAdmin", &self.database_admin)
             .field("DispatchAdmin", &self.dispatch_admin)
             .finish()
     }
@@ -699,9 +776,14 @@ impl fmt::Debug for InferenceGrant {
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ObservabilityGrant {
-    // Write grants to publish observability data
+    // Write grants to publish observability data on all observability routes,
+    // including client SDK telemetry (/observability/client/*)
     #[serde(rename = "write", skip_serializing_if = "is_false")]
     pub write: bool,
+    // ClientWrite grants to publish client SDK telemetry only (/observability/client/*).
+    // Write already includes this access.
+    #[serde(rename = "clientWrite", skip_serializing_if = "is_false")]
+    pub client_write: bool,
 }
 
 // Clone: derived.
@@ -711,6 +793,7 @@ impl fmt::Debug for ObservabilityGrant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ObservabilityGrant")
             .field("Write", &self.write)
+            .field("ClientWrite", &self.client_write)
             .finish()
     }
 }
@@ -765,8 +848,9 @@ impl fmt::Debug for AgentEndpointGrant {
 // AgentThreadGrant gives a token access to threads, across the project's
 // agents: list and create within Scope, and read, write and delete the threads
 // in ThreadIDs. All extends it to every thread and scope of the project; the
-// action flags still apply. It grants thread data only; which endpoints a token
-// may call is agentEndpoint's.
+// action flags still apply. SQL opens a covered thread's database, whose id is
+// the thread's. It grants thread data only; which endpoints a token may call is
+// agentEndpoint's.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentThreadGrant {
@@ -790,6 +874,8 @@ pub struct AgentThreadGrant {
     pub read: bool,
     #[serde(rename = "delete", skip_serializing_if = "is_false")]
     pub delete: bool,
+    #[serde(rename = "sql", skip_serializing_if = "is_false")]
+    pub sql: bool,
 }
 
 impl AgentThreadGrant {
@@ -804,10 +890,10 @@ impl AgentThreadGrant {
         self.list && self.in_scope(scope)
     }
 
-    // CanUpdate reports whether the holder may change any thread's attributes and
-    // idle TTL, which only a project-wide grant may.
-    pub fn can_update(&self) -> bool {
-        self.all && self.write
+    // CanUpdate reports whether the holder may change threadID's attributes and
+    // idle TTL.
+    pub fn can_update(&self, thread_id: &str) -> bool {
+        self.write && self.includes(thread_id)
     }
 
     // CanRead reports whether the holder may read threadID.
@@ -823,6 +909,11 @@ impl AgentThreadGrant {
     // CanDelete reports whether the holder may delete threadID.
     pub fn can_delete(&self, thread_id: &str) -> bool {
         self.delete && self.includes(thread_id)
+    }
+
+    // CanSQL reports whether the holder may open threadID's database.
+    pub fn can_sql(&self, thread_id: &str) -> bool {
+        self.sql && self.includes(thread_id)
     }
 
     fn in_scope(&self, scope: &str) -> bool {
@@ -848,6 +939,81 @@ impl fmt::Debug for AgentThreadGrant {
             .field("Write", &self.write)
             .field("Read", &self.read)
             .field("Delete", &self.delete)
+            .field("SQL", &self.sql)
+            .finish()
+    }
+}
+
+// ------------------------------------------------------------------
+
+// AgentDatabaseGrant gives a token access to standalone agent databases
+// ("DB_..."): Read, Write and Delete apply to the databases in DatabaseIDs,
+// Create and List to the project. A thread's own database is agentThread's,
+// with SQL.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentDatabaseGrant {
+    #[serde(
+        rename = "databaseIds",
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "json::string_list"
+    )]
+    pub database_ids: Vec<String>,
+    #[serde(rename = "read", skip_serializing_if = "is_false")]
+    pub read: bool,
+    #[serde(rename = "write", skip_serializing_if = "is_false")]
+    pub write: bool,
+    #[serde(rename = "delete", skip_serializing_if = "is_false")]
+    pub delete: bool,
+    #[serde(rename = "create", skip_serializing_if = "is_false")]
+    pub create: bool,
+    #[serde(rename = "list", skip_serializing_if = "is_false")]
+    pub list: bool,
+}
+
+impl AgentDatabaseGrant {
+    // CanRead reports whether the holder may read databaseID.
+    pub fn can_read(&self, database_id: &str) -> bool {
+        self.read && self.includes(database_id)
+    }
+
+    // CanWrite reports whether the holder may write databaseID.
+    pub fn can_write(&self, database_id: &str) -> bool {
+        self.write && self.includes(database_id)
+    }
+
+    // CanDelete reports whether the holder may delete databaseID.
+    pub fn can_delete(&self, database_id: &str) -> bool {
+        self.delete && self.includes(database_id)
+    }
+
+    // CanCreate reports whether the holder may create databases.
+    pub fn can_create(&self) -> bool {
+        self.create
+    }
+
+    // CanList reports whether the holder may list the project's databases.
+    pub fn can_list(&self) -> bool {
+        self.list
+    }
+
+    fn includes(&self, database_id: &str) -> bool {
+        !database_id.is_empty() && self.database_ids.iter().any(|id| id == database_id)
+    }
+
+    // Clone: derived.
+}
+
+// MarshalLogObject of the original.
+impl fmt::Debug for AgentDatabaseGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentDatabaseGrant")
+            .field("DatabaseIDs", &self.database_ids)
+            .field("Read", &self.read)
+            .field("Write", &self.write)
+            .field("Delete", &self.delete)
+            .field("Create", &self.create)
+            .field("List", &self.list)
             .finish()
     }
 }
@@ -886,6 +1052,55 @@ fn source_to_proto(source_str: &str) -> TrackSource {
         return val;
     }
     TrackSource::Unknown
+}
+
+const SENSITIVITY_CLASS_PREFIX: &str = "SC_";
+
+fn sensitivity_class_to_string(c: SensitivityClass) -> String {
+    let name = c.as_str_name();
+    name.strip_prefix(SENSITIVITY_CLASS_PREFIX)
+        .unwrap_or(name)
+        .to_lowercase()
+}
+
+fn sensitivity_class_to_proto(s: &str) -> SensitivityClass {
+    for (v, name) in sensitivity_class_name() {
+        if json::equal_fold(
+            name.strip_prefix(SENSITIVITY_CLASS_PREFIX).unwrap_or(name),
+            s,
+        ) {
+            return SensitivityClass::try_from(*v).unwrap_or(SensitivityClass::ScNone);
+        }
+    }
+    SensitivityClass::ScNone
+}
+
+// `livekit.SensitivityClass_name`: the values of the enumeration and their names, from the
+// protocol's descriptors.
+fn sensitivity_class_name() -> &'static [(i32, String)] {
+    static NAMES: std::sync::LazyLock<Vec<(i32, String)>> = std::sync::LazyLock::new(|| {
+        livekit::descriptor_pool()
+            .get_enum_by_name("livekit.SensitivityClass")
+            .expect("the protocol has the enumeration")
+            .values()
+            .map(|v| (v.number(), v.name().to_string()))
+            .collect()
+    });
+    &NAMES
+}
+
+fn normalize_sensitivity_classes<C: Into<i32> + Copy>(classes: &[C]) -> Vec<SensitivityClass> {
+    let mut out = Vec::new();
+    for c in classes {
+        if let Ok(c) = SensitivityClass::try_from((*c).into())
+            && c != SensitivityClass::ScNone
+        {
+            out.push(c);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn kind_from_proto(source: impl Into<i32>) -> String {

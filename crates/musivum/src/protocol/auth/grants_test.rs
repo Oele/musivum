@@ -1,11 +1,17 @@
-// Ported from LiveKit's protocol, auth/grants_test.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, auth/grants_test.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Where the original asserts that two nil pointers are
 // the same, this asserts that both are `None`; where it asserts that two pointers are not
 // the same, that a change to the clone leaves the original as it was. A nil grant is a
-// `None`. The tests at the end are new and say so.
+// `None`. What `MarshalLogObject` gives is what `Debug` writes. The assertion that
+// `CanReceiveSensitivityClass` allocates nothing is left out (counting allocations needs
+// `unsafe`). The tests after `test_can_receive_sensitive_data_jwt_claim` are new and say so.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::*;
+use crate::protocol::auth::{AccessToken, parse_api_token};
 use crate::protocol::livekit::participant_info::{Kind, KindDetail};
 
 #[test]
@@ -101,6 +107,24 @@ fn test_grants() {
         assert_eq!(Some(true), video.can_publish);
         assert_eq!(Some(false), video.can_subscribe);
         assert_eq!("room", video.room);
+    }
+
+    // clone with Messaging
+    {
+        let messaging = MessagingGrant {
+            admin: true,
+            send: true,
+        };
+        let grants = ClaimGrants {
+            identity: "identity".into(),
+            messaging: Some(messaging),
+            ..Default::default()
+        };
+        let mut clone = grants.clone();
+        assert_eq!(grants, clone, "clone with Messaging");
+
+        clone.messaging.as_mut().unwrap().admin = false;
+        assert!(grants.messaging.as_ref().unwrap().admin);
     }
 
     // clone with SIP
@@ -700,7 +724,7 @@ fn test_agent_thread_grant_checks() {
     assert!(!g.can_list(""));
     assert!(g.can_create("u1"));
     assert!(!g.can_create("u2"));
-    assert!(!g.can_update());
+    assert!(!g.can_update("AT_1"));
 
     let ids_only = AgentThreadGrant {
         thread_ids: vec!["AT_4".into()],
@@ -709,6 +733,8 @@ fn test_agent_thread_grant_checks() {
         ..Default::default()
     };
     assert!(ids_only.can_write("AT_4"));
+    assert!(ids_only.can_update("AT_4"));
+    assert!(!ids_only.can_update("AT_5"));
     assert!(!ids_only.can_create(""));
 
     // All covers every thread and scope, still gated by the action flags.
@@ -723,21 +749,96 @@ fn test_agent_thread_grant_checks() {
     assert!(!all.can_read(""));
     assert!(!all.can_delete("AT_9"));
     assert!(!all.can_create("any"));
-    assert!(!all.can_update());
+    assert!(!all.can_update("AT_9"));
     assert!(
         AgentThreadGrant {
             all: true,
             write: true,
             ..Default::default()
         }
-        .can_update()
+        .can_update("AT_9")
+    );
+
+    let sql = AgentThreadGrant {
+        thread_ids: vec!["AT_1".into()],
+        read: true,
+        write: true,
+        sql: true,
+        ..Default::default()
+    };
+    assert!(sql.can_sql("AT_1"));
+    assert!(!sql.can_sql("AT_2"));
+    assert!(!g.can_sql("AT_1"));
+    assert!(
+        AgentThreadGrant {
+            all: true,
+            sql: true,
+            ..Default::default()
+        }
+        .can_sql("AT_9")
     );
 
     // A grant that is not there allows nothing.
     let none: Option<AgentThreadGrant> = None;
+    assert!(!none.as_ref().is_some_and(|g| g.can_sql("AT_1")));
     assert!(!none.as_ref().is_some_and(|g| g.can_read("AT_1")));
     assert!(!none.as_ref().is_some_and(|g| g.can_create("u1")));
-    assert!(!none.as_ref().is_some_and(|g| g.can_update()));
+    assert!(!none.as_ref().is_some_and(|g| g.can_update("AT_1")));
+}
+
+#[test]
+fn test_agent_database_grant_checks() {
+    let g = AgentDatabaseGrant {
+        database_ids: vec!["DB_1".into()],
+        read: true,
+        ..Default::default()
+    };
+    assert!(g.can_read("DB_1"));
+    assert!(!g.can_read("DB_2"));
+    assert!(!g.can_read(""));
+    assert!(!g.can_write("DB_1"));
+
+    assert!(!g.can_delete("DB_1"));
+    assert!(!g.can_create());
+    assert!(!g.can_list());
+
+    // Create and List name no database; Delete is scoped like Read and Write.
+    let manage = AgentDatabaseGrant {
+        database_ids: vec!["DB_1".into()],
+        delete: true,
+        create: true,
+        list: true,
+        ..Default::default()
+    };
+    assert!(manage.can_delete("DB_1"));
+    assert!(!manage.can_delete("DB_2"));
+    assert!(manage.can_create());
+    assert!(manage.can_list());
+    assert!(!manage.can_read("DB_1"));
+
+    // A grant that is not there allows nothing.
+    let none: Option<AgentDatabaseGrant> = None;
+    assert!(!none.as_ref().is_some_and(|g| g.can_read("DB_1")));
+    assert!(!none.as_ref().is_some_and(|g| g.can_write("DB_1")));
+    assert!(!none.as_ref().is_some_and(|g| g.can_delete("DB_1")));
+    assert!(!none.as_ref().is_some_and(|g| g.can_create()));
+    assert!(!none.as_ref().is_some_and(|g| g.can_list()));
+
+    let grants = ClaimGrants {
+        agent_database: Some(AgentDatabaseGrant {
+            database_ids: vec!["DB_1".into()],
+            write: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut clone = grants.clone();
+    assert_eq!(grants.agent_database, clone.agent_database);
+    clone.agent_database.as_mut().unwrap().database_ids[0] = "DB_2".into();
+    assert_eq!(
+        "DB_1",
+        grants.agent_database.as_ref().unwrap().database_ids[0]
+    );
 }
 
 #[test]
@@ -765,11 +866,173 @@ fn test_agent_thread_grant_clone_independent() {
     );
 }
 
-// New for musivum: what the original's test of the thread grant leaves open. It never asks
-// whether a grant that may write, but not everywhere, may update (a mutation of `can_update`
-// that drops `all` passes it), nor about write and delete with an id that is not listed.
 #[test]
-fn a_thread_grant_updates_only_with_all() {
+fn test_observability_grant_clone_and_log() {
+    let grants = ClaimGrants {
+        observability: Some(ObservabilityGrant {
+            client_write: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut clone = grants.clone();
+    clone.observability.as_mut().unwrap().client_write = false;
+    assert!(grants.observability.as_ref().unwrap().client_write);
+
+    assert_eq!(
+        "ObservabilityGrant { Write: false, ClientWrite: true }",
+        format!("{:?}", grants.observability.as_ref().unwrap())
+    );
+}
+
+#[test]
+fn test_update_from_permission_keeps_agent() {
+    let mut v = VideoGrant::default();
+    v.update_from_permission(Some(&livekit::ParticipantPermission {
+        can_subscribe: true,
+        ..Default::default()
+    }));
+    let escalate = livekit::ParticipantPermission {
+        can_subscribe: true,
+        agent: true,
+        ..Default::default()
+    };
+    assert!(v.matches_permission(Some(&escalate)));
+
+    v.update_from_permission(Some(&escalate));
+    assert!(!v.agent);
+
+    let mut v = VideoGrant {
+        agent: true,
+        ..Default::default()
+    };
+    v.update_from_permission(Some(&livekit::ParticipantPermission {
+        can_publish: true,
+        hidden: true,
+        ..Default::default()
+    }));
+    assert!(v.agent);
+    assert!(v.hidden);
+    assert!(v.get_can_publish());
+}
+
+#[test]
+fn test_matches_permission_compares_can_receive_sensitive_data() {
+    let plain = livekit::ParticipantPermission {
+        can_subscribe: true,
+        ..Default::default()
+    };
+    let sensitive = livekit::ParticipantPermission {
+        can_subscribe: true,
+        can_receive_sensitive_data: vec![SensitivityClass::ScCallInput as i32],
+        ..Default::default()
+    };
+
+    let mut v = VideoGrant::default();
+    v.update_from_permission(Some(&plain));
+    assert!(!v.matches_permission(Some(&sensitive)));
+
+    v.update_from_permission(Some(&sensitive));
+    assert!(!v.matches_permission(Some(&plain)));
+}
+
+#[test]
+fn test_can_receive_sensitivity_class_matches_getter() {
+    let classes = [
+        SensitivityClass::ScNone as i32,
+        SensitivityClass::ScCallInput as i32,
+        99,
+        -1,
+    ];
+    let names = [
+        "call_input",
+        "CALL_INPUT",
+        "call_ınput",
+        "none",
+        "99",
+        "bogus",
+    ];
+    for mask in 0..1 << names.len() {
+        let mut v = VideoGrant::default();
+        for (i, n) in names.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                v.can_receive_sensitive_data.push(n.to_string());
+            }
+        }
+        for c in classes {
+            assert_eq!(
+                v.get_can_receive_sensitive_data()
+                    .iter()
+                    .any(|&class| class as i32 == c),
+                v.can_receive_sensitivity_class(c),
+                "{:?} {c}",
+                v.can_receive_sensitive_data
+            );
+        }
+    }
+
+    let near_misses = VideoGrant {
+        can_receive_sensitive_data: [
+            "bogus",
+            "none",
+            "99",
+            "1",
+            "",
+            " call_input",
+            "SC_CALL_INPUT",
+            "call_ınput",
+            "call_input_extra",
+            "call",
+        ]
+        .map(String::from)
+        .to_vec(),
+        ..Default::default()
+    };
+    assert!(near_misses.get_can_receive_sensitive_data().is_empty());
+    assert!(!near_misses.can_receive_sensitivity_class(SensitivityClass::ScCallInput));
+
+    let v = VideoGrant {
+        can_receive_sensitive_data: vec!["bogus".into(), "call_input".into()],
+        ..Default::default()
+    };
+    assert!(v.can_receive_sensitivity_class(SensitivityClass::ScCallInput));
+    // `testing.AllocsPerRun` of the original: not ported (see the header).
+}
+
+#[test]
+fn test_can_receive_sensitive_data_jwt_claim() {
+    let token = AccessToken::new("key", "secret")
+        .set_video_grant(VideoGrant {
+            room_join: true,
+            can_receive_sensitive_data: vec!["call_input".into()],
+            ..Default::default()
+        })
+        .to_jwt()
+        .unwrap();
+    let claims = URL_SAFE_NO_PAD
+        .decode(token.split('.').nth(1).unwrap())
+        .unwrap();
+    assert!(
+        String::from_utf8(claims)
+            .unwrap()
+            .contains(r#""canReceiveSensitiveData":["call_input"]"#)
+    );
+
+    let v = parse_api_token(&token).unwrap();
+    let (_, grants) = v.verify("secret").unwrap();
+    assert!(
+        grants
+            .video
+            .unwrap()
+            .can_receive_sensitivity_class(SensitivityClass::ScCallInput)
+    );
+}
+
+// New for musivum: what the original's test of the thread grant leaves open. It never asks
+// about update, write and delete with an id that is not listed or empty, nor whether a grant
+// for every thread may update without write.
+#[test]
+fn a_thread_grant_updates_the_threads_it_may_write() {
     let ids_only = AgentThreadGrant {
         scope: "u1".into(),
         thread_ids: vec!["AT_4".into()],
@@ -777,7 +1040,9 @@ fn a_thread_grant_updates_only_with_all() {
         delete: true,
         ..Default::default()
     };
-    assert!(!ids_only.can_update());
+    assert!(ids_only.can_update("AT_4"));
+    assert!(!ids_only.can_update("AT_5"));
+    assert!(!ids_only.can_update(""));
     assert!(ids_only.can_write("AT_4"));
     assert!(ids_only.can_delete("AT_4"));
     assert!(!ids_only.can_write("AT_5"));
@@ -794,7 +1059,8 @@ fn a_thread_grant_updates_only_with_all() {
         create: true,
         ..Default::default()
     };
-    assert!(all.can_update());
+    assert!(all.can_update("AT_9"));
+    assert!(!all.can_update(""));
     assert!(all.can_delete("AT_9"));
     assert!(all.can_create(""));
     assert!(!all.can_delete(""));
@@ -803,7 +1069,7 @@ fn a_thread_grant_updates_only_with_all() {
         read: true,
         ..Default::default()
     };
-    assert!(!all_without_write.can_update());
+    assert!(!all_without_write.can_update("AT_9"));
 }
 
 // New for musivum: the kinds the original's test stops short of, and what is made of kinds,
@@ -883,7 +1149,8 @@ fn kinds_and_sources_without_a_name() {
 }
 
 // New for musivum: what a grant allows when nothing is said, and the way to the protocol's
-// permission and back. The original has no test of these.
+// permission and back. The original has no test of these (since v1.14.0 it has two of the
+// agent flag and of the sensitive data, above).
 #[test]
 fn permissions_of_a_video_grant() {
     let mut v = VideoGrant::default();
@@ -909,6 +1176,7 @@ fn permissions_of_a_video_grant() {
     v.set_can_update_own_metadata(true);
     v.set_can_subscribe_metrics(true);
     v.set_can_manage_agent_session(true);
+    v.set_can_receive_sensitive_data(&[SensitivityClass::ScCallInput]);
     v.hidden = true;
     v.recorder = true;
     v.agent = true;
@@ -931,14 +1199,15 @@ fn permissions_of_a_video_grant() {
             agent: true,
             can_subscribe_metrics: true,
             can_manage_agent_session: true,
-            can_receive_sensitive_data: Vec::new(),
+            can_receive_sensitive_data: vec![SensitivityClass::ScCallInput as i32],
         },
         permission
     );
     assert!(v.matches_permission(Some(&permission)));
     assert!(!v.matches_permission(None));
 
-    // Every field of the permission counts.
+    // Every field of the permission counts, but the agent flag, which comes only from a
+    // signed token (since v1.14.0).
     let changes: [fn(&mut livekit::ParticipantPermission); 10] = [
         |p| p.can_subscribe = true,
         |p| p.can_publish = false,
@@ -947,20 +1216,29 @@ fn permissions_of_a_video_grant() {
         |p| p.hidden = false,
         |p| p.recorder = false,
         |p| p.can_update_metadata = false,
-        |p| p.agent = false,
         |p| p.can_subscribe_metrics = false,
         |p| p.can_manage_agent_session = false,
+        |p| p.can_receive_sensitive_data.clear(),
     ];
     for (i, change) in changes.iter().enumerate() {
         let mut other = permission.clone();
         change(&mut other);
         assert!(!v.matches_permission(Some(&other)), "change {i}");
 
-        let mut updated = VideoGrant::default();
+        let mut updated = VideoGrant {
+            agent: true,
+            ..Default::default()
+        };
         updated.update_from_permission(Some(&other));
         assert_eq!(other, updated.to_permission(), "change {i}");
         assert!(updated.matches_permission(Some(&other)), "change {i}");
     }
+    let mut other = permission.clone();
+    other.agent = false;
+    assert!(v.matches_permission(Some(&other)));
+    let mut updated = VideoGrant::default();
+    updated.update_from_permission(Some(&permission));
+    assert!(!updated.agent);
 
     // A grant that says nothing matches the permission it is turned into, and nothing
     // changes it.
@@ -972,7 +1250,10 @@ fn permissions_of_a_video_grant() {
 }
 
 // New for musivum: the JSON form, which is what other servers and SDKs read. The expected
-// texts are what the Go original writes for the same grants.
+// texts are what the Go original wrote for the same grants at the pin before v1.14.0; what
+// v1.14.0 adds (the messaging and agent database grants, the sensitive data, client write,
+// SQL) and takes away (`databaseAdmin`) is written from the release's tags, not from a run of
+// it.
 #[test]
 fn grants_are_written_as_the_go_implementation_writes_them() {
     let json = |grants: &ClaimGrants| serde_json::to_string(grants).unwrap();
@@ -1004,14 +1285,16 @@ fn grants_are_written_as_the_go_implementation_writes_them() {
     );
     // Grants that are there and empty are written, empty.
     assert_eq!(
-        r#"{"sip":{},"agent":{},"inference":{},"observability":{},"agentEndpoint":{},"agentThread":{}}"#,
+        r#"{"sip":{},"messaging":{},"agent":{},"inference":{},"observability":{},"agentEndpoint":{},"agentThread":{},"agentDatabase":{}}"#,
         json(&ClaimGrants {
             sip: Some(SipGrant::default()),
+            messaging: Some(MessagingGrant::default()),
             agent: Some(AgentGrant::default()),
             inference: Some(InferenceGrant::default()),
             observability: Some(ObservabilityGrant::default()),
             agent_endpoint: Some(AgentEndpointGrant::default()),
             agent_thread: Some(AgentThreadGrant::default()),
+            agent_database: Some(AgentDatabaseGrant::default()),
             ..Default::default()
         })
     );
@@ -1046,20 +1329,27 @@ fn grants_are_written_as_the_go_implementation_writes_them() {
             agent: true,
             can_subscribe_metrics: f,
             can_manage_agent_session: f,
+            can_receive_sensitive_data: vec!["call_input".into()],
             destination_room: "d".into(),
         }),
         sip: Some(SipGrant {
             admin: true,
             call: true,
         }),
+        messaging: Some(MessagingGrant {
+            admin: true,
+            send: true,
+        }),
         agent: Some(AgentGrant {
             admin: true,
             simulation_admin: true,
-            database_admin: true,
             dispatch_admin: true,
         }),
         inference: Some(InferenceGrant { perform: true }),
-        observability: Some(ObservabilityGrant { write: true }),
+        observability: Some(ObservabilityGrant {
+            write: true,
+            client_write: true,
+        }),
         agent_endpoint: Some(AgentEndpointGrant {
             call: true,
             agent_name: "a".into(),
@@ -1074,6 +1364,15 @@ fn grants_are_written_as_the_go_implementation_writes_them() {
             write: true,
             read: true,
             delete: true,
+            sql: true,
+        }),
+        agent_database: Some(AgentDatabaseGrant {
+            database_ids: vec!["DB_1".into()],
+            read: true,
+            write: true,
+            delete: true,
+            create: true,
+            list: true,
         }),
         room_config: Some(RoomConfiguration(livekit::RoomConfiguration {
             name: "r".into(),
@@ -1115,12 +1414,13 @@ fn grants_are_written_as_the_go_implementation_writes_them() {
             r#""video":{"roomCreate":true,"roomList":true,"roomRecord":true,"roomAdmin":true,"roomJoin":true,"room":"r","#,
             r#""canPublish":false,"canSubscribe":false,"canPublishData":false,"canPublishSources":["camera"],"#,
             r#""canUpdateOwnMetadata":false,"ingressAdmin":true,"hidden":true,"recorder":true,"agent":true,"#,
-            r#""canSubscribeMetrics":false,"canManageAgentSession":false,"destinationRoom":"d"},"#,
-            r#""sip":{"admin":true,"call":true},"#,
-            r#""agent":{"admin":true,"simulationAdmin":true,"databaseAdmin":true,"dispatchAdmin":true},"#,
-            r#""inference":{"perform":true},"observability":{"write":true},"#,
+            r#""canSubscribeMetrics":false,"canManageAgentSession":false,"canReceiveSensitiveData":["call_input"],"destinationRoom":"d"},"#,
+            r#""sip":{"admin":true,"call":true},"messaging":{"admin":true,"send":true},"#,
+            r#""agent":{"admin":true,"simulationAdmin":true,"dispatchAdmin":true},"#,
+            r#""inference":{"perform":true},"observability":{"write":true,"clientWrite":true},"#,
             r#""agentEndpoint":{"call":true,"agentName":"a","deployment":"d"},"#,
-            r#""agentThread":{"all":true,"scope":"s","threadIds":["t"],"list":true,"create":true,"write":true,"read":true,"delete":true},"#,
+            r#""agentThread":{"all":true,"scope":"s","threadIds":["t"],"list":true,"create":true,"write":true,"read":true,"delete":true,"sql":true},"#,
+            r#""agentDatabase":{"databaseIds":["DB_1"],"read":true,"write":true,"delete":true,"create":true,"list":true},"#,
             r#""roomConfig":{"name":"r","emptyTimeout":1,"departureTimeout":2,"maxParticipants":3,"metadata":"m","#,
             r#""egress":{"room":{"roomName":"r","layout":"grid","audioOnly":true}},"#,
             r#""minPlayoutDelay":4,"maxPlayoutDelay":5,"syncStreams":true,"#,

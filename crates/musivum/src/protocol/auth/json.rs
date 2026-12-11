@@ -161,7 +161,7 @@ fn visit_map<'de, V: Visitor<'de>>(
 // Whether two names are the same to Go's `encoding/json` when they are not equal: letters
 // match in either case, and so do the two characters outside ASCII that Unicode folds to an
 // ASCII letter.
-fn equal_fold(field: &str, key: &str) -> bool {
+pub(super) fn equal_fold(field: &str, key: &str) -> bool {
     fn fold(c: char) -> char {
         match c {
             '\u{212a}' => 'k', // the Kelvin sign

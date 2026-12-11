@@ -429,7 +429,10 @@ fn a_token_for_the_go_implementation() {
             ..Default::default()
         })
         .set_inference_grant(InferenceGrant { perform: true })
-        .set_observability_grant(ObservabilityGrant { write: true })
+        .set_observability_grant(ObservabilityGrant {
+            write: true,
+            ..Default::default()
+        })
         .set_agent_endpoint_grant(AgentEndpointGrant {
             call: true,
             agent_name: "a".into(),
