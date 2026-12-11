@@ -63,8 +63,7 @@
 //   handed on to `HandleReconnectAndSendResponse` (`lastPongTimestamp`, #5291), so its two
 //   parameters are still the ICE configuration and servers; in `onSimulateScenario`,
 //   `SimulateICEFallback` for `SwitchCandidateProtocol` (#5270), which is still an
-//   `ICERestart`; and in `BroadcastDataPacketForRoom` and `BroadcastMetricsForRoom`, the
-//   receiver's `CanReceiveDataPacket` (#5285), with a comment at its place. Nor yet:
+//   `ICERestart`. Nor yet:
 //   downstream FlexFEC (#5195), which is ported across the package in a step of its own:
 //   `WithFlexFEC` of the buffer factory in `NewRoom`.
 // Who holds whom: the room manager holds the room. The room holds its participants (until
@@ -2758,7 +2757,9 @@ pub fn broadcast_data_packet_for_room(
         {
             continue;
         }
-        // Not here yet: `if !op.CanReceiveDataPacket(dp) { continue }`, see the header.
+        if !op.can_receive_data_packet(dp) {
+            continue;
+        }
         if dp_data.is_none() {
             // `proto.Marshal` cannot fail here: no "failed to marshal data packet"
             dp_data = Some(dp.encode_to_vec());
@@ -2830,7 +2831,9 @@ pub fn broadcast_metrics_for_room(
             DATA_FORWARD_LOAD_BALANCE_THRESHOLD,
             1,
             |op| {
-                // Not here yet: `if !op.CanReceiveDataPacket(dp) { return }`, see the header.
+                if !op.can_receive_data_packet(dp) {
+                    return;
+                }
                 // echoing back to sender too
                 let _ = op.handle_metrics(&source.id(), metrics);
             },

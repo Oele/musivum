@@ -16,7 +16,7 @@
 // private to its module. `TestJoinWatchdogRegistersCloseCleanup` records the callback with a
 // stub installed before the participant joins, as the fake does not keep the callbacks it is
 // handed; and its participant is one that joins, not one of the room's from the start. The
-// tests of the agents' dispatches and of egress, and three that need what the participant
+// tests of the agents' dispatches and of egress, and two that need what the participant
 // does not have yet, are not here: a comment says so at their place. Not ported either,
 // as musivum has no agents and no egress: room_agent_test.go and room_dispatch_test.go, which
 // test the agents' dispatches of the room, and egress_test.go, which tests egress.go.
@@ -1179,8 +1179,49 @@ async fn test_data_channel() {
     }
 }
 
-// Not here yet: `TestBroadcastSkipsParticipantsTheReceiveFilterDenies`, which needs
-// `CanReceiveDataPacket` of the participant (see the header of room.rs).
+#[tokio::test(flavor = "multi_thread")]
+async fn test_broadcast_skips_participants_the_receive_filter_denies() {
+    let rm = new_room_with_participants(TestRoomOpts {
+        num: 3,
+        ..Default::default()
+    });
+    let sender = downcast(&rm.get_participant(&"p0".into()).unwrap());
+    let allowed = downcast(&rm.get_participant(&"p1".into()).unwrap());
+    let denied = downcast(&rm.get_participant(&"p2".into()).unwrap());
+    denied.can_receive_data_packet_returns(false);
+
+    broadcast_data_packet_for_room(
+        &**rm,
+        Some(sender.as_ref()),
+        livekit::data_packet::Kind::Reliable,
+        &mut livekit::DataPacket {
+            value: Some(livekit::data_packet::Value::ChatMessage(
+                livekit::ChatMessage {
+                    message: "hi".to_string(),
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        },
+        &rm.logger,
+    );
+    broadcast_metrics_for_room(
+        &**rm,
+        sender.as_ref(),
+        &livekit::DataPacket {
+            value: Some(livekit::data_packet::Value::Metrics(
+                livekit::MetricsBatch::default(),
+            )),
+            ..Default::default()
+        },
+        &rm.logger,
+    );
+
+    assert_eq!(1, allowed.send_data_message_call_count());
+    assert_eq!(1, allowed.handle_metrics_call_count());
+    assert_eq!(0, denied.send_data_message_call_count());
+    assert_eq!(0, denied.handle_metrics_call_count());
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_joining_replay_caches_the_packet_live_receivers_get() {
