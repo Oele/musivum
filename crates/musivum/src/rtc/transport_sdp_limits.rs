@@ -1,10 +1,9 @@
-// Ported from LiveKit, pkg/rtc/transport_sdp_limits.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/rtc/transport_sdp_limits.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `ErrRemoteDescriptionLimit` is the variant
 // `RemoteDescriptionLimit` of the package's `Error` (errors.rs); the two functions are visible
 // to the package only, as upstream.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use crate::limits;
 use crate::protocol::sdp as lksdp;

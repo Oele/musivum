@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transport/handler.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/transport/handler.go at v1.14.0.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, against musivum's connection layer: pion's
 // `*webrtc.TrackRemote` and `*webrtc.RTPReceiver` are the layer's seams
@@ -15,7 +15,6 @@
 // is the handler that has nothing but them. In the original its `OnFailed` takes only
 // `isShortLived`, so `UnimplementedHandler` alone is no `Handler` there (whatever embeds it
 // has to define `OnFailed`); here the default `on_failed` takes both and does nothing.
-// Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117).
 
 use std::collections::HashMap;
 use std::sync::Arc;
