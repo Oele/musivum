@@ -41,7 +41,7 @@ impl ClientInfo {
         })
     }
 
-    fn is_go(&self) -> bool {
+    pub(super) fn is_go(&self) -> bool {
         self.client_info
             .as_ref()
             .is_some_and(|c| c.sdk == Sdk::Go as i32)

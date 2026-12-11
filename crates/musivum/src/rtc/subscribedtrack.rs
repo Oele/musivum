@@ -38,8 +38,7 @@
 //   in `NewSubscribedTrack`; in `Bound`, the clone of the settings before `Disabled` is
 //   cleared; in `UpdateSubscriberSettings`, keeping the merged settings as they are given;
 //   in `applySettings`, the check that the settings are still the ones it computed from, and
-//   `SetFECProtection`. Not taken: `DisableBlankVideoFrames` for an egress subscriber of
-//   LiveKit's Go SDK (livekit/livekit#5314), as musivum has no egress.
+//   `SetFECProtection`.
 
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -233,7 +232,10 @@ impl SubscribedTrack {
             pacer: params.subscriber.get_pacer(),
             trailer: Bytes::from(trailer),
             strip_packet_trailer,
-            disable_blank_video_frames: false,
+            // a Go SDK egress muxes or decodes the stream, where a blank frame is a resolution change
+            disable_blank_video_frames: params.subscriber.kind()
+                == livekit::participant_info::Kind::Egress
+                && sub_client_info.is_go(),
             logger: logger_with_track(
                 &params
                     .subscriber
