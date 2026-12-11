@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/streamtrackermanager.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/streamtrackermanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `StreamTrackerManagerListener` is a trait, and the
 // manager holds its listener as a `Weak`: the listener is the receiver that owns the manager,
@@ -16,8 +16,7 @@
 // task whose ticker is a tokio interval and which holds the manager as the goroutine does (a
 // manager of a video track that is started lives until `close`), `closed` is a
 // `CancellationToken`, and `go listener.OnMaxPublishedLayerChanged(layer)` is a task too. The
-// tests are new: the original has none. Has upstream's fixes after v1.13.11: 13b23fa72
-// (livekit/livekit#5121), 042900449 (livekit/livekit#5335).
+// tests are new: the original has none.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Weak};
