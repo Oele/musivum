@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/pacer/pacer.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/pacer/pacer.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A `Packet` owns its header and its payload, so the
 // pools are gone: no `PacketFactory`, no `HeaderPool`, `Pool` or `PoolEntity`, and nothing
@@ -11,7 +11,9 @@
 // with `Packet::new`, which takes the write stream (the one field without a zero value),
 // and its other fields are set after that. `PacerBehavior`, a string type, is an enum whose
 // `Display` and `FromStr` have the texts. The interfaces are traits whose methods take
-// `&self`; a listener that may be nil is an `Option`. The tests at the end are new.
+// `&self`; a listener that may be nil is an `Option`. The tests at the end are new. Not yet
+// here: the fields `FEC`, `IsKeyFrame` and `FECTransportWideExtID` of `Packet`, which are for
+// downstream FlexFEC (livekit/livekit#5195) and are to be ported with `sfu/flexfec`'s encoder.
 
 use std::fmt;
 use std::str::FromStr;

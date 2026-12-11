@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/pacer/base.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/pacer/base.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `send_packet` takes the packet, which owns its header
 // and its payload, and drops it when it is done, where the original hands the header, the
@@ -7,7 +7,9 @@
 // the packet (so a send allocates for each of them, which the original's does not); the
 // estimator that may be nil is an `Option`; the embedded `ProbeObserver` is a field; what
 // `send_packet` fails with, an error of the header's extensions or of the write, is one
-// `Error` enum; a size is a `usize`.
+// `Error` enum; a size is a `usize`. Not yet here: what `SendPacket` does for downstream
+// FlexFEC (livekit/livekit#5195) after the media packet is written, and `zeroHeaderExtension`,
+// which are to be ported with `sfu/flexfec`'s encoder.
 
 use std::sync::Arc;
 
