@@ -1250,10 +1250,8 @@ fn permissions_of_a_video_grant() {
 }
 
 // New for musivum: the JSON form, which is what other servers and SDKs read. The expected
-// texts are what the Go original wrote for the same grants at the pin before v1.14.0; what
-// v1.14.0 adds (the messaging and agent database grants, the sensitive data, client write,
-// SQL) and takes away (`databaseAdmin`) is written from the release's tags, not from a run of
-// it.
+// texts are what the Go original (`json.Marshal` of the same `ClaimGrants`) writes at the
+// protocol version of LiveKit v1.14.0.
 #[test]
 fn grants_are_written_as_the_go_implementation_writes_them() {
     let json = |grants: &ClaimGrants| serde_json::to_string(grants).unwrap();
