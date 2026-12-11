@@ -91,7 +91,6 @@ use crate::sfu::buffer;
 use crate::sfu::connectionquality;
 use crate::sfu::interceptor;
 use crate::telemetry;
-use crate::telemetry::prometheus;
 use crate::webrtc;
 use crate::webrtc::rtcp;
 use crate::webrtc::rtcp::extended_report::{DLRRReportBlock, ExtendedReport};
@@ -848,10 +847,6 @@ impl MediaTrack {
                 }
             });
         }
-
-        buff.on_fec_recovery(|received, recovered, discarded, bytes_received| {
-            prometheus::record_fec_upstream(received, recovered, discarded, bytes_received as u64);
-        });
 
         // if subscriber request fps before fps calculated, update them after fps updated.
         {

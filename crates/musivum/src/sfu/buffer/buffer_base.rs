@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/buffer_base.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/buffer_base.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The lock. `Buffer` embeds `*BufferBase` upstream and guards its own fields with the
@@ -12,14 +12,25 @@
 //   generation of the key frame seeder, `closeOnce`) is `BufferBaseShared`, which `Buffer`
 //   holds as `buffer_base` and the state as `shared`. `BufferBase.Bind`, which `Buffer.Bind`
 //   hides, has no counterpart; `bind_locked` is the one that binds.
-// - `BufferBaseParams.SendPLI` and `.OnStreamRestartLocked` are how the base calls the
-//   `Buffer` around it. They are not fields: `send_pli` calls `Buffer::send_pli_packet`
-//   (`Buffer.sendPLI` upstream, whose name in Rust's spelling is taken by `SendPLI`), and
-//   `restart_stream_locked`, which cannot reach the fields of `Buffer` from the base's state,
-//   sets `stream_restarted` where the original calls `OnStreamRestartLocked`; whoever called
-//   into the base (`handle_incoming_packet`, `restart_stream`, `Buffer`'s `ingest_locked`)
-//   calls `BufferInner::on_stream_restart_locked` right after, still under the lock. Nothing
-//   in between looks at what that function changes (the FEC decoder).
+// - `BufferBaseParams.SendPLI` is how the base calls the `Buffer` around it. It is not a
+//   field: `send_pli` calls `Buffer::send_pli_packet` (`Buffer.sendPLI` upstream, whose name
+//   in Rust's spelling is taken by `SendPLI`).
+// - FlexFEC. The decoder is handed the lookup of media packets with every call (see
+//   `flexfec/decoder.rs`), where the original gives it `getFECMediaPacketLocked` when it is
+//   made. `feed_fec_locked` takes the decoder out of its field for the call, so that the
+//   lookup can read the rest of the base, and puts it back before the recovered packets are
+//   ingested (which can restart the stream and so make a new decoder, as upstream).
+//   `fecPktBuf`, the reused scratch, is an array on the stack. `handleIncomingPacketLocked`,
+//   whose name in Rust's spelling is taken by `HandleIncomingPacketLocked`, is
+//   `handle_incoming_packet_without_fec_locked`. The `(value, ok)` of
+//   `bucketSequenceNumberLocked` and `publisherExtSequenceNumberLocked` is an `Option`, and
+//   an empty RTX repair history is what a nil one is upstream (one that is allocated has at
+//   least `minRTXRepairedHistory` slots).
+// - Not here yet, as they come with the downstream FlexFEC of livekit/livekit#5195, which is
+//   ported in one piece later: `BufferBaseParams.IsFlexFECEnabled`, its check in
+//   `BindLocked` and `SetFlexFECEnabled` (upstream FlexFEC is always on here, as at v1.13.11),
+//   and the repairs that `handleIncomingPacketLocked` counts as lost for a publisher that
+//   negotiated FlexFEC (`rtpStats.UpdateRepaired`).
 // - `readCond` is a condition variable on a read-write lock, which parking_lot does not
 //   have: `ReadCond` counts the broadcasts under a small lock of its own, and a waiter notes
 //   the count while it still holds the buffer's lock. `read_extended` waits on it as a
@@ -50,9 +61,6 @@
 //   codec that is neither audio nor video (no bucket), and a restart of such a buffer.
 // - `HandleIncomingPacket` gives the extended sequence number and the stream generation, or
 //   the error: the original gives the generation with an error too, which nobody reads.
-// - Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 031e7bd61
-//   (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213), de817c7d5 (livekit/livekit#5235),
-//   d7177c0c2 (livekit/livekit#5322), 042900449 (livekit/livekit#5335).
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -81,6 +89,7 @@ use crate::protocol::livekit;
 use crate::protocol::logger::{self, Logger};
 use crate::protocol::utils::mono;
 use crate::sfu::audio;
+use crate::sfu::flexfec;
 use crate::sfu::rtpextension::abscapturetime as act;
 use crate::sfu::rtpextension::dependencydescriptor as dd;
 use crate::sfu::rtpstats;
@@ -95,6 +104,7 @@ use crate::webrtc::sdp;
 use crate::{debugw, errorw, infow, warnw};
 
 static STREAM_GENERATION_COUNTER: atomic::Uint64 = atomic::Uint64::new(0);
+// errFECMediaPacketNotFound is `Error::FecMediaPacketNotFound`
 
 // --------------------------------------
 
@@ -194,10 +204,11 @@ pub struct BufferBaseParams {
     pub max_video_pkts: usize,
     pub max_audio_pkts: usize,
     pub logger_components: Vec<String>,
-    // `SendPLI` and `OnStreamRestartLocked` of the original: see the header
+    // `SendPLI` of the original: see the header
     pub is_reporting_enabled: bool,
     pub is_oob_sequence_number: bool,
     pub is_dd_restart_enabled: bool,
+    // `IsFlexFECEnabled` of the original: not here yet, see the header
 }
 
 /// `readCond *sync.Cond` of the original, for the buffer's read-write lock: see the header.
@@ -305,8 +316,15 @@ pub(super) struct BufferBase {
     pub(super) payload_type: u8,
     pub(super) rtx_payload_type: u8,
     pub(super) fec_payload_type: u8,
-
+    fec_ssrc: u32,
+    pub(super) fec_decoder: Option<flexfec::Decoder>,
+    // fecPktBuf: see the header
     pub(super) sn_range_map: utils::RangeMap<u64, u64>,
+
+    // extended sequence numbers + 1 of packets repaired from RTX, indexed by
+    // sequence number modulo the history size; zero marks an empty slot.
+    // Allocated on the first repair, see rtxRepairedHistorySize.
+    pub(super) rtx_repaired_sns: Vec<u64>,
 
     audio_level_config: audio::AudioLevelConfig,
     audio_level: Option<audio::AudioLevel>,
@@ -351,9 +369,6 @@ pub(super) struct BufferBase {
     abs_capture_time_ext_id: u8,
 
     pub(super) is_restart_pending: bool,
-
-    // set where the original calls `params.OnStreamRestartLocked`: see the header
-    pub(super) stream_restarted: bool,
 }
 
 impl BufferBase {
@@ -387,7 +402,10 @@ impl BufferBase {
             payload_type: 0,
             rtx_payload_type: 0,
             fec_payload_type: 0,
+            fec_ssrc: 0,
+            fec_decoder: None,
             sn_range_map: utils::RangeMap::new(100),
+            rtx_repaired_sns: Vec::new(),
             audio_level_config: audio::AudioLevelConfig::default(),
             audio_level: None,
             audio_level_ext_id: 0,
@@ -417,7 +435,6 @@ impl BufferBase {
             codec_payload_type_not_found_count: 0,
             abs_capture_time_ext_id: 0,
             is_restart_pending: false,
-            stream_restarted: false,
         }
     }
 
@@ -519,6 +536,7 @@ impl BufferBase {
 
         // find FlexFEC payload type, the repair stream is codec agnostic (no apt)
         for codec in &self.rtp_parameters.codecs {
+            // `b.params.IsFlexFECEnabled &&`: not here yet, see the header
             // strings.EqualFold: no letter of the name has another that folds to it
             if codec
                 .mime_type
@@ -633,6 +651,7 @@ impl BufferBase {
         }
 
         self.start_key_frame_seeder();
+        self.maybe_create_fec_decoder_locked();
 
         Ok(())
     }
@@ -793,7 +812,6 @@ impl Buffer {
         debugw!(lock.buffer_base.logger, "stream restart", "reason" => reason);
 
         lock.buffer_base.restart_stream_locked(reason, false);
-        lock.on_stream_restart_locked();
         lock.buffer_base.shared.read_cond.broadcast();
     }
 }
@@ -809,6 +827,7 @@ impl BufferBase {
 
         // restart
         self.sn_range_map = utils::RangeMap::new(100);
+        self.rtx_repaired_sns.fill(0);
         self.setup_rtp_stats(self.clock_rate);
 
         self.stream_generation = STREAM_GENERATION_COUNTER.inc();
@@ -843,8 +862,7 @@ impl BufferBase {
 
         self.start_key_frame_seeder();
 
-        // b.params.OnStreamRestartLocked: see the header
-        self.stream_restarted = true;
+        self.recreate_fec_decoder_locked();
 
         if is_detected {
             self.is_restart_pending = true;
@@ -1045,7 +1063,6 @@ impl Buffer {
             skipped_seqs,
             oob_sequence_number,
         );
-        lock.on_stream_restart_locked();
         // a restart in the call above happens before the packet is cached, so this is the generation of the packet
         let ext_sequence_number = res?;
         Ok((ext_sequence_number, lock.buffer_base.stream_generation))
@@ -1077,6 +1094,43 @@ impl BufferBase {
             }
         };
 
+        let sequence_number = rtp_packet.sequence_number;
+        let ext_sequence_number = self.handle_incoming_packet_without_fec_locked(
+            raw_pkt,
+            rtp_packet,
+            arrival_time,
+            is_buffered,
+            is_rtx,
+            skipped_seqs,
+            oob_sequence_number,
+        );
+        if self.fec_decoder.is_some()
+            && !self.is_rtx_repaired_sequence_number_locked(sequence_number)
+        {
+            // Media can complete a retained FEC window. Recover before callers
+            // generate feedback, using the publisher's sequence number because
+            // ingestion adjusts it when padding has been removed. A packet repaired
+            // from RTX is not the media FlexFEC protected, see markRTXRepairedLocked.
+            let mut media_packet = rtp_packet.clone();
+            media_packet.sequence_number = sequence_number;
+            self.feed_fec_locked(&media_packet, arrival_time);
+        }
+        ext_sequence_number
+    }
+
+    // handleIncomingPacketLocked ingests media without re-entering the decoder.
+    // Recovered packets use this path because DecodeFEC already chains recovery.
+    #[allow(clippy::too_many_arguments)]
+    fn handle_incoming_packet_without_fec_locked(
+        &mut self,
+        raw_pkt: &[u8],
+        rtp_packet: &mut rtp::Packet,
+        arrival_time: i64,
+        is_buffered: bool,
+        is_rtx: bool,
+        skipped_seqs: &[u16],
+        oob_sequence_number: u16,
+    ) -> Result<u64, Error> {
         self.process_audio_ssrc_level_header_extension(rtp_packet, arrival_time);
 
         if !skipped_seqs.is_empty() {
@@ -1154,6 +1208,9 @@ impl BufferBase {
                 return Err(Error::UnhandledReason(flow_state.unhandled_reason));
             }
         }
+
+        // `b.rtpStats.UpdateRepaired()` of a repair that filled a loss, for a publisher that
+        // negotiated FlexFEC: not here yet, see the header
 
         if self.shared.params.is_oob_sequence_number {
             self.update_oob_nack_state(oob_sequence_number, arrival_time, raw_pkt.len());
@@ -1292,6 +1349,244 @@ impl BufferBase {
         self.maybe_grow_bucket(arrival_time);
 
         Ok(ext_sequence_number)
+    }
+}
+
+impl Buffer {
+    // SetFlexFECEnabled: not here yet, see the header
+
+    // SetFECSSRC identifies the repair stream protecting this buffer. It can be
+    // called before or after Bind; decoding starts once FlexFEC is negotiated.
+    pub fn set_fec_ssrc(&self, ssrc: u32) {
+        let mut lock = self.lock.write();
+        let b = &mut lock.buffer_base;
+
+        b.fec_ssrc = ssrc;
+        b.maybe_create_fec_decoder_locked();
+    }
+}
+
+impl BufferBase {
+    // maybeCreateFECDecoderLocked creates the FEC decoder as soon as the repair
+    // stream SSRC is known and the buffer is bound with a negotiated flexfec
+    // payload type. Protected media is read from the primary RTP packet bucket.
+    fn maybe_create_fec_decoder_locked(&mut self) {
+        if self.fec_decoder.is_some()
+            || self.fec_ssrc == 0
+            || self.bucket.is_none()
+            || self.fec_payload_type == 0
+        {
+            return;
+        }
+
+        // b.getFECMediaPacketLocked is handed to the decoder with every call: see the header
+        self.fec_decoder = Some(flexfec::Decoder::new(
+            self.fec_ssrc,
+            self.ssrc(),
+            self.logger.clone(),
+        ));
+        debugw!(self.logger, "flexfec decoder created", "fecSSRC" => self.fec_ssrc, "mediaSSRC" => self.ssrc());
+    }
+
+    // recreateFECDecoderLocked drops FlexFEC state from the previous sequence
+    // space. Stream restart resyncs the packet bucket and sequence map, so repair
+    // packets retained by the old decoder would recover against the wrong media
+    // or be treated as duplicates of the new repair stream.
+    fn recreate_fec_decoder_locked(&mut self) {
+        if self.fec_decoder.is_none() {
+            return;
+        }
+
+        self.fec_decoder = None;
+        self.maybe_create_fec_decoder_locked();
+    }
+
+    fn get_fec_media_packet_locked(
+        &self,
+        sequence_number: u16,
+        dst: &mut [u8],
+    ) -> Result<usize, Error> {
+        let (Some(bucket), Some(_)) = (&self.bucket, &self.rtp_stats) else {
+            return Err(Error::FecMediaPacketNotFound);
+        };
+
+        // FlexFEC masks use the publisher's sequence-number space. BufferBase
+        // removes padding-only packets from the downstream space, so resolve the
+        // original extended sequence number and apply the same adjustment used
+        // when the packet was inserted into the bucket.
+        let Some((extended_sn, bucket_sn)) = self.bucket_sequence_number_locked(sequence_number)
+        else {
+            return Err(Error::FecMediaPacketNotFound);
+        };
+        if self.is_rtx_repaired_locked(extended_sn) {
+            return Err(Error::FecMediaPacketNotFound);
+        }
+
+        Ok(bucket.get_packet(dst, bucket_sn)?)
+    }
+
+    // bucketSequenceNumberLocked maps a sequence number of the publisher's space
+    // to its extended form and to the sequence number the packet has in the
+    // bucket, which leaves out removed padding-only packets.
+    //
+    // (extendedSN, bucketSN), or `None` where the original gives `ok == false`
+    fn bucket_sequence_number_locked(&self, sequence_number: u16) -> Option<(u64, u64)> {
+        // `|| b.snRangeMap == nil`: the map is never nil here
+        let extended_sn = self.publisher_ext_sequence_number_locked(sequence_number)?;
+
+        match self.sn_range_map.get_value(extended_sn) {
+            Ok(sequence_number_adjustment) if sequence_number_adjustment <= extended_sn => {
+                Some((extended_sn, extended_sn - sequence_number_adjustment))
+            }
+            _ => None,
+        }
+    }
+
+    // isPacketCachedLocked reports whether the bucket holds the packet with this
+    // sequence number of the publisher's space.
+    fn is_packet_cached_locked(&self, sequence_number: u16) -> bool {
+        let Some(bucket) = &self.bucket else {
+            return false;
+        };
+        let Some((_, bucket_sn)) = self.bucket_sequence_number_locked(sequence_number) else {
+            return false;
+        };
+        // an empty buffer only checks that the packet is there, without copying it
+        matches!(
+            bucket.get_packet(&mut [], bucket_sn),
+            Err(bucket::Error::BufferTooSmall)
+        )
+    }
+}
+
+impl Buffer {
+    // FECDecoderStats returns cumulative FlexFEC decode counters of the buffer.
+    pub fn fec_decoder_stats(&self) -> flexfec::DecoderStats {
+        let lock = self.lock.read();
+        let b = &lock.buffer_base;
+
+        let Some(fec_decoder) = &b.fec_decoder else {
+            return flexfec::DecoderStats::default();
+        };
+        fec_decoder.stats()
+    }
+
+    // HandleFECPacket decodes a packet from the coupled FlexFEC repair stream
+    // and injects recovered media into the regular packet pipeline. It reports
+    // whether the packet was passed to the decoder.
+    pub fn handle_fec_packet(&self, fec_pkt: &rtp::Packet, arrival_time: i64) -> bool {
+        let mut lock = self.lock.write();
+        let b = &mut lock.buffer_base;
+
+        b.handle_fec_packet_locked(fec_pkt, arrival_time)
+    }
+}
+
+impl BufferBase {
+    // HandleFECPacketLocked requires the buffer lock to be held. Recovery updates
+    // NACK state before callers generate feedback.
+    pub(super) fn handle_fec_packet_locked(
+        &mut self,
+        fec_pkt: &rtp::Packet,
+        arrival_time: i64,
+    ) -> bool {
+        if self.shared.is_closed.load() || self.bucket.is_none() {
+            return false;
+        }
+
+        if self.fec_payload_type == 0 || fec_pkt.payload_type != self.fec_payload_type {
+            debugw!(self.logger, "unexpected fec payload type", "expected" => self.fec_payload_type, "actual" => fec_pkt.payload_type);
+            return false;
+        }
+
+        if self.fec_decoder.is_none() {
+            // normally created when the pair is declared, fall back to the
+            // observed repair stream SSRC
+            self.fec_ssrc = fec_pkt.ssrc;
+            self.maybe_create_fec_decoder_locked();
+            if self.fec_decoder.is_none() {
+                infow!(self.logger, "flexfec decoder unavailable after creation attempt", "fecSSRC" => self.fec_ssrc, "mediaSSRC" => self.ssrc(), "payloadType" => self.fec_payload_type);
+                return false;
+            }
+        }
+
+        self.feed_fec_locked(fec_pkt, arrival_time);
+        true
+    }
+
+    // feedFECLocked runs a media or FEC packet through the FEC decoder and
+    // injects recovered packets into the packet pipeline. Must be called with the
+    // buffer lock held and a non-nil decoder.
+    fn feed_fec_locked(&mut self, pkt: &rtp::Packet, arrival_time: i64) {
+        // out of its field for the call, so that the lookup can read the base: see the header
+        let mut fec_decoder = self
+            .fec_decoder
+            .take()
+            .expect("the FEC decoder is there when it is fed");
+        let stats_before = fec_decoder.stats();
+        let recovered = fec_decoder.decode_fec(
+            pkt,
+            Some(&|sequence_number: u16, dst: &mut [u8]| {
+                Ok(self.get_fec_media_packet_locked(sequence_number, dst)?)
+            }),
+        );
+        let stats_after = fec_decoder.stats();
+        self.fec_decoder = Some(fec_decoder);
+
+        let fec_packets = stats_after
+            .fec_packets_received
+            .wrapping_sub(stats_before.fec_packets_received);
+        let fec_bytes = stats_after
+            .fec_bytes_received
+            .wrapping_sub(stats_before.fec_bytes_received);
+        let fec_packets_discarded = stats_after
+            .fec_packets_discarded
+            .wrapping_sub(stats_before.fec_packets_discarded);
+        let fec_packets_recovered = stats_after
+            .packets_recovered
+            .wrapping_sub(stats_before.packets_recovered);
+        if let Some(rtp_stats) = &self.rtp_stats {
+            rtp_stats.update_fec(
+                fec_packets,
+                fec_bytes,
+                fec_packets_discarded,
+                fec_packets_recovered,
+            );
+        }
+
+        prometheus::record_fec_upstream(
+            fec_packets as usize,
+            fec_packets_recovered as usize,
+            fec_packets_discarded as usize,
+            fec_bytes,
+        );
+
+        // b.fecPktBuf: see the header
+        let mut fec_pkt_buf = [0u8; bucket::RTP_MAX_PKT_SIZE];
+        for mut rp in recovered {
+            let n = match rp.marshal_to(&mut fec_pkt_buf) {
+                Ok(n) => n,
+                Err(err) => {
+                    warnw!(self.logger, "could not marshal fec recovered packet", err, "ssrc" => self.ssrc(), "sn" => rp.sequence_number);
+                    continue;
+                }
+            };
+
+            // recovered packets flow through the regular pipeline: they are
+            // forwarded downstream and stop NACKs for the lost sequence numbers.
+            // They do not re-enter the decoder because chained recovery already
+            // completed within DecodeFEC. RTCP is generated once by the caller
+            // after all recovered packets have updated NACK state.
+            let _ = self.handle_incoming_packet_without_fec_locked(
+                &fec_pkt_buf[..n],
+                &mut rp,
+                arrival_time,
+                false,
+                true,
+                &[],
+                0,
+            );
+        }
     }
 
     pub(super) fn update_nack_state(
@@ -2120,3 +2415,76 @@ const NO_BUCKET: &str =
     "a buffer that is handed packets was bound to audio or video: it has a bucket";
 
 // ---------------------------------------------------------------
+
+// minRTXRepairedHistory is the smallest RTX repair history, see
+// rtxRepairedHistorySize.
+const MIN_RTX_REPAIRED_HISTORY: usize = 512;
+
+impl BufferBase {
+    // rtxRepairedHistorySize covers at least the video packet cache, so that two
+    // repairs sharing a slot are rarely both cached. When they are, the earlier
+    // repair counts as unusable, see isRTXRepairedLocked.
+    pub(super) fn rtx_repaired_history_size(&self) -> usize {
+        MIN_RTX_REPAIRED_HISTORY.max(self.shared.params.max_video_pkts)
+    }
+
+    // markRTXRepairedLocked records that a packet was repaired from RTX. Its
+    // header comes from the RTX packet: libwebrtc adds a MID to retransmissions
+    // until the RTX SSRC is acknowledged and sets abs-send-time and transport-cc
+    // at send time, so it differs from the media FlexFEC protected. Like
+    // libwebrtc, such packets are not used to recover others, see
+    // isRTXRepairedLocked. Packets recovered by FEC are exact and are not marked.
+    //
+    // A retransmission of a packet that is already cached is not marked: the
+    // bucket rejects it as a duplicate and keeps the exact packet.
+    pub(super) fn mark_rtx_repaired_locked(&mut self, sequence_number: u16) {
+        let Some(ext_sn) = self.publisher_ext_sequence_number_locked(sequence_number) else {
+            return;
+        };
+        if self.is_packet_cached_locked(sequence_number) {
+            return;
+        }
+        if self.rtx_repaired_sns.is_empty() {
+            self.rtx_repaired_sns = vec![0; self.rtx_repaired_history_size()];
+        }
+        // keep the newest mark of a slot: a late retry of an older packet must not
+        // clear a newer repair, which isRTXRepairedLocked still has to exclude
+        let slot = (ext_sn % self.rtx_repaired_sns.len() as u64) as usize;
+        self.rtx_repaired_sns[slot] = self.rtx_repaired_sns[slot].max(ext_sn.wrapping_add(1));
+    }
+
+    // isRTXRepairedLocked reports whether the packet with the given extended
+    // sequence number of the publisher's space was repaired from RTX. A slot that
+    // a later repair reused no longer tells whether this packet was repaired as
+    // well, so it counts as repaired: a packet that cannot be used only costs a
+    // recovery, a repaired packet used to recover would corrupt it.
+    pub(super) fn is_rtx_repaired_locked(&self, extended_sn: u64) -> bool {
+        if self.rtx_repaired_sns.is_empty() {
+            return false;
+        }
+        let marked =
+            self.rtx_repaired_sns[(extended_sn % self.rtx_repaired_sns.len() as u64) as usize];
+        marked != 0 && marked >= extended_sn.wrapping_add(1)
+    }
+
+    // isRTXRepairedSequenceNumberLocked is isRTXRepairedLocked for a sequence
+    // number of the publisher's space.
+    fn is_rtx_repaired_sequence_number_locked(&self, sequence_number: u16) -> bool {
+        self.publisher_ext_sequence_number_locked(sequence_number)
+            .is_some_and(|ext_sn| self.is_rtx_repaired_locked(ext_sn))
+    }
+
+    // publisherExtSequenceNumberLocked extends a sequence number of the
+    // publisher's space relative to the highest one received.
+    pub(super) fn publisher_ext_sequence_number_locked(&self, sequence_number: u16) -> Option<u64> {
+        let rtp_stats = self.rtp_stats.as_ref()?;
+        let highest_sequence_number = rtp_stats.extended_highest_sequence_number();
+        let extended_sequence_number = (highest_sequence_number as i64).wrapping_add(
+            sequence_number.wrapping_sub(highest_sequence_number as u16) as i16 as i64,
+        );
+        if extended_sequence_number < 0 {
+            return None;
+        }
+        Some(extended_sequence_number as u64)
+    }
+}

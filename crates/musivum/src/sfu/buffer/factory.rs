@@ -111,13 +111,14 @@ pub struct Factory {
     this: Weak<Factory>,
     tracking_packets_video: usize,
     tracking_packets_audio: usize,
-    lock: RwLock<FactoryInner>,
+    // the maps are read by the tests of `buffer_test.rs` as well
+    pub(super) lock: RwLock<FactoryInner>,
 }
 
 // What the lock guards.
-struct FactoryInner {
-    rtp_buffers: HashMap<u32, Arc<Buffer>>,
-    rtcp_readers: HashMap<u32, Arc<RtcpReader>>,
+pub(super) struct FactoryInner {
+    pub(super) rtp_buffers: HashMap<u32, Arc<Buffer>>,
+    pub(super) rtcp_readers: HashMap<u32, Arc<RtcpReader>>,
     rtx_pair: HashMap<u32, u32>, // repair -> base
     fec_pair: HashMap<u32, u32>, // fec -> base
     overflowed: bool,

@@ -1,18 +1,18 @@
-// Ported from LiveKit, pkg/sfu/buffer/buffer_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/buffer_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the fields of the buffer that the tests reach into
 // are behind its lock, which the tests take; a `sync.WaitGroup` is the `WaitGroup` of this
 // file, which gives up after ten seconds instead of waiting forever; what a callback that
 // runs on another task finds wrong is collected and asserted by the test (a panic there
-// would not fail it); the goroutines of `TestGetPacketConcurrentWithWrite` are threads, as
-// they block; the two benchmarks (`BenchmarkMemcpu`, `BenchmarkExtPacketFactory`) are left
+// would not fail it); the goroutines of `TestGetPacketConcurrentWithWrite` and
+// `TestFactoryCombinedBudgetAndTerminalOverflow` are threads, as they block, and the wait of
+// the latter for its overflow callback gives up after ten seconds; the factory tests read
+// the factory's maps under its lock and close what is in them after letting go of it, and
+// the `Read` of a rejected buffer is not there (see the header of `factory.rs`); the two
+// benchmarks (`BenchmarkMemcpu`, `BenchmarkExtPacketFactory`) are left
 // out, and so is the assertion on allocations of `TestIngestNoAlloc`, whose one input buffer
 // that every write reuses cannot be made here: a write takes its bytes as `Bytes`. The
 // differential test at the end and the test of the two ways to wait for a packet are new.
-// Has upstream's fixes after v1.13.11: 4a2615f12 (livekit/livekit#5093), 9a2693259
-// (livekit/livekit#5114), 031e7bd61 (livekit/livekit#5192), 1d0bae0f7 (livekit/livekit#5213),
-// de817c7d5 (livekit/livekit#5235), d7177c0c2 (livekit/livekit#5322), 042900449
-// (livekit/livekit#5335).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -23,9 +23,13 @@ use parking_lot::{Condvar, Mutex};
 
 use super::super::dependencydescriptorparser::dependencydescriptorparser_test::new_l1t1_structure;
 use super::super::videolayer::{DEFAULT_MAX_LAYER_SPATIAL, INVALID_LAYER_SPATIAL};
+use super::super::{
+    BufferPacketType, Factory, FactoryOfBufferFactory, ReadWriteCloser, RtcpReader,
+};
 use super::*;
 use crate::go::atomic;
 use crate::go::time::Duration;
+use crate::limits;
 use crate::mediatransportutil::nack;
 use crate::protocol::codecs::mime;
 use crate::sfu::rtpextension::abscapturetime as act;
@@ -914,8 +918,6 @@ async fn test_send_pli_throttle() {
     {
         let mut lock = buff.lock.write();
         lock.buffer_base.restart_stream_locked("test", false);
-        // b.params.OnStreamRestartLocked, which `restartStreamLocked` calls upstream
-        lock.on_stream_restart_locked();
     }
     buff.send_pli(false);
     assert_eq!(3, plis.load());
@@ -1420,6 +1422,147 @@ fn test_bind_rejects_empty_negotiated_codecs() {
         )
     );
     assert!(b.lock.read().buffer_base.rtp_stats.is_none());
+}
+
+// `f.rtpBuffers` and `f.rtcpReaders` of the original, and every buffer and reader of the
+// factory, taken out of its maps (closing one takes the factory's lock)
+fn factory_maps(f: &Factory) -> (Vec<Arc<Buffer>>, Vec<Arc<RtcpReader>>) {
+    let inner = f.lock.read();
+    (
+        inner.rtp_buffers.values().cloned().collect(),
+        inner.rtcp_readers.values().cloned().collect(),
+    )
+}
+
+// require.Same for what `GetOrNew` gives
+fn same_read_write_closer(a: &ReadWriteCloser, b: &ReadWriteCloser) -> bool {
+    match (a, b) {
+        (ReadWriteCloser::Buffer(a), ReadWriteCloser::Buffer(b)) => Arc::ptr_eq(a, b),
+        (ReadWriteCloser::RtcpReader(a), ReadWriteCloser::RtcpReader(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_factory_bounds_rtp_and_rtcp_streams() {
+    for (name, packet_type) in [
+        ("RTP", BufferPacketType::Rtp),
+        ("RTCP", BufferPacketType::Rtcp),
+    ] {
+        let f = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+        let calls = Arc::new(atomic::Int32::new(0));
+        let (notified_tx, notified) = mpsc::sync_channel::<()>(2);
+        // Cleanup may re-enter the factory; callback execution must not hold its lock.
+        f.on_overflow({
+            let f = f.clone();
+            let calls = calls.clone();
+            let notified_tx = notified_tx.clone();
+            move || {
+                f.get_buffer_pair(0);
+                calls.add(1);
+                notified_tx.send(()).unwrap();
+            }
+        });
+        let existing = f.get_or_new(packet_type, 0);
+        for ssrc in 1..limits::MAX_MEDIA_BUFFERS as u32 {
+            f.get_or_new(packet_type, ssrc);
+        }
+        for ssrc in limits::MAX_MEDIA_BUFFERS as u32..limits::MAX_MEDIA_BUFFERS as u32 + 1000 {
+            let rejected = f.get_or_new(packet_type, ssrc);
+            assert_eq!(
+                Err(Error::ClosedPipe),
+                rejected.write(Bytes::from_static(&[1])),
+                "{name}"
+            );
+            // `rejected.Read(nil)` gives io.EOF: `ReadWriteCloser` has no `Read`, see the
+            // header of factory.rs
+            assert_eq!(Ok(()), rejected.close(), "{name}");
+        }
+        notified
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap_or_else(|_| panic!("{name}: overflow did not terminate owner"));
+        assert_eq!(1, calls.load(), "{name}");
+        let (rtp_buffers, rtcp_readers) = factory_maps(&f);
+        let want_rtp_buffers = if packet_type == BufferPacketType::Rtp {
+            limits::MAX_MEDIA_BUFFERS
+        } else {
+            0
+        };
+        assert_eq!(want_rtp_buffers, rtp_buffers.len(), "{name}");
+        assert_eq!(
+            limits::MAX_MEDIA_BUFFERS,
+            rtp_buffers.len() + rtcp_readers.len(),
+            "{name}"
+        );
+        assert!(
+            same_read_write_closer(&existing, &f.get_or_new(packet_type, 0)),
+            "{name}"
+        );
+        // A transport attaching after overflow is also notified.
+        f.on_overflow(move || {
+            notified_tx.send(()).unwrap();
+        });
+        notified
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap_or_else(|_| panic!("{name}: late owner was not terminated"));
+        for b in rtp_buffers {
+            assert_eq!(Ok(()), b.close(), "{name}");
+        }
+        for b in rtcp_readers {
+            assert_eq!(Ok(()), b.close(), "{name}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_factory_combined_budget_and_terminal_overflow() {
+    let f = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let mut existing = None;
+    for ssrc in 0..(limits::MAX_MEDIA_BUFFERS / 2) as u32 {
+        f.get_or_new(BufferPacketType::Rtp, ssrc);
+        existing = Some(f.get_or_new(BufferPacketType::Rtcp, ssrc));
+    }
+    // Concurrent creation cannot bypass the shared budget or multiply cleanup.
+    let calls = Arc::new(atomic::Int32::new(0));
+    let (done_tx, done) = mpsc::sync_channel::<()>(1);
+    f.on_overflow({
+        let calls = calls.clone();
+        move || {
+            calls.add(1);
+            done_tx.send(()).unwrap();
+        }
+    });
+    // the goroutines are threads, and the scope is the wait group
+    std::thread::scope(|s| {
+        for ssrc in 10000..10100u32 {
+            let f = &f;
+            s.spawn(move || {
+                f.get_or_new(BufferPacketType::Rtcp, ssrc);
+            });
+        }
+    });
+    // `<-done`, which gives up after ten seconds instead of waiting forever
+    done.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the overflow callback ran");
+    assert_eq!(1, calls.load());
+    let (rtp_buffers, rtcp_readers) = factory_maps(&f);
+    assert_eq!(
+        limits::MAX_MEDIA_BUFFERS,
+        rtp_buffers.len() + rtcp_readers.len()
+    );
+    assert_eq!(Ok(()), existing.expect("an RTCP reader").close());
+    assert_eq!(
+        Err(Error::ClosedPipe),
+        f.get_or_new(BufferPacketType::Rtcp, 50000)
+            .write(Bytes::new())
+    );
+    let (rtp_buffers, rtcp_readers) = factory_maps(&f);
+    for b in rtp_buffers {
+        assert_eq!(Ok(()), b.close());
+    }
+    for b in rtcp_readers {
+        assert_eq!(Ok(()), b.close());
+    }
 }
 
 #[test]

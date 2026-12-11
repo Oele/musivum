@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/buffer_fec_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/buffer_fec_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the fields of the buffer that the tests reach into
 // are behind its lock, which the tests take; `readExtSequenceNumbers` reads as a task does
@@ -7,11 +7,18 @@
 // give the original, is the crate `ring`'s; the FEC decoder is a value, so the assertion
 // that a restart makes another one (`require.NotSame`) is left to the counters that are
 // asserted after it; the media packets are those of the port's `rtptest`, whose sizes and
-// bytes are not the original's.
+// bytes are not the original's. A `BufferBase` is not made by itself here (see the header of
+// `buffer_base.rs`): the tests that make one make a `Buffer`, whose `bind` binds the base.
+// `prometheus.Init` has no counterpart (the counters need none), and `fecUpstreamCounters`
+// reads the counters of incoming FEC directly; as the tests of the crate run at the same
+// time and count into the same counters, what a test adds to them is asserted as a lower
+// bound. Not here yet, as they come with the downstream FlexFEC of livekit/livekit#5195:
+// `WithFlexFEC(true)` of the factories and `IsFlexFECEnabled` of the base (upstream FlexFEC
+// is always on here), `TestBufferReportsRepairedAsLostOnlyWithFlexFEC` and
+// `TestFactorySetFlexFECEnabled`, whose places are marked.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use parking_lot::Mutex;
@@ -21,7 +28,9 @@ use super::super::{BufferPacketType, FactoryOfBufferFactory};
 use super::buffer_test::vp8_codec;
 use super::*;
 use crate::go::time::Duration;
+use crate::protocol::utils::mono;
 use crate::sfu::testutils::rtptest;
+use crate::telemetry::prometheus;
 use crate::webrtc::interceptor::flexfec::FlexEncoder03;
 
 const FEC_TEST_MEDIA_SSRC: u32 = 0x11111111;
@@ -42,7 +51,7 @@ fn flex_fec_codec() -> webrtc::RtpCodecParameters {
 
 #[track_caller]
 fn bind_fec_test_buffer(buff: &Buffer) {
-    buff.lock.write().buffer_base.codec_type = webrtc::RtpCodecType::Video;
+    // prometheus.Init("test", livekit.NodeType_SERVER): see the header
     assert_eq!(
         Ok(()),
         buff.bind(
@@ -54,6 +63,29 @@ fn bind_fec_test_buffer(buff: &Buffer) {
             0,
         )
     );
+}
+
+// fecUpstreamCounters: the counters of incoming FEC, by "<name>/<type>". The original
+// gathers every type with the direction "incoming" of the two families; these are the types
+// that `RecordFECUpstream` counts.
+fn fec_upstream_counters() -> HashMap<&'static str, u64> {
+    let incoming = prometheus::Direction::Incoming.as_str();
+    let total = |kind| {
+        prometheus::PROM_FEC_PACKET_TOTAL
+            .with_label_values([incoming, kind])
+            .get()
+    };
+    HashMap::from([
+        ("livekit_fec_total/received", total("received")),
+        ("livekit_fec_total/recovered", total("recovered")),
+        ("livekit_fec_total/discarded", total("discarded")),
+        (
+            "livekit_fec_bytes/received",
+            prometheus::PROM_FEC_PACKET_BYTES
+                .with_label_values([incoming, "received"])
+                .get(),
+        ),
+    ])
 }
 
 #[track_caller]
@@ -193,17 +225,7 @@ async fn test_buffer_fec_recovers_dropped_packet() {
     factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
 
     bind_fec_test_buffer(&primary);
-
-    // (recoveredDelta, receivedDelta)
-    let deltas = Arc::new(Mutex::new((0usize, 0usize)));
-    primary.on_fec_recovery({
-        let deltas = deltas.clone();
-        move |received, recovered, _discarded, _bytes_received| {
-            let mut deltas = deltas.lock();
-            deltas.0 += recovered;
-            deltas.1 += received;
-        }
-    });
+    let metrics_before = fec_upstream_counters();
 
     let media =
         rtptest::generate_vp8_packets(100, 10, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
@@ -226,9 +248,6 @@ async fn test_buffer_fec_recovers_dropped_packet() {
     assert_eq!(fec_packets.len() as u64, stats.fec_packets_received);
     assert_eq!(1, stats.packets_recovered);
     assert_eq!(0, stats.fec_packets_discarded);
-    let (recovered_delta, received_delta) = *deltas.lock();
-    assert_eq!(1, recovered_delta);
-    assert_eq!(fec_packets.len(), received_delta);
 
     let mut fec_payload_bytes = 0;
     for pkt in &fec_packets {
@@ -239,6 +258,12 @@ async fn test_buffer_fec_recovers_dropped_packet() {
     assert_eq!(fec_payload_bytes as u64, rtp_stats.fec_bytes);
     assert_eq!(0, rtp_stats.fec_packets_discarded);
     assert_eq!(1, rtp_stats.fec_packets_recovered);
+    // assert.EqualValues of what the test adds: a lower bound, see the header
+    let metrics_after = fec_upstream_counters();
+    let added = |name| metrics_after[name] - metrics_before[name];
+    assert!(added("livekit_fec_total/received") >= fec_packets.len() as u64);
+    assert!(added("livekit_fec_total/recovered") >= 1);
+    assert!(added("livekit_fec_bytes/received") >= fec_payload_bytes as u64);
 
     // the 9 received packets flow through the ext packet pipeline, the
     // recovered one fills the bucket like an RTX repair
@@ -332,54 +357,117 @@ async fn test_buffer_fec_recovers_encrypted_payload() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_buffer_fec_recovery_callback_can_reenter_buffer() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
-
-    let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
-    let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
-    factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
-    bind_fec_test_buffer(&primary);
-
-    let (callback_done_tx, callback_done) = mpsc::sync_channel::<()>(1);
-    primary.on_fec_recovery({
-        let primary = Arc::downgrade(&primary);
-        move |_received, _recovered, _discarded, _bytes_received| {
-            if let Some(primary) = Weak::upgrade(&primary) {
-                primary.fec_decoder_stats();
-            }
-            callback_done_tx.send(()).unwrap();
-        }
-    });
-
-    let media =
-        rtptest::generate_vp8_packets(150, 5, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
-    for pkt in &media {
-        write_packet(&primary, pkt);
+async fn test_buffer_base_fec_recovery() {
+    struct Test {
+        name: &'static str,
+        pair_on_bind: bool,
+        late_media: bool,
+        late_rtx: bool,
+        parse_packet: bool,
     }
-    let fec_packets = FlexEncoder03::new(FEC_TEST_FEC_PT, FEC_TEST_FEC_SSRC).encode_fec(&media, 1);
-    assert!(!fec_packets.is_empty());
-
-    let raw_fec = fec_packets[0].marshal().unwrap();
-    let (write_done_tx, write_done) = mpsc::sync_channel::<Result<usize, Error>>(1);
-    std::thread::spawn({
-        let fec_buff = fec_buff.clone();
-        move || {
-            let res = fec_buff.write(Bytes::from(raw_fec));
-            write_done_tx.send(res).unwrap();
+    for test in [
+        Test {
+            name: "paired before bind",
+            pair_on_bind: true,
+            late_media: false,
+            late_rtx: false,
+            parse_packet: false,
+        },
+        Test {
+            name: "paired after bind",
+            pair_on_bind: false,
+            late_media: false,
+            late_rtx: false,
+            parse_packet: false,
+        },
+        Test {
+            name: "late media",
+            pair_on_bind: false,
+            late_media: true,
+            late_rtx: false,
+            parse_packet: true,
+        },
+        Test {
+            name: "late RTX",
+            pair_on_bind: false,
+            late_media: true,
+            late_rtx: true,
+            parse_packet: false,
+        },
+    ] {
+        let name = test.name;
+        // NewBufferBase(BufferBaseParams{SSRC: fecTestMediaSSRC, MaxVideoPkts: 500,
+        // MaxAudioPkts: 200, IsFlexFECEnabled: true}): see the header
+        let base = Buffer::new(FEC_TEST_MEDIA_SSRC, 500, 200);
+        if test.pair_on_bind {
+            base.set_fec_ssrc(FEC_TEST_FEC_SSRC);
+            assert!(base.lock.read().buffer_base.fec_decoder.is_none(), "{name}");
         }
-    });
+        bind_fec_test_buffer(&base);
+        if !test.pair_on_bind {
+            base.set_fec_ssrc(FEC_TEST_FEC_SSRC);
+        }
+        assert!(base.lock.read().buffer_base.fec_decoder.is_some(), "{name}");
 
-    assert!(
-        callback_done
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .is_ok(),
-        "FEC recovery callback deadlocked while re-entering the buffer"
-    );
+        let media =
+            rtptest::generate_vp8_packets(150, 5, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
+        let fec_packets =
+            FlexEncoder03::new(FEC_TEST_FEC_PT, FEC_TEST_FEC_SSRC).encode_fec(&media, 1);
+        assert_eq!(1, fec_packets.len(), "{name}");
 
-    let res = write_done
-        .recv_timeout(std::time::Duration::from_secs(1))
-        .expect("FEC packet write did not return after callback");
-    assert_eq!(Ok(0), res);
+        let ingest = |pkt: &rtp::Packet, is_rtx: bool| {
+            let raw = pkt.marshal().unwrap();
+            let mut parsed = pkt.clone();
+            let parsed = if test.parse_packet {
+                None
+            } else {
+                Some(&mut parsed)
+            };
+            let res =
+                base.handle_incoming_packet(&raw, parsed, mono::unix_nano(), false, is_rtx, &[], 0);
+            assert!(res.is_ok(), "{name}: {res:?}");
+        };
+        for (i, pkt) in media.iter().enumerate() {
+            if i != 2 && (i != 3 || !test.late_media) {
+                ingest(pkt, false);
+            }
+        }
+        base.handle_fec_packet(&fec_packets[0], mono::unix_nano());
+        if test.late_media {
+            assert_eq!(0, base.fec_decoder_stats().packets_recovered, "{name}");
+            ingest(&media[3], test.late_rtx);
+        }
+
+        let stats = base.get_stats().expect("statistics");
+        assert_eq!(1, stats.fec_packets, "{name}");
+        assert_eq!(
+            fec_packets[0].payload.len() as u64,
+            stats.fec_bytes,
+            "{name}"
+        );
+        assert_eq!(1, stats.fec_packets_recovered, "{name}");
+        assert_eq!(1, base.fec_decoder_stats().packets_recovered, "{name}");
+        assert!(base.get_nack_pairs().is_empty(), "{name}");
+
+        let mut raw = [0u8; 1500];
+        let n = base
+            .get_packet(&mut raw, media[2].sequence_number as u64)
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        let mut recovered = rtp::Packet::default();
+        recovered
+            .unmarshal(&Bytes::copy_from_slice(&raw[..n]))
+            .unwrap();
+        assert_eq!(media[2].header, recovered.header, "{name}");
+        assert_eq!(media[2].payload, recovered.payload, "{name}");
+        assert_eq!(
+            media.len(),
+            base.lock.read().buffer_base.ext_packets.len(),
+            "{name}"
+        );
+
+        // t.Cleanup(func() { base.CloseWithReason("test") })
+        let _ = base.close_with_reason("test");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -812,6 +900,9 @@ async fn test_buffer_fec_nack_not_sent_for_recovered_packet() {
     );
 }
 
+// TestBufferReportsRepairedAsLostOnlyWithFlexFEC of the original: not here yet, see the
+// header.
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_decoder_recreated_on_stream_restart() {
     let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
@@ -836,14 +927,14 @@ async fn test_buffer_fec_decoder_recreated_on_stream_restart() {
     assert_eq!(1, primary.fec_decoder_stats().packets_recovered);
 
     // decoderBefore := primary.fecDecoder
-    assert!(primary.lock.read().fec_decoder.is_some());
+    assert!(primary.lock.read().buffer_base.fec_decoder.is_some());
 
     // Receiver restart and detected discontinuity both land here.
     primary.restart_stream("test");
 
     // decoderAfter := primary.fecDecoder; require.NotSame(t, decoderBefore, decoderAfter):
     // the decoder is a value here, that it is a new one shows in its counters
-    assert!(primary.lock.read().fec_decoder.is_some());
+    assert!(primary.lock.read().buffer_base.fec_decoder.is_some());
     let stats = primary.fec_decoder_stats();
     assert_eq!(0, stats.fec_packets_received);
     assert_eq!(0, stats.packets_recovered);
@@ -882,3 +973,243 @@ async fn test_buffer_fec_decoder_recreated_on_stream_restart() {
         media2[0].sequence_number,
     );
 }
+
+// TestBufferFECIgnoresRTXRepairedPackets checks that a packet repaired from
+// RTX is not used to recover other packets. Its header comes from the RTX
+// packet, so header extensions such as abs-send-time differ from the media
+// the publisher protected, and using it would corrupt the recovered packet.
+// rtxFECTest is a media buffer with RTX and FlexFEC, and ten media packets
+// that one repair packet protects.
+struct RtxFecTest {
+    primary: Arc<Buffer>,
+    fec_buff: Arc<Buffer>,
+    rtx_buff: Arc<Buffer>,
+    media: Vec<rtp::Packet>,
+    repair: rtp::Packet,
+}
+
+fn new_rtx_fec_test() -> RtxFecTest {
+    let rtx_codec = webrtc::RtpCodecParameters {
+        rtp_codec_capability: webrtc::RtpCodecCapability {
+            mime_type: webrtc::MIME_TYPE_RTX.to_string(),
+            clock_rate: 90000,
+            sdp_fmtp_line: "apt=96".to_string(),
+            ..Default::default()
+        },
+        payload_type: RTX_FEC_TEST_PT,
+    };
+
+    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let mut r = RtxFecTest {
+        primary: new_buffer(&factory, FEC_TEST_MEDIA_SSRC),
+        fec_buff: new_buffer(&factory, FEC_TEST_FEC_SSRC),
+        rtx_buff: new_buffer(&factory, RTX_FEC_TEST_SSRC),
+        media: Vec::new(),
+        repair: rtp::Packet::default(),
+    };
+    factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
+    factory.set_rtx_pair(RTX_FEC_TEST_SSRC, FEC_TEST_MEDIA_SSRC, "");
+
+    r.primary.lock.write().buffer_base.codec_type = webrtc::RtpCodecType::Video;
+    // BufferBase records FEC metrics while decoding
+    // (prometheus.Init: see the header)
+    assert_eq!(
+        Ok(()),
+        r.primary.bind(
+            webrtc::RtpParameters {
+                codecs: vec![vp8_codec(), rtx_codec, flex_fec_codec()],
+                ..Default::default()
+            },
+            &vp8_codec().rtp_codec_capability,
+            0,
+        )
+    );
+
+    r.media = rtptest::generate_vp8_packets(100, 10, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
+    for (i, pkt) in r.media.iter_mut().enumerate() {
+        pkt.header
+            .set_extension(RTX_FEC_TEST_ABS_EXT_ID, Bytes::from(vec![0, 0, i as u8]))
+            .unwrap();
+    }
+    // one repair packet covers every media packet
+    let mut encoder = FlexEncoder03::new(FEC_TEST_FEC_PT, FEC_TEST_FEC_SSRC);
+    let mut fec_packets = encoder.encode_fec(&r.media, 1);
+    assert_eq!(1, fec_packets.len());
+    r.repair = fec_packets.remove(0);
+    r
+}
+
+impl RtxFecTest {
+    // retransmit sends media packet i on RTX, with a new send time as libwebrtc does.
+    #[track_caller]
+    fn retransmit(&self, i: usize) {
+        let mut retransmitted = self.media[i].clone();
+        retransmitted.ssrc = RTX_FEC_TEST_SSRC;
+        retransmitted.payload_type = RTX_FEC_TEST_PT;
+        retransmitted.sequence_number = 500 + i as u16;
+        retransmitted
+            .header
+            .set_extension(
+                RTX_FEC_TEST_ABS_EXT_ID,
+                Bytes::from_static(&[0xff, 0xff, 0xff]),
+            )
+            .unwrap();
+        let mut payload = self.media[i].sequence_number.to_be_bytes().to_vec();
+        payload.extend_from_slice(&self.media[i].payload);
+        retransmitted.payload = Bytes::from(payload);
+        write_packet(&self.rtx_buff, &retransmitted);
+    }
+}
+
+const RTX_FEC_TEST_SSRC: u32 = 0x33333333;
+const RTX_FEC_TEST_PT: u8 = 97;
+const RTX_FEC_TEST_ABS_EXT_ID: u8 = 2;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_fec_ignores_rtx_repaired_packets() {
+    let r = new_rtx_fec_test();
+
+    const LOST_IDX: usize = 3;
+    const RETRANSMITTED_IDX: usize = 6;
+    for (i, pkt) in r.media.iter().enumerate() {
+        if i != LOST_IDX && i != RETRANSMITTED_IDX {
+            write_packet(&r.primary, pkt);
+        }
+    }
+    r.retransmit(RETRANSMITTED_IDX);
+    write_packet(&r.fec_buff, &r.repair);
+
+    // with the retransmitted packet unusable, two protected packets are
+    // missing, which a single repair cannot recover
+    assert_eq!(0, r.primary.fec_decoder_stats().packets_recovered);
+
+    // the retransmission is still forwarded
+    let ext_sn_by_sn = read_ext_sequence_numbers(&r.primary, r.media.len() - 1).await;
+    assert!(
+        ext_sn_by_sn.contains_key(&r.media[RETRANSMITTED_IDX].sequence_number),
+        "retransmitted packet not forwarded"
+    );
+}
+
+// A retransmission of a packet that already arrived, e. g. after a NACK for a
+// late packet, leaves the cached packet usable for recovery.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_fec_uses_packets_retransmitted_after_arrival() {
+    let r = new_rtx_fec_test();
+
+    const LOST_IDX: usize = 3;
+    const RETRANSMITTED_IDX: usize = 6;
+    for (i, pkt) in r.media.iter().enumerate() {
+        if i != LOST_IDX {
+            write_packet(&r.primary, pkt);
+        }
+    }
+    r.retransmit(RETRANSMITTED_IDX);
+    write_packet(&r.fec_buff, &r.repair);
+
+    // require: without the recovery, reading every packet below would block
+    assert_eq!(1, r.primary.fec_decoder_stats().packets_recovered);
+    let ext_sn_by_sn = read_ext_sequence_numbers(&r.primary, r.media.len()).await;
+    require_recovered_in_bucket(
+        &r.primary,
+        &r.media[LOST_IDX],
+        &ext_sn_by_sn,
+        r.media[0].sequence_number,
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_base_rtx_repaired_history() {
+    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let buff = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
+    bind_fec_test_buffer(&buff);
+
+    // packet 1 is lost
+    let media =
+        rtptest::generate_vp8_packets(100, 3, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
+    for (i, pkt) in media.iter().enumerate() {
+        if i != 1 {
+            write_packet(&buff, pkt);
+        }
+    }
+
+    let mut lock = buff.lock.write();
+    let b = &mut lock.buffer_base;
+
+    let lost_sn = b
+        .publisher_ext_sequence_number_locked(media[1].sequence_number)
+        .expect("ok");
+    let cached_sn = b
+        .publisher_ext_sequence_number_locked(media[2].sequence_number)
+        .expect("ok");
+
+    // a retransmission of a cached packet is a duplicate, the cached packet stays usable
+    b.mark_rtx_repaired_locked(media[2].sequence_number);
+    assert!(!b.is_rtx_repaired_locked(cached_sn));
+
+    b.mark_rtx_repaired_locked(media[1].sequence_number);
+    assert!(b.is_rtx_repaired_locked(lost_sn));
+    assert!(!b.is_rtx_repaired_locked(cached_sn));
+
+    // the history covers at least the video packet cache
+    let size = b.rtx_repaired_sns.len() as u64;
+    assert!(size >= 500);
+    // a later sequence number sharing the slot is not mistaken for the repair
+    assert!(!b.is_rtx_repaired_locked(lost_sn + size));
+
+    // a later repair sharing the slot hides whether the earlier packet was
+    // repaired, so the earlier one stays unusable
+    b.mark_rtx_repaired_locked(media[1].sequence_number.wrapping_add(size as u16));
+    assert!(b.is_rtx_repaired_locked(lost_sn + size));
+    assert!(b.is_rtx_repaired_locked(lost_sn));
+
+    // a stream restart starts a new sequence number space
+    b.restart_stream_locked("test", false);
+    assert!(!b.is_rtx_repaired_locked(lost_sn));
+    assert!(!b.is_rtx_repaired_locked(lost_sn + size));
+}
+
+// TestBufferBaseRTXRepairedHistoryLateOlderRepair checks that a late
+// retransmission of an older packet does not clear the mark of a newer repair
+// sharing its slot. The newer repair carries the RTX header and must stay
+// excluded from FlexFEC recovery.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_base_rtx_repaired_history_late_older_repair() {
+    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let buff = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
+    bind_fec_test_buffer(&buff);
+
+    // packet 1 is lost
+    let media =
+        rtptest::generate_vp8_packets(100, 3, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
+    for (i, pkt) in media.iter().enumerate() {
+        if i != 1 {
+            write_packet(&buff, pkt);
+        }
+    }
+
+    let mut lock = buff.lock.write();
+    let b = &mut lock.buffer_base;
+
+    let older_sn = b
+        .publisher_ext_sequence_number_locked(media[1].sequence_number)
+        .expect("ok");
+
+    b.rtx_repaired_sns = vec![0; b.rtx_repaired_history_size()];
+    let size = b.rtx_repaired_sns.len() as u64;
+    let newer_sn = older_sn + size;
+
+    // the newer repair is marked first, then a late retry of the older packet,
+    // which is not cached, arrives for the same slot
+    b.mark_rtx_repaired_locked(media[1].sequence_number.wrapping_add(size as u16));
+    assert!(b.is_rtx_repaired_locked(newer_sn));
+    b.mark_rtx_repaired_locked(media[1].sequence_number);
+
+    assert!(
+        b.is_rtx_repaired_locked(newer_sn),
+        "newer repair must stay excluded"
+    );
+    assert!(b.is_rtx_repaired_locked(older_sn));
+}
+
+// TestFactorySetFlexFECEnabled of the original: not here yet, see the header.
