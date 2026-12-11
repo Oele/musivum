@@ -56,7 +56,7 @@ fn assert_send_sync<T: Send + Sync>() {}
 // The upstream interfaces `TrackReceiver` and `TrackSender`, and what upstream's tests do
 // with their fakes
 //
-// Ported from LiveKit, pkg/sfu/interfaces.go at v1.13.11 (the interfaces `TrackReceiver` and
+// Ported from LiveKit, pkg/sfu/interfaces.go at v1.14.0 (the interfaces `TrackReceiver` and
 // `TrackSender`).
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for this test only: the traits of the port are written
@@ -81,7 +81,14 @@ mod interfaces {
         fn header_extensions(&self) -> Vec<RtpHeaderExtensionParameter>;
         fn is_closed(&self) -> bool;
 
-        fn read_rtp(&self, buf: &mut [u8], layer: u8, esn: u64) -> Result<usize, Error>;
+        // ReadRTP reads only from the stream generation of the forwarded packet.
+        fn read_rtp(
+            &self,
+            buf: &mut [u8],
+            layer: u8,
+            esn: u64,
+            stream_generation: u64,
+        ) -> Result<usize, Error>;
         fn get_layered_bitrate(&self) -> (Vec<i32>, Bitrates);
 
         fn get_audio_level(&self) -> (f64, bool);
@@ -152,7 +159,7 @@ mod interfaces {
 
 use interfaces::{FakeTrackReceiver, FakeTrackSender, TrackReceiver, TrackSender};
 
-// Ported from LiveKit, pkg/sfu/downtrack_downstream_integration_test.go at v1.13.11: the
+// Ported from LiveKit, pkg/sfu/downtrack_downstream_integration_test.go at v1.14.0: the
 // helper `newFakeTrackReceiver` and the lines of the tests that configure and question the
 // fake receiver. The down track they are about is not ported yet, so what stands between the
 // lines here is the least that makes the fake do something.
@@ -230,8 +237,14 @@ fn a_fake_track_receiver_as_upstream_configures_it() {
     );
     // Every read ends, however often it is tried.
     let mut buf = [0u8; 1500];
-    assert!(matches!(receiver.read_rtp(&mut buf, 0, 1), Err(Error::Eof)));
-    assert!(matches!(receiver.read_rtp(&mut buf, 0, 2), Err(Error::Eof)));
+    assert!(matches!(
+        receiver.read_rtp(&mut buf, 0, 1, 0),
+        Err(Error::Eof)
+    ));
+    assert!(matches!(
+        receiver.read_rtp(&mut buf, 0, 2, 0),
+        Err(Error::Eof)
+    ));
     // The readiness callback is called at once.
     let ready = Arc::new(AtomicUsize::new(0));
     let counter = ready.clone();
@@ -255,17 +268,17 @@ fn a_fake_track_receiver_as_upstream_configures_it() {
 
     // every NACKed packet is read back from the receiver as this source packet
     let source: Vec<u8> = (0..600).map(|i| (7 + i) as u8).collect();
-    // r.ReadRTPCalls(func(buf []byte, _ uint8, _ uint64) (int, error) {
+    // r.ReadRTPCalls(func(buf []byte, _ uint8, _ uint64, _ uint64) (int, error) {
     //     return copy(buf, source), nil
     // })
     let packet = source.clone();
-    r.read_rtp_calls(move |buf, _, _| {
+    r.read_rtp_calls(move |buf, _, _, _| {
         let n = packet.len().min(buf.len());
         buf[..n].copy_from_slice(&packet[..n]);
         Ok(n)
     });
     for esn in 30000..30003 {
-        let n = receiver.read_rtp(&mut buf, 0, esn).unwrap();
+        let n = receiver.read_rtp(&mut buf, 0, esn, 1).unwrap();
         assert_eq!(&buf[..n], &source[..]);
     }
     // require.Equal(t, 3, dh.receiver.ReadRTPCallCount(), "a capped retransmission must not read the publisher's buffer")
@@ -274,8 +287,8 @@ fn a_fake_track_receiver_as_upstream_configures_it() {
         r.read_rtp_call_count(),
         "the two reads that ended and the three that were stubbed"
     );
-    // The buffer is not recorded, the layer and the sequence number are.
-    assert_eq!(r.read_rtp_args_for_call(4), (NotRecorded, 0, 30002));
+    // The buffer is not recorded, the layer, the sequence number and the generation are.
+    assert_eq!(r.read_rtp_args_for_call(4), (NotRecorded, 0, 30002, 1));
 
     // var brs Bitrates
     // brs[0][0] = 100_000
@@ -293,7 +306,7 @@ fn a_fake_track_receiver_as_upstream_configures_it() {
     assert_eq!(r.send_pli_args_for_call(0), (0, false));
 }
 
-// Ported from LiveKit, pkg/sfu/utils/downtrackspreader_test.go at v1.13.11
+// Ported from LiveKit, pkg/sfu/utils/downtrackspreader_test.go at v1.14.0
 // (`TestBroadcastRTP`, `TestBroadcastRTPEmpty`).
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, with a `FakeTrackSender` where the original has a
@@ -1176,7 +1189,7 @@ fn several_faked_supertraits_and_one_that_is_implemented_by_hand() {
 // The form the library uses: behind `cfg_attr`, on traits with the types of the port
 //
 // The two traits are those of `sfu/bwe/bwe.rs`, copied: that file is ported from LiveKit,
-// pkg/sfu/bwe/bwe.go at v1.13.11. Copyright 2023 LiveKit, Inc. Licensed under the Apache
+// pkg/sfu/bwe/bwe.go at v1.14.0. Copyright 2023 LiveKit, Inc. Licensed under the Apache
 // License, Version 2.0.
 
 mod estimator {
