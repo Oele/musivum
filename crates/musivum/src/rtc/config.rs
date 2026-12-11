@@ -1,16 +1,17 @@
-// Ported from LiveKit, pkg/rtc/config.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/config.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, against musivum's connection layer
 // (`crate::webrtc::peerconnection`) where the original is written against pion.
 // - `NewWebRTCConfig` is `WebRtcConfig::new`. It returns the error of `rtcconfig`, the only
 //   one there is to return (`rtc::Error` cannot hold it: that one is `Clone` and `Eq`).
 // - The embedded `rtcconfig.WebRTCConfig` is the field `web_rtc_config`. Its `SettingEngine`
-//   is data here (`rtcconfig::SettingEngineConfig`), which has no field for the two settings
-//   this file makes on pion's engine. `SetAnsweringDTLSRole` is the field
-//   `answering_dtls_role` of `WebRtcConfig`: whoever makes the layer's engine for a
-//   connection (`web_rtc_config.setting_engine.build()`) puts it into that engine's field
-//   of the same name. `DisableActiveTCP` has no counterpart: the layer has no ICE over TCP
-//   (a comment stands at its place).
+//   is data here (`rtcconfig::SettingEngineConfig`), which has no field for pion's answering
+//   DTLS role: that is the field `answering_dtls_role` of `WebRtcConfig`, which whoever makes
+//   the layer's engine for a connection (`web_rtc_config.setting_engine.build()`) puts into
+//   that engine's field of the same name. Since livekit/livekit#5077 this file sets no role
+//   (it stays `Unspecified`, as pion's engine is left; the transport picks the role per
+//   client). `DisableActiveTCP` has no counterpart: the layer has no ICE over TCP (a comment
+//   stands at its place).
 // - `SetBufferFactory` keeps the factory and sets no `SettingEngine.BufferFactory`: in the
 //   layer the received packets of a connection come out at its `PacketSink`
 //   (`sfu::interceptor::BufferFactorySink`, which is made from the factory when the
@@ -19,6 +20,9 @@
 // - The sizes of `ReceiverConfig`, `int`s that count packets, are `usize`.
 // - A feedback of the tables is written with `rtcp_feedback(type, parameter)`, where the
 //   original has a struct literal.
+// - Left out for now: downstream FlexFEC (livekit/livekit#5195), which another step takes
+//   across all files: `SetFlexFEC`, `FlexFEC`, the FlexFEC of the subscriber's direction
+//   (`getSubscriberConfig`'s parameter) and what `SetBufferFactory` tells the factory.
 // - The tests at the end are new: the original has none.
 
 use std::sync::Arc;
@@ -47,9 +51,9 @@ pub struct WebRtcConfig {
 
     flex_fec: config::FlexFecConfig,
 
-    /// `SettingEngine.SetAnsweringDTLSRole` of the original, which `new` sets to the
-    /// server's role for a node that is ICE lite; `Unspecified` where it is not set. It
-    /// goes into the engine a connection is made from: see the header.
+    /// The answering DTLS role of the original's `SettingEngine`, which this file no longer
+    /// sets: `Unspecified`. It goes into the engine a connection is made from: see the
+    /// header.
     pub answering_dtls_role: DtlsRole,
 }
 
@@ -96,11 +100,6 @@ impl WebRtcConfig {
         // (`webRTCConfig.SettingEngine.DisableActiveTCP(true)`: the layer's `active_tcp` is off
         // unless set, so there is nothing to do)
 
-        let mut answering_dtls_role = DtlsRole::Unspecified;
-        if rtc_conf.rtc_config.use_ice_lite {
-            answering_dtls_role = DtlsRole::Server;
-        }
-
         // the original changes its copy of the configuration
         let mut packet_buffer_size = rtc_conf.packet_buffer_size;
         let mut packet_buffer_size_video = rtc_conf.packet_buffer_size_video;
@@ -131,8 +130,12 @@ impl WebRtcConfig {
             publisher: get_publisher_config(false, flex_fec),
             subscriber: subscriber_config,
             flex_fec,
-            answering_dtls_role,
+            answering_dtls_role: DtlsRole::Unspecified,
         })
+    }
+
+    pub fn disable_ice_lite(&mut self) {
+        self.web_rtc_config.setting_engine.lite = false;
     }
 
     pub fn update_publisher_config(&mut self, consolidated: bool) {
@@ -352,7 +355,7 @@ mod tests {
     // estimator switched on, are what the original gives: a Go test laid over `pkg/rtc` at
     // v1.13.11 (`go test -overlay`) printed them from `NewWebRTCConfig`, and what
     // `UpdatePublisherConfig`, `UpdateSubscriberConfig` and the packet buffer sizes give
-    // with them.
+    // with them. v1.14.0 changes none of them (but for downstream FlexFEC, not taken).
     #[test]
     fn the_tables_of_both_directions_are_those_of_the_original() {
         // the default configuration: the receiver-side estimator (REMB)
@@ -495,6 +498,7 @@ mod tests {
     }
 
     // New for musivum: what this file sets on pion's engine upstream, and the factory.
+    // Since livekit/livekit#5077 an ICE lite node's configuration sets no answering DTLS role.
     #[test]
     fn the_settings_of_the_engine_and_the_buffer_factory_are_kept() {
         let mut conf = new_config();
@@ -510,11 +514,16 @@ mod tests {
         assert!(Arc::ptr_eq(&factory, copy.buffer_factory.as_ref().unwrap()));
 
         conf.rtc.rtc_config.use_ice_lite = true;
-        let c = WebRtcConfig::new(&conf).unwrap();
-        assert_eq!(DtlsRole::Server, c.answering_dtls_role);
+        let mut c = WebRtcConfig::new(&conf).unwrap();
+        assert_eq!(DtlsRole::Unspecified, c.answering_dtls_role);
         assert!(c.web_rtc_config.setting_engine.lite);
         let mut engine = c.web_rtc_config.setting_engine.build();
         engine.answering_dtls_role = c.answering_dtls_role;
         assert!(engine.lite);
+
+        // a participant that asks for full ICE (`DisableICELite`)
+        c.disable_ice_lite();
+        assert!(!c.web_rtc_config.setting_engine.lite);
+        assert!(!c.web_rtc_config.setting_engine.build().lite);
     }
 }
