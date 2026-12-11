@@ -1,9 +1,10 @@
-// Ported from LiveKit, pkg/service/auth_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/auth_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The fake key provider of the original (`authfakes`,
 // not ported) is `AnyKeyProvider` below, which gives the secret for every key as the fake
 // is told to; the handler after the middleware is what follows an `Ok`. The test at the end
-// is new.
+// is new. `TestWorkerTokenCannotComeFromRoom` is not here: it tests
+// `EnsureAgentWorkerPermission`, which is not ported (agents are left out).
 
 use std::sync::Arc;
 
@@ -34,7 +35,7 @@ fn test_auth_middleware() {
     let secret = "somesecretencodedinbase62extendto32bytes";
     let provider = Arc::new(AnyKeyProvider(secret.to_string()));
 
-    let m = ApiKeyAuthMiddleware::new(provider);
+    let m = ApiKeyAuthMiddleware::new(provider, None);
     // the handler: the grants the request carries, and 200
     let handler = |r: &Parts| get_grants(&r.extensions).cloned();
 
@@ -92,7 +93,7 @@ fn test_auth_middleware() {
 fn test_auth_middleware_answers() {
     let secret = "somesecretencodedinbase62extendto32bytes";
     let provider = Arc::new(crate::protocol::auth::SimpleKeyProvider::new("key", secret));
-    let m = ApiKeyAuthMiddleware::new(provider);
+    let m = ApiKeyAuthMiddleware::new(provider, None);
 
     let tok = AccessToken::new("key", secret)
         .set_identity("alice")

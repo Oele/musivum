@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/auth.go at v1.13.11.
+// Ported from LiveKit, pkg/service/auth.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for any HTTP server: a request is the `http` crate's
 // `request::Parts`, and what the original keeps in a request's `context.Context` (the
@@ -8,16 +8,21 @@
 // headers it sets on the response go into the response headers it is handed. The checks
 // (`EnsureJoinPermission` and the others) take the grants where the original takes the
 // context they are in. Not here: `EnsureIngressAdminPermission`, `EnsureSIPAdminPermission`
-// and `EnsureSIPCallPermission` (ingress and SIP are left out), and `twirpAuthError` (no
-// Twirp). The errors of the file are in errors.rs.
+// and `EnsureSIPCallPermission` (ingress and SIP are left out), `EnsureAgentWorkerPermission`
+// (of livekit/livekit#5335, for agents, which are left out), and `twirpAuthError` (no Twirp).
+// The errors of the file are in errors.rs. The token revocation store is an `Option` (nil
+// upstream when revocation is off); `isTokenRevoked` takes the token's registered claims as
+// an `Option`, where the original takes a pointer that may be nil. Where the store cannot be
+// read, the answer's body is replaced, as the original writes its own after `handleError`.
 
 use std::sync::Arc;
 
 use http::request::Parts;
 use http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 
-use super::{Error, ErrorResponse, handle_error, query_value};
-use crate::go::time::Time;
+use super::{Error, ErrorResponse, TokenRevocationStore, handle_error, query_value};
+use crate::go::time::{self, Duration, Time};
+use crate::protocol::auth::jwt::RegisteredClaims;
 use crate::protocol::auth::{self, ClaimGrants, KeyProvider};
 use crate::protocol::livekit;
 
@@ -36,11 +41,18 @@ struct GrantsValue {
 // authentication middleware
 pub struct ApiKeyAuthMiddleware {
     provider: Arc<dyn KeyProvider>,
+    token_revocation_store: Option<Arc<dyn TokenRevocationStore>>,
 }
 
 impl ApiKeyAuthMiddleware {
-    pub fn new(provider: Arc<dyn KeyProvider>) -> ApiKeyAuthMiddleware {
-        ApiKeyAuthMiddleware { provider }
+    pub fn new(
+        provider: Arc<dyn KeyProvider>,
+        token_revocation_store: Option<Arc<dyn TokenRevocationStore>>,
+    ) -> ApiKeyAuthMiddleware {
+        ApiKeyAuthMiddleware {
+            provider,
+            token_revocation_store,
+        }
     }
 
     /// `ServeHTTP(w, r, next)`: Ok where the original calls `next` with the request, which
@@ -109,12 +121,68 @@ impl ApiKeyAuthMiddleware {
                 expires_at = Time::unix(exp.unix(), 0);
             }
 
+            if let Some(store) = &self.token_revocation_store
+                && !grants.identity.is_empty()
+                && let Some(video) = &grants.video
+                && !video.room.is_empty()
+            {
+                let (revoked, revoked_at) = match store.is_room_participant_revoked(
+                    &livekit::ParticipantIdentity::from(grants.identity.as_str()),
+                    &livekit::RoomName::from(video.room.as_str()),
+                ) {
+                    Ok(res) => res,
+                    Err(err) => {
+                        // the store error may carry internal addresses, only log it
+                        let mut res = handle_error(
+                            r,
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            &Error::CouldNotCheckTokenRevocation(err.to_string()),
+                            &[],
+                        );
+                        res.body = "could not check token revocation".to_string();
+                        return Err(res);
+                    }
+                };
+                if revoked
+                    && is_token_revoked(
+                        Some(&claims),
+                        revoked_at.expect("invalid memory address or nil pointer dereference"),
+                    )
+                {
+                    return Err(handle_error(
+                        r,
+                        StatusCode::UNAUTHORIZED,
+                        &Error::InvalidTokenRevoked,
+                        &[],
+                    ));
+                }
+            }
+
             // set grants in context
             with_grants_expiry(&mut r.extensions, Some(grants), v.api_key(), expires_at);
         }
 
         Ok(())
     }
+}
+
+// matches the leeway applied when validating tokens, to cover clock drift between the token issuer and the server
+pub(super) const TOKEN_REVOCATION_LEEWAY: Duration = time::MINUTE;
+
+// isTokenRevoked reports whether a token's nbf is earlier than the revocation cutoff, allowing for the leeway.
+// Without nbf, iat is used. A token without either cannot be placed in time and counts as revoked.
+fn is_token_revoked(claims: Option<&RegisteredClaims>, not_before: Time) -> bool {
+    let Some(claims) = claims else {
+        return true;
+    };
+    let Some(issued_at) = claims.not_before.or(claims.issued_at) else {
+        return true;
+    };
+    // `issuedAt.Add(tokenRevocationLeeway).Unix()`: a date is whole seconds
+    not_before.unix_secs()
+        > issued_at
+            .unix()
+            .saturating_add(TOKEN_REVOCATION_LEEWAY.0 / time::SECOND.0)
 }
 
 pub fn with_api_key(ctx: &mut Extensions, grants: Option<ClaimGrants>, api_key: &str) {

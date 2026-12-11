@@ -737,9 +737,13 @@ async fn a_reconnect_starts_a_session_for_the_participant() {
 #[tokio::test(flavor = "multi_thread")]
 async fn validate_answers_as_the_original() {
     let (svc, _server) = setup();
-    let mw = ApiKeyAuthMiddleware::new(Arc::new(FileBasedKeyProvider::new_from_map(
-        HashMap::from([(KEY.to_string(), SECRET.to_string())]),
-    )));
+    let mw = ApiKeyAuthMiddleware::new(
+        Arc::new(FileBasedKeyProvider::new_from_map(HashMap::from([(
+            KEY.to_string(),
+            SECRET.to_string(),
+        )]))),
+        None,
+    );
     let token = |room: &str, metadata: bool| {
         AccessToken::new(KEY, SECRET)
             .set_identity("alice")

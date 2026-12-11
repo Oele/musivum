@@ -843,7 +843,7 @@ pub fn new_http_handler(
         api_decode_guard(guard.clone(), r, next)
     }));
     if let Some(key_provider) = key_provider {
-        let auth_middleware = Arc::new(ApiKeyAuthMiddleware::new(key_provider));
+        let auth_middleware = Arc::new(ApiKeyAuthMiddleware::new(key_provider, None));
         api = api.layer(from_fn(move |r: Request, next: Next| {
             api_key_auth(auth_middleware.clone(), r, next)
         }));
