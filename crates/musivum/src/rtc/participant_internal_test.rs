@@ -55,10 +55,6 @@
 //   function per metric and labels that they read.
 // - TestICEConfigChangedReportsOnlyLearned changes the participant's params halfway, which
 //   cannot be done here: the second half has a participant of its own (said at the test).
-// - Not here yet, as what they test is not in this port yet (a comment stands at the place of
-//   each): TestCheckMetadataLimitsLKAttributes and the `lk.` parts of
-//   TestUpdateMetadataChecksMergedAttributes (`MaxLKAttributesSize`, livekit/livekit#5130,
-//   config.rs).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -1112,18 +1108,41 @@ async fn test_close_done() {
     first_close.join().unwrap();
 }
 
-// `TestCheckMetadataLimitsLKAttributes`: not here yet. It tests `errLKAttributesExceedsLimits`
-// and `LimitConfig.MaxLKAttributesSize` of livekit/livekit#5130, which config/config.rs does not
-// have yet (see the header of participant.rs).
+#[tokio::test(flavor = "multi_thread")]
+async fn test_check_metadata_limits_lk_attributes() {
+    let p = new_participant_for_test_with_opts(
+        "test",
+        Some(ParticipantOpts {
+            limit_config: config::LimitConfig {
+                max_attributes_size: 5,
+                max_lk_attributes_size: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    );
+
+    assert_eq!(
+        Ok(()),
+        p.check_metadata_limits("", "", &attributes(&[("k", "vvvv"), ("lk.k", "vvvvvv")]))
+    );
+
+    let err = p
+        .check_metadata_limits("", "", &attributes(&[("lk.k", "vvvvvvv")]))
+        .unwrap_err();
+    assert_eq!(signalling::Error::LkAttributesExceedsLimits, err);
+    assert!(err.is(&signalling::Error::AttributesExceedsLimits));
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_update_metadata_checks_merged_attributes() {
     let p = new_participant_for_test_with_opts(
         "test",
         Some(ParticipantOpts {
-            // `MaxLKAttributesSize: 10`: not here yet, as above
             limit_config: config::LimitConfig {
                 max_attributes_size: 5,
+                max_lk_attributes_size: 10,
                 ..Default::default()
             },
             ..Default::default()
@@ -1134,9 +1153,31 @@ async fn test_update_metadata_checks_merged_attributes() {
         ..Default::default()
     };
 
-    // Not here yet: the two parts on `lk.` attributes ("each update fits the lk. limit alone,
-    // but the stored total would not" and "replacing a key counts its new value only, and an
-    // empty value deletes the key"), which count against the limit of livekit/livekit#5130.
+    // each update fits the lk. limit alone, but the stored total would not
+    assert_eq!(
+        Ok(()),
+        p.update_metadata(&update(&[("lk.a", "vvvv")]), true)
+    );
+    let err = p.update_metadata(&update(&[("lk.b", "vvvv")]), true);
+    assert!(
+        matches!(&err, Err(Error::Signalling(e)) if e.is(&signalling::Error::AttributesExceedsLimits)),
+        "{err:?}"
+    );
+    assert_eq!(attributes(&[("lk.a", "vvvv")]), p.claim_grants().attributes);
+
+    // replacing a key counts its new value only, and an empty value deletes the key
+    assert_eq!(
+        Ok(()),
+        p.update_metadata(&update(&[("lk.a", "vvvvvv")]), true)
+    );
+    assert_eq!(
+        Ok(()),
+        p.update_metadata(&update(&[("lk.a", ""), ("lk.b", "vvvvvv")]), true)
+    );
+    assert_eq!(
+        attributes(&[("lk.b", "vvvvvv")]),
+        p.claim_grants().attributes
+    );
 
     // customer attributes accumulate against their own limit the same way
     assert_eq!(Ok(()), p.update_metadata(&update(&[("a", "vv")]), true));

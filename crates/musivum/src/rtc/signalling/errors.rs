@@ -2,7 +2,10 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors are one enum, the one of the package. Those
 // that are psrpc errors upstream say their code with `psrpc_code`, which the service's
-// `psrpc_error` takes (as Go's `errors.As` finds the psrpc error).
+// `psrpc_error` takes (as Go's `errors.As` finds the psrpc error). `LkAttributesExceedsLimits`
+// is participant.go's `errLKAttributesExceedsLimits`, which wraps `ErrAttributesExceedsLimits`
+// (`fmt.Errorf("%w: lk. attributes", ...)`): a variant of its own here, with the text and the
+// psrpc code of the wrapped error, which `is` takes for the one it wraps, as `errors.Is` does.
 
 use crate::routing::PsrpcErrorCode;
 
@@ -16,6 +19,9 @@ pub enum Error {
     MetadataExceedsLimits,
     #[error("attributes size exceeds limits")]
     AttributesExceedsLimits,
+    // participant.go: errLKAttributesExceedsLimits (see the header)
+    #[error("attributes size exceeds limits: lk. attributes")]
+    LkAttributesExceedsLimits,
     #[error("update own metadata not allowed")]
     UpdateOwnMetadataNotAllowed,
 }
@@ -27,9 +33,22 @@ impl Error {
         match self {
             Error::NameExceedsLimits
             | Error::MetadataExceedsLimits
-            | Error::AttributesExceedsLimits => Some(PsrpcErrorCode::InvalidArgument),
+            | Error::AttributesExceedsLimits
+            | Error::LkAttributesExceedsLimits => Some(PsrpcErrorCode::InvalidArgument),
             Error::InvalidMessageType | Error::UpdateOwnMetadataNotAllowed => None,
         }
+    }
+
+    /// Go's `errors.Is(err, target)`: the error is the target, or wraps it.
+    pub fn is(&self, target: &Error) -> bool {
+        self == target
+            || matches!(
+                (self, target),
+                (
+                    Error::LkAttributesExceedsLimits,
+                    Error::AttributesExceedsLimits
+                )
+            )
     }
 }
 
@@ -45,6 +64,7 @@ mod tests {
             Error::NameExceedsLimits,
             Error::MetadataExceedsLimits,
             Error::AttributesExceedsLimits,
+            Error::LkAttributesExceedsLimits,
         ] {
             assert_eq!(Some(PsrpcErrorCode::InvalidArgument), err.psrpc_code());
             // as the room manager returns it

@@ -1135,10 +1135,9 @@ impl RoomManager {
             },
             true,
         ) {
-            if matches!(
-                err,
-                rtc::Error::Signalling(rtc::signalling::Error::AttributesExceedsLimits)
-            ) {
+            if matches!(&err, rtc::Error::Signalling(e)
+                if e.is(&rtc::signalling::Error::AttributesExceedsLimits))
+            {
                 // the request passed the patch check, but the merged attributes exceed a limit
                 return Err(Error::Psrpc(routing::PsrpcError::new(
                     routing::PsrpcErrorCode::InvalidArgument,

@@ -90,8 +90,7 @@
 //   unsupported data packet is logged as `%T` writes it (`data_packet_payload_type`).
 // - Not here yet, as what they call is not in the files they live in here (a comment stands at
 //   the place of each): `EnableDTLSPQC` and `DisableNominationFollower` for the transport
-//   manager (livekit/livekit#5310, #5333), and `LimitConfig.CheckLKAttributesSize`
-//   and its error (livekit/livekit#5130). `SimulateICEFallback` asks whether the node has a
+//   manager (livekit/livekit#5310, #5333). `SimulateICEFallback` asks whether the node has a
 //   TCP listener where the original asks for the configuration's `TCPMuxListener`, as the
 //   transport manager does (`canUseICETCP`). The data track's name for
 //   its byte statistics (livekit/livekit#5313) is for LiveKit's observability, left out.
@@ -186,9 +185,8 @@ pub const PING_TIMEOUT_SECONDS: i32 = 15;
 // `ErrMoveOldClientVersion`, a `FailedPrecondition` of psrpc upstream, is
 // `Error::MoveOldClientVersion` (errors.rs).
 //
-// Not here yet: `errLKAttributesExceedsLimits` of livekit/livekit#5130, which only
-// `LimitConfig.CheckLKAttributesSize` gives and config/config.rs does not have yet (see
-// `check_metadata_limits`).
+// `errLKAttributesExceedsLimits`, which wraps `signalling.ErrAttributesExceedsLimits`, is
+// `signalling::Error::LkAttributesExceedsLimits` (signalling/errors.rs).
 
 // -------------------------------------------------
 
@@ -909,10 +907,13 @@ impl ParticipantImpl {
             return Err(signalling::Error::AttributesExceedsLimits);
         }
 
-        // Not here yet: `if !p.params.LimitConfig.CheckLKAttributesSize(attributes) { return
-        // errLKAttributesExceedsLimits }` of livekit/livekit#5130, and the case of
-        // `UpdateMetadata` for it ("exceeds lk. attributes size limit"): config/config.rs does
-        // not have the limit yet.
+        if !self
+            .params
+            .limit_config
+            .check_lk_attributes_size(attributes)
+        {
+            return Err(signalling::Error::LkAttributesExceedsLimits);
+        }
 
         Ok(())
     }
@@ -979,6 +980,12 @@ impl ParticipantImpl {
                     request_response.reason =
                         livekit::request_response::Reason::LimitExceeded as i32;
                     request_response.message = "exceeds attributes size limit".to_string();
+                }
+
+                signalling::Error::LkAttributesExceedsLimits => {
+                    request_response.reason =
+                        livekit::request_response::Reason::LimitExceeded as i32;
+                    request_response.message = "exceeds lk. attributes size limit".to_string();
                 }
                 _ => {}
             }
