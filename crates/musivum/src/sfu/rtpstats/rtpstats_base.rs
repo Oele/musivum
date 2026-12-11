@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_base.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_base.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `RtpStatsBase` is the state inside the lock of the
 // outer type (see `rtpstats_base_lite.rs`), with the `rtpStatsBaseLite` it embeds as the field
@@ -9,7 +9,13 @@
 // `WrappedRTCPSenderReportStateLogger` holds a copy of the state it wraps; a pointer that may
 // be nil is an `Option`, also in what the functions at the end take and give; an unset
 // `lastFir` or `lastKeyFrame` is the zero `Time`, which a protocol message carries as 1970
-// where the original's zero `time.Time` gives the year 1.
+// where the original's zero `time.Time` gives the year 1. `init`, with which upstream fills
+// the struct it embeds by value, is the constructor `new`. `rtpConverter`, held by value
+// upstream, is an `Option` set with the clock rate: what uses it without a clock rate panics,
+// as the original's zero converter does when it divides by zero. Downstream FlexFEC
+// (livekit/livekit#5195) is not taken yet: `packetsRepaired` of the snapshot and of the base
+// (in `seed`, `marshalLogObject` and `getSnapshot`) and the FEC counters it adds to `toProto`
+// are not here.
 
 use std::fmt;
 
@@ -171,16 +177,26 @@ pub fn rtcp_sender_report_propagation_delay(rsrs: &livekit::RtcpSenderReportStat
 pub(super) struct RtpStatsBase {
     pub(super) rtp_stats_base_lite: RtpStatsBaseLite,
 
+    // fields that every packet updates are together
     pub(super) rtp_converter: Option<RtpConverter>,
 
     pub(super) first_time: i64,
-    pub(super) first_time_adjustment: Duration,
     pub(super) highest_time: i64,
 
     pub(super) last_transit: u64,
     pub(super) last_jitter_ext_timestamp: u64,
 
     pub(super) header_bytes: u64,
+
+    pub(super) jitter: f64,
+    pub(super) max_jitter: f64,
+
+    pub(super) frames: u32,
+
+    pub(super) next_snapshot_id: u32,
+    pub(super) snapshots: Vec<Snapshot>,
+
+    pub(super) first_time_adjustment: Duration,
 
     pub(super) packets_duplicate: u64,
     pub(super) bytes_duplicate: u64,
@@ -195,11 +211,6 @@ pub(super) struct RtpStatsBase {
     pub(super) fec_packets_discarded: u64,
     pub(super) fec_packets_recovered: u64,
 
-    pub(super) frames: u32,
-
-    pub(super) jitter: f64,
-    pub(super) max_jitter: f64,
-
     pub(super) firs: u32,
     pub(super) last_fir: Time,
 
@@ -211,9 +222,6 @@ pub(super) struct RtpStatsBase {
 
     pub(super) sr_first: Option<livekit::RtcpSenderReportState>,
     pub(super) sr_newest: Option<livekit::RtcpSenderReportState>,
-
-    pub(super) next_snapshot_id: u32,
-    pub(super) snapshots: Vec<Snapshot>,
 }
 
 impl RtpStatsBase {
@@ -222,11 +230,16 @@ impl RtpStatsBase {
             rtp_stats_base_lite: RtpStatsBaseLite::new(params),
             rtp_converter: None,
             first_time: 0,
-            first_time_adjustment: Duration(0),
             highest_time: 0,
             last_transit: 0,
             last_jitter_ext_timestamp: 0,
             header_bytes: 0,
+            jitter: 0.0,
+            max_jitter: 0.0,
+            frames: 0,
+            next_snapshot_id: C_FIRST_SNAPSHOT_ID,
+            snapshots: vec![Snapshot::default(); 2],
+            first_time_adjustment: Duration(0),
             packets_duplicate: 0,
             bytes_duplicate: 0,
             header_bytes_duplicate: 0,
@@ -237,9 +250,6 @@ impl RtpStatsBase {
             fec_bytes: 0,
             fec_packets_discarded: 0,
             fec_packets_recovered: 0,
-            frames: 0,
-            jitter: 0.0,
-            max_jitter: 0.0,
             firs: 0,
             last_fir: Time::ZERO,
             key_frames: 0,
@@ -248,8 +258,6 @@ impl RtpStatsBase {
             max_rtt: 0,
             sr_first: None,
             sr_newest: None,
-            next_snapshot_id: C_FIRST_SNAPSHOT_ID,
-            snapshots: vec![Snapshot::default(); 2],
         }
     }
 
@@ -262,11 +270,11 @@ impl RtpStatsBase {
         self.rtp_stats_base_lite.set_clock_rate_locked(clock_rate);
     }
 
-    // `r.rtpConverter` where the original uses it without looking whether it is nil: it is
-    // set with the clock rate, and what is called without one panics as the original does.
+    // `r.rtpConverter`: it is set with the clock rate, and what is called without one panics,
+    // as the original's zero converter does when it divides by zero (see the header).
     pub(super) fn rtp_converter(&self) -> RtpConverter {
         self.rtp_converter
-            .expect("rtpConverter is nil: the clock rate is not set")
+            .expect("rtpConverter is not set: the clock rate is not set")
     }
 
     pub(super) fn seed(&mut self, from: &RtpStatsBase) -> bool {
@@ -874,11 +882,9 @@ impl RtpStatsBase {
         //          p1f1 -> p1f2 -> p2f1
         //       In this case, p2f1 (packet 2, frame 1) will still be used in jitter calculation
         //       although it is the second packet of a frame because of out-of-order receival.
-        if self.last_jitter_ext_timestamp != ets
-            && let Some(rtp_converter) = self.rtp_converter
-        {
+        if self.last_jitter_ext_timestamp != ets && self.rtp_stats_base_lite.clock_rate != 0 {
             let time_since_first = packet_time.wrapping_sub(self.first_time);
-            let packet_time_rtp = rtp_converter.to_rtp_ext(Duration(time_since_first));
+            let packet_time_rtp = self.rtp_converter().to_rtp_ext(Duration(time_since_first));
             let transit = packet_time_rtp.wrapping_sub(ets);
 
             if self.last_transit != 0 {
@@ -1327,7 +1333,7 @@ macro_rules! forward_rtp_stats_base {
                 fec_packets_discarded: u64,
                 fec_packets_recovered: u64,
             ) {
-                self.lock.write().$($rtp_stats_base).+.update_fec(
+                self.lock.lock().$($rtp_stats_base).+.update_fec(
                     fec_packets,
                     fec_bytes,
                     fec_packets_discarded,
@@ -1336,27 +1342,27 @@ macro_rules! forward_rtp_stats_base {
             }
 
             pub fn update_fir(&self, fir_count: u32) {
-                self.lock.write().$($rtp_stats_base).+.update_fir(fir_count)
+                self.lock.lock().$($rtp_stats_base).+.update_fir(fir_count)
             }
 
             pub fn update_fir_time(&self) {
-                self.lock.write().$($rtp_stats_base).+.update_fir_time()
+                self.lock.lock().$($rtp_stats_base).+.update_fir_time()
             }
 
             pub fn update_key_frame(&self, kf_count: u32) {
-                self.lock.write().$($rtp_stats_base).+.update_key_frame(kf_count)
+                self.lock.lock().$($rtp_stats_base).+.update_key_frame(kf_count)
             }
 
             pub fn key_frame(&self) -> (u32, $crate::go::time::Time) {
-                self.lock.read().$($rtp_stats_base).+.key_frame()
+                self.lock.lock().$($rtp_stats_base).+.key_frame()
             }
 
             pub fn update_rtt(&self, rtt: u32) {
-                self.lock.write().$($rtp_stats_base).+.update_rtt(rtt)
+                self.lock.lock().$($rtp_stats_base).+.update_rtt(rtt)
             }
 
             pub fn get_rtt(&self) -> u32 {
-                self.lock.read().$($rtp_stats_base).+.get_rtt()
+                self.lock.lock().$($rtp_stats_base).+.get_rtt()
             }
         }
     };

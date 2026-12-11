@@ -4,7 +4,7 @@
 //! and the snapshots that statistics and connection quality are computed from.
 //!
 //! How the types that embed each other upstream are laid out here: there is one lock per
-//! statistics object and it is the outer type's (`RtpStatsReceiver { lock: RwLock<...Inner> }`).
+//! statistics object and it is the outer type's (`RtpStatsReceiver { lock: Mutex<...Inner> }`).
 //! What the Go types embed is a field of that inner struct, named after its type
 //! (`rtp_stats_base`, and in it `rtp_stats_base_lite`), and is plain state whose methods are
 //! called with the lock held. The methods the outer types inherit upstream (`stop`,

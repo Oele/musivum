@@ -19,7 +19,7 @@
 
 use std::fmt;
 
-use parking_lot::RwLock;
+use parking_lot::Mutex;
 
 use crate::go::time::{self, Duration, Time, timestamppb_new};
 use crate::mediatransportutil::{NtpTime, get_rtt_ms, to_ntp_time};
@@ -440,7 +440,7 @@ pub(super) struct RttMarker {
 // -------------------------------------------------------------------
 
 pub struct RtpStatsSender {
-    pub(super) lock: RwLock<RtpStatsSenderInner>,
+    pub(super) lock: Mutex<RtpStatsSenderInner>,
 }
 
 // What the lock guards: all of `RTPStatsSender` upstream.
@@ -483,7 +483,7 @@ forward_rtp_stats_base!(RtpStatsSender, rtp_stats_base);
 impl RtpStatsSender {
     pub fn new(params: RtpStatsParams, cache_size: usize) -> Self {
         Self {
-            lock: RwLock::new(RtpStatsSenderInner {
+            lock: Mutex::new(RtpStatsSenderInner {
                 rtp_stats_base: RtpStatsBase::new(params),
                 ext_start_sn: 0,
                 ext_highest_sn: 0,
@@ -510,7 +510,7 @@ impl RtpStatsSender {
 
     // rtpStatsBase.SetClockRate, inherited upstream
     pub fn set_clock_rate(&self, clock_rate: u32) {
-        self.lock.write().rtp_stats_base.set_clock_rate(clock_rate)
+        self.lock.lock().rtp_stats_base.set_clock_rate(clock_rate)
     }
 
     pub fn seed(&self, from: &RtpStatsSender) {
@@ -519,8 +519,8 @@ impl RtpStatsSender {
         if std::ptr::eq(self, from) {
             return;
         }
-        let from = from.lock.read();
-        let mut lock = self.lock.write();
+        let from = from.lock.lock();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         if !r.rtp_stats_base.seed(&from.rtp_stats_base) {
@@ -555,14 +555,14 @@ impl RtpStatsSender {
     }
 
     pub fn new_snapshot_id(&self) -> u32 {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         r.rtp_stats_base.new_snapshot_id(r.ext_highest_sn)
     }
 
     pub fn new_sender_snapshot_id(&self) -> u32 {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let id = r.next_sender_snapshot_id;
@@ -592,7 +592,7 @@ impl RtpStatsSender {
         padding_size: usize,
         is_out_of_order: bool,
     ) {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         if r.rtp_stats_base.rtp_stats_base_lite.end_time != 0
@@ -861,7 +861,7 @@ impl RtpStatsSender {
     }
 
     pub fn update_layer_lock_pli_and_time(&self, pli_count: u32) {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         if r.rtp_stats_base.rtp_stats_base_lite.end_time != 0 {
@@ -873,14 +873,14 @@ impl RtpStatsSender {
     }
 
     pub fn get_packets_seen_minus_padding(&self) -> u64 {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.rtp_stats_base
             .get_packets_seen_minus_padding(r.ext_start_sn, r.ext_highest_sn)
     }
 
     pub fn update_from_receiver_report(&self, rr: &ReceptionReport) -> (u32, bool) {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         if !r.rtp_stats_base.rtp_stats_base_lite.initialized
@@ -1139,7 +1139,7 @@ impl RtpStatsSender {
     }
 
     pub fn last_receiver_report_time(&self) -> i64 {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.last_rr_time
     }
@@ -1149,7 +1149,7 @@ impl RtpStatsSender {
         publisher_sr_data: Option<&livekit::RtcpSenderReportState>,
         ts_offset: u64,
     ) {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let Some(publisher_sr_data) = publisher_sr_data else {
@@ -1177,7 +1177,7 @@ impl RtpStatsSender {
     }
 
     pub fn get_expected_rtp_timestamp(&self, at_nano: i64) -> Result<u64, Error> {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         if r.rtp_stats_base.first_time == 0 || r.rtp_stats_base.rtp_stats_base_lite.clock_rate == 0
         {
@@ -1198,7 +1198,7 @@ impl RtpStatsSender {
         ts_offset: u64,
         pass_through: bool,
     ) -> Option<SenderReport> {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let publisher_sr_data = publisher_sr_data?;
@@ -1358,7 +1358,7 @@ impl RtpStatsSender {
     }
 
     pub fn delta_info(&self, snapshot_id: u32) -> Option<RtpDeltaInfo> {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let (delta_info, logging_fields, err) =
@@ -1380,7 +1380,7 @@ impl RtpStatsSender {
         &self,
         sender_snapshot_id: u32,
     ) -> (Option<RtpDeltaInfo>, Option<RtpDeltaInfo>) {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let clock_rate = r.rtp_stats_base.rtp_stats_base_lite.clock_rate;
@@ -1605,7 +1605,7 @@ impl RtpStatsSender {
 
 impl fmt::Debug for RtpStatsSender {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         fmt::Debug::fmt(&*r, f)
     }
@@ -1613,7 +1613,7 @@ impl fmt::Debug for RtpStatsSender {
 
 impl RtpStatsSender {
     pub fn to_proto(&self) -> Option<livekit::RtpStats> {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         let mut p = r.rtp_stats_base.to_proto(
             get_packets_expected(r.ext_start_sn, r.ext_highest_sn),
@@ -1898,7 +1898,7 @@ impl RtpStatsSenderInner {
 
 impl RtpStatsSender {
     pub fn ext_highest_sequence_number(&self) -> u64 {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.ext_highest_sn
     }

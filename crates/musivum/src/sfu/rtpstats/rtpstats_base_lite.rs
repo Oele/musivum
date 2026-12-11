@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_base_lite.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_base_lite.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the lock of `rtpStatsBaseLite`, which the types that
 // embed it take upstream, is the lock of the outer type here (one per statistics object):
@@ -8,6 +8,8 @@
 // file; `loggingFields []any` is a list of keys and boxed values; the errors are the
 // package's `Error`; `marshalLogObject` writes into a `fmt::DebugStruct`, and
 // `MarshalLogObject` is `Debug`, with the keys of the original where it is written by hand.
+// `newRTPStatsBaseLite` and `init`, with which upstream fills a struct it embeds by value, are
+// the constructor `new`.
 
 use std::fmt;
 
@@ -104,7 +106,7 @@ pub(super) struct RtpStatsBaseLite {
     pub(super) clock_rate: u32,
     pub(super) logger: Logger,
 
-    // `lock sync.RWMutex` of the original is the lock of the outer type, see the header
+    // `lock sync.Mutex` of the original is the lock of the outer type, see the header
     pub(super) initialized: bool,
 
     pub(super) start_time: i64,
@@ -116,8 +118,6 @@ pub(super) struct RtpStatsBaseLite {
 
     pub(super) packets_lost: u64,
 
-    pub(super) gap_histogram: [u32; C_GAP_HISTOGRAM_NUM_BINS],
-
     pub(super) nacks: u32,
     pub(super) nack_acks: u32,
     pub(super) nack_misses: u32,
@@ -128,6 +128,9 @@ pub(super) struct RtpStatsBaseLite {
 
     pub(super) next_snapshot_lite_id: u32,
     pub(super) snapshot_lites: Vec<SnapshotLite>,
+
+    // large and updated only on loss, kept after the fields that every packet updates
+    pub(super) gap_histogram: [u32; C_GAP_HISTOGRAM_NUM_BINS],
 }
 
 impl RtpStatsBaseLite {
@@ -142,7 +145,6 @@ impl RtpStatsBaseLite {
             bytes: 0,
             packets_out_of_order: 0,
             packets_lost: 0,
-            gap_histogram: [0; C_GAP_HISTOGRAM_NUM_BINS],
             nacks: 0,
             nack_acks: 0,
             nack_misses: 0,
@@ -151,6 +153,7 @@ impl RtpStatsBaseLite {
             last_pli: 0,
             next_snapshot_lite_id: C_FIRST_SNAPSHOT_ID,
             snapshot_lites: vec![SnapshotLite::default(); 2],
+            gap_histogram: [0; C_GAP_HISTOGRAM_NUM_BINS],
         }
     }
 
@@ -604,19 +607,19 @@ macro_rules! forward_rtp_stats_base_lite {
     ($outer:ident, $($rtp_stats_base_lite:ident).+) => {
         impl $outer {
             pub fn set_logger(&self, logger: $crate::protocol::logger::Logger) {
-                self.lock.write().$($rtp_stats_base_lite).+.set_logger(logger)
+                self.lock.lock().$($rtp_stats_base_lite).+.set_logger(logger)
             }
 
             pub fn stop(&self) {
-                self.lock.write().$($rtp_stats_base_lite).+.stop()
+                self.lock.lock().$($rtp_stats_base_lite).+.stop()
             }
 
             pub fn is_active(&self) -> bool {
-                self.lock.read().$($rtp_stats_base_lite).+.is_active()
+                self.lock.lock().$($rtp_stats_base_lite).+.is_active()
             }
 
             pub fn update_nack(&self, nack_count: u32) {
-                self.lock.write().$($rtp_stats_base_lite).+.update_nack(nack_count)
+                self.lock.lock().$($rtp_stats_base_lite).+.update_nack(nack_count)
             }
 
             pub fn update_nack_processed(
@@ -625,7 +628,7 @@ macro_rules! forward_rtp_stats_base_lite {
                 nack_miss_count: u32,
                 nack_repeated_count: u32,
             ) {
-                self.lock.write().$($rtp_stats_base_lite).+.update_nack_processed(
+                self.lock.lock().$($rtp_stats_base_lite).+.update_nack_processed(
                     nack_ack_count,
                     nack_miss_count,
                     nack_repeated_count,
@@ -633,26 +636,25 @@ macro_rules! forward_rtp_stats_base_lite {
             }
 
             pub fn check_and_update_pli(&self, throttle: i64, force: bool) -> bool {
-                self.lock
-                    .write()
+                self.lock.lock()
                     .$($rtp_stats_base_lite).+
                     .check_and_update_pli(throttle, force)
             }
 
             pub fn update_pli_and_time(&self, pli_count: u32) {
-                self.lock.write().$($rtp_stats_base_lite).+.update_pli_and_time(pli_count)
+                self.lock.lock().$($rtp_stats_base_lite).+.update_pli_and_time(pli_count)
             }
 
             pub fn update_pli(&self, pli_count: u32) {
-                self.lock.write().$($rtp_stats_base_lite).+.update_pli(pli_count)
+                self.lock.lock().$($rtp_stats_base_lite).+.update_pli(pli_count)
             }
 
             pub fn update_pli_time(&self) {
-                self.lock.write().$($rtp_stats_base_lite).+.update_pli_time()
+                self.lock.lock().$($rtp_stats_base_lite).+.update_pli_time()
             }
 
             pub fn last_pli(&self) -> i64 {
-                self.lock.read().$($rtp_stats_base_lite).+.last_pli()
+                self.lock.lock().$($rtp_stats_base_lite).+.last_pli()
             }
         }
     };

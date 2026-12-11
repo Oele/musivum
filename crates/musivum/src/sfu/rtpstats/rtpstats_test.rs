@@ -50,16 +50,16 @@ fn test_rtp_stats_receiver_update() {
         0,
     );
     let _ = flow_state;
-    assert!(r.lock.read().rtp_stats_base.rtp_stats_base_lite.initialized);
-    assert_eq!(sequence_number, r.lock.read().sequence_number.get_highest());
+    assert!(r.lock.lock().rtp_stats_base.rtp_stats_base_lite.initialized);
+    assert_eq!(sequence_number, r.lock.lock().sequence_number.get_highest());
     assert_eq!(
         sequence_number,
-        r.lock.read().sequence_number.get_extended_highest() as u16
+        r.lock.lock().sequence_number.get_extended_highest() as u16
     );
-    assert_eq!(timestamp, r.lock.read().timestamp.get_highest());
+    assert_eq!(timestamp, r.lock.lock().timestamp.get_highest());
     assert_eq!(
         timestamp,
-        r.lock.read().timestamp.get_extended_highest() as u32
+        r.lock.lock().timestamp.get_extended_highest() as u32
     );
 
     // in-order, no loss
@@ -76,15 +76,15 @@ fn test_rtp_stats_receiver_update() {
         0,
     );
     let _ = flow_state;
-    assert_eq!(sequence_number, r.lock.read().sequence_number.get_highest());
+    assert_eq!(sequence_number, r.lock.lock().sequence_number.get_highest());
     assert_eq!(
         sequence_number,
-        r.lock.read().sequence_number.get_extended_highest() as u16
+        r.lock.lock().sequence_number.get_extended_highest() as u16
     );
-    assert_eq!(timestamp, r.lock.read().timestamp.get_highest());
+    assert_eq!(timestamp, r.lock.lock().timestamp.get_highest());
     assert_eq!(
         timestamp,
-        r.lock.read().timestamp.get_extended_highest() as u32
+        r.lock.lock().timestamp.get_extended_highest() as u32
     );
 
     // out-of-order, would cause a restart which is disallowed
@@ -106,25 +106,25 @@ fn test_rtp_stats_receiver_update() {
         RtpFlowUnhandledReason::PreStartTimestamp,
         flow_state.unhandled_reason
     );
-    assert_eq!(sequence_number, r.lock.read().sequence_number.get_highest());
+    assert_eq!(sequence_number, r.lock.lock().sequence_number.get_highest());
     assert_eq!(
         sequence_number,
-        r.lock.read().sequence_number.get_extended_highest() as u16
+        r.lock.lock().sequence_number.get_extended_highest() as u16
     );
-    assert_eq!(timestamp, r.lock.read().timestamp.get_highest());
+    assert_eq!(timestamp, r.lock.lock().timestamp.get_highest());
     assert_eq!(
         timestamp,
-        r.lock.read().timestamp.get_extended_highest() as u32
+        r.lock.lock().timestamp.get_extended_highest() as u32
     );
     assert_eq!(
         0u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_out_of_order
     );
-    assert_eq!(0u64, r.lock.read().rtp_stats_base.packets_duplicate);
+    assert_eq!(0u64, r.lock.lock().rtp_stats_base.packets_duplicate);
 
     // duplicate of the above out-of-order packet, but would not be handled as it causes a restart
     packet = get_packet(
@@ -145,25 +145,25 @@ fn test_rtp_stats_receiver_update() {
         RtpFlowUnhandledReason::PreStartTimestamp,
         flow_state.unhandled_reason
     );
-    assert_eq!(sequence_number, r.lock.read().sequence_number.get_highest());
+    assert_eq!(sequence_number, r.lock.lock().sequence_number.get_highest());
     assert_eq!(
         sequence_number,
-        r.lock.read().sequence_number.get_extended_highest() as u16
+        r.lock.lock().sequence_number.get_extended_highest() as u16
     );
-    assert_eq!(timestamp, r.lock.read().timestamp.get_highest());
+    assert_eq!(timestamp, r.lock.lock().timestamp.get_highest());
     assert_eq!(
         timestamp,
-        r.lock.read().timestamp.get_extended_highest() as u32
+        r.lock.lock().timestamp.get_extended_highest() as u32
     );
     assert_eq!(
         0u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_out_of_order
     );
-    assert_eq!(0u64, r.lock.read().rtp_stats_base.packets_duplicate);
+    assert_eq!(0u64, r.lock.lock().rtp_stats_base.packets_duplicate);
 
     // loss
     sequence_number = sequence_number.wrapping_add(10);
@@ -186,7 +186,7 @@ fn test_rtp_stats_receiver_update() {
     assert_eq!(
         9u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_lost
@@ -208,29 +208,29 @@ fn test_rtp_stats_receiver_update() {
         0,
     );
     let _ = flow_state;
-    assert_eq!(sequence_number, r.lock.read().sequence_number.get_highest());
+    assert_eq!(sequence_number, r.lock.lock().sequence_number.get_highest());
     assert_eq!(
         sequence_number,
-        r.lock.read().sequence_number.get_extended_highest() as u16
+        r.lock.lock().sequence_number.get_extended_highest() as u16
     );
-    assert_eq!(timestamp, r.lock.read().timestamp.get_highest());
+    assert_eq!(timestamp, r.lock.lock().timestamp.get_highest());
     assert_eq!(
         timestamp,
-        r.lock.read().timestamp.get_extended_highest() as u32
+        r.lock.lock().timestamp.get_extended_highest() as u32
     );
     assert_eq!(
         1u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_out_of_order
     );
-    assert_eq!(0u64, r.lock.read().rtp_stats_base.packets_duplicate);
+    assert_eq!(0u64, r.lock.lock().rtp_stats_base.packets_duplicate);
     assert_eq!(
         8u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_lost
@@ -258,14 +258,14 @@ fn test_rtp_stats_receiver_update() {
     assert_eq!(
         9u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_lost
     );
     assert!(
         !r.lock
-            .read()
+            .lock()
             .history
             .is_set((sequence_number as u64).wrapping_sub(1))
     );
@@ -287,7 +287,7 @@ fn test_rtp_stats_receiver_update() {
     assert_eq!(
         8u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_lost
@@ -295,12 +295,12 @@ fn test_rtp_stats_receiver_update() {
     assert_eq!(
         2u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_out_of_order
     );
-    assert!(r.lock.read().history.is_set(sequence_number as u64));
+    assert!(r.lock.lock().history.is_set(sequence_number as u64));
 
     // padding only
     sequence_number = sequence_number.wrapping_add(2);
@@ -319,7 +319,7 @@ fn test_rtp_stats_receiver_update() {
     assert_eq!(
         8u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_lost
@@ -327,21 +327,21 @@ fn test_rtp_stats_receiver_update() {
     assert_eq!(
         2u64,
         r.lock
-            .read()
+            .lock()
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_out_of_order
     );
-    assert!(r.lock.read().history.is_set(sequence_number as u64));
+    assert!(r.lock.lock().history.is_set(sequence_number as u64));
     assert!(
         r.lock
-            .read()
+            .lock()
             .history
             .is_set((sequence_number as u64).wrapping_sub(1))
     );
     assert!(
         r.lock
-            .read()
+            .lock()
             .history
             .is_set((sequence_number as u64).wrapping_sub(2))
     );
@@ -365,15 +365,15 @@ fn test_rtp_stats_receiver_update() {
         RtpFlowUnhandledReason::OldSequenceNumber,
         flow_state.unhandled_reason
     );
-    assert_eq!(sequence_number, r.lock.read().sequence_number.get_highest());
+    assert_eq!(sequence_number, r.lock.lock().sequence_number.get_highest());
     assert_eq!(
         sequence_number,
-        r.lock.read().sequence_number.get_extended_highest() as u16
+        r.lock.lock().sequence_number.get_extended_highest() as u16
     );
-    assert_eq!(timestamp, r.lock.read().timestamp.get_highest());
+    assert_eq!(timestamp, r.lock.lock().timestamp.get_highest());
     assert_eq!(
         timestamp,
-        r.lock.read().timestamp.get_extended_highest() as u32
+        r.lock.lock().timestamp.get_extended_highest() as u32
     );
 
     r.stop();
@@ -433,24 +433,24 @@ fn test_rtp_stats_receiver_restart() {
     r.set_clock_rate(clock_rate);
 
     // should not restart till there are at least threshold packets
-    assert!(!r.lock.write().maybe_restart(10, 20, 1000));
-    assert!(!r.lock.write().maybe_restart(11, 20, 1000));
-    assert!(!r.lock.write().maybe_restart(13, 20, 1000));
-    assert!(!r.lock.write().maybe_restart(14, 20, 1000));
+    assert!(!r.lock.lock().maybe_restart(10, 20, 1000));
+    assert!(!r.lock.lock().maybe_restart(11, 20, 1000));
+    assert!(!r.lock.lock().maybe_restart(13, 20, 1000));
+    assert!(!r.lock.lock().maybe_restart(14, 20, 1000));
     // although adding 5th packet should have enough packets for a check,
     // still should not restart as there is a sequence number gap between 11 and 13
-    assert!(!r.lock.write().maybe_restart(15, 20, 1000));
-    assert!(!r.lock.write().maybe_restart(16, 19, 1000));
+    assert!(!r.lock.lock().maybe_restart(15, 20, 1000));
+    assert!(!r.lock.lock().maybe_restart(16, 19, 1000));
     // has enough packets, but still cannot restart because timestamps are not increasing
-    assert!(!r.lock.write().maybe_restart(17, 21, 1000));
-    assert!(!r.lock.write().maybe_restart(18, 21, 1000));
-    assert!(!r.lock.write().maybe_restart(19, 21, 1000));
+    assert!(!r.lock.lock().maybe_restart(17, 21, 1000));
+    assert!(!r.lock.lock().maybe_restart(18, 21, 1000));
+    assert!(!r.lock.lock().maybe_restart(19, 21, 1000));
     // can restart as there are enough packets with proper sequencing
-    assert!(r.lock.write().maybe_restart(20, 21, 1000));
-    assert_eq!(RESTART_THRESHOLD, r.lock.read().restart_packets_n);
+    assert!(r.lock.lock().maybe_restart(20, 21, 1000));
+    assert_eq!(RESTART_THRESHOLD, r.lock.lock().restart_packets_n);
 
-    r.lock.write().reset_restart();
-    assert_eq!(0, r.lock.read().restart_packets_n);
+    r.lock.lock().reset_restart();
+    assert_eq!(0, r.lock.lock().restart_packets_n);
 
     r.stop();
 }
@@ -460,7 +460,7 @@ fn test_rtp_stats_sender_get_interval_stats() {
     // packetsNotFoundMetadata should match lost packets
     {
         let r = RtpStatsSender::new(RtpStatsParams::default(), 1024);
-        let stats = r.lock.read().get_interval_stats(0, 10000, 10000);
+        let stats = r.lock.lock().get_interval_stats(0, 10000, 10000);
         assert_eq!(
             8977, stats.packets_not_found_metadata,
             "packetsNotFoundMetadata should match lost packets"
@@ -511,7 +511,7 @@ fn test_rtp_stats_sender_receiver_report_total_lost() {
     // a remote that received duplicates reports the cumulative loss as -1, that is not a loss
     send(100);
     assert_eq!(0, report(0xFF_FFFF).packets_lost);
-    assert_eq!(0, r.lock.read().packets_lost_from_rr);
+    assert_eq!(0, r.lock.lock().packets_lost_from_rr);
 
     send(100);
     assert_eq!(4, report(4).packets_lost);
@@ -548,7 +548,7 @@ fn test_rtp_stats_sender_processed_reception_reports_log() {
 
         // reports are logged oldest first
         let logged = {
-            let inner = r.lock.read();
+            let inner = r.lock.lock();
             let view =
                 &inner.sender_snapshots[(snapshot_id - C_FIRST_SNAPSHOT_ID) as usize].receiver_view;
             format!(
@@ -594,7 +594,7 @@ fn test_sender_metadata_uses_unsigned_sequence_slots() {
     let r = RtpStatsSender::new(RtpStatsParams::default(), 256);
     let esn = (1u64 << 63) + 3;
     // require.NotPanics: a panic fails the test
-    let mut s = r.lock.write();
+    let mut s = r.lock.lock();
     s.set_sn_info(esn, esn, 100, 12, 88, true, false);
     assert_eq!(3, s.get_sn_info_out_of_order_slot(esn, esn));
     assert!(!s.is_sn_info_lost(esn, esn));

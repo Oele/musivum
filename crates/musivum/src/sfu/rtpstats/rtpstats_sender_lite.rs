@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_sender_lite.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_sender_lite.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the lock is the outer type's and everything else,
 // with the `rtpStatsBaseLite` the original embeds, is in `RtpStatsSenderLiteInner` (see
@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use parking_lot::RwLock;
+use parking_lot::Mutex;
 
 use crate::debugw;
 use crate::protocol::livekit;
@@ -19,7 +19,7 @@ use super::rtpstats_base_lite::{
 };
 
 pub struct RtpStatsSenderLite {
-    pub(super) lock: RwLock<RtpStatsSenderLiteInner>,
+    pub(super) lock: Mutex<RtpStatsSenderLiteInner>,
 }
 
 // What the lock guards: all of `RTPStatsSenderLite` upstream.
@@ -35,7 +35,7 @@ forward_rtp_stats_base_lite!(RtpStatsSenderLite, rtp_stats_base_lite);
 impl RtpStatsSenderLite {
     pub fn new(params: RtpStatsParams) -> Self {
         Self {
-            lock: RwLock::new(RtpStatsSenderLiteInner {
+            lock: Mutex::new(RtpStatsSenderLiteInner {
                 rtp_stats_base_lite: RtpStatsBaseLite::new(params),
                 ext_start_sn: 0,
                 ext_highest_sn: 0,
@@ -46,13 +46,13 @@ impl RtpStatsSenderLite {
     // rtpStatsBaseLite.SetClockRate, inherited upstream
     pub fn set_clock_rate(&self, clock_rate: u32) {
         self.lock
-            .write()
+            .lock()
             .rtp_stats_base_lite
             .set_clock_rate(clock_rate)
     }
 
     pub fn update(&self, _packet_time: i64, packet_size: usize, ext_sequence_number: u64) {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         if r.rtp_stats_base_lite.end_time != 0 {
@@ -94,7 +94,7 @@ impl RtpStatsSenderLite {
     }
 
     pub fn to_proto(&self) -> Option<livekit::RtpStats> {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.rtp_stats_base_lite.to_proto(
             r.ext_start_sn,
@@ -104,7 +104,7 @@ impl RtpStatsSenderLite {
     }
 
     pub fn ext_highest_sequence_number(&self) -> u64 {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.ext_highest_sn
     }
@@ -112,7 +112,7 @@ impl RtpStatsSenderLite {
 
 impl fmt::Debug for RtpStatsSenderLite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         fmt::Debug::fmt(&*r, f)
     }

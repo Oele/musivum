@@ -14,7 +14,7 @@
 
 use std::fmt;
 
-use parking_lot::RwLock;
+use parking_lot::Mutex;
 
 use crate::go::time::{self, Duration, Time};
 use crate::mediatransportutil::NtpTime;
@@ -168,7 +168,7 @@ impl ReceiverUpdateLoggingFields {
 // ---------------------------------------------------------------------
 
 pub struct RtpStatsReceiver {
-    pub(super) lock: RwLock<RtpStatsReceiverInner>,
+    pub(super) lock: Mutex<RtpStatsReceiverInner>,
 }
 
 // What the lock guards: all of `RTPStatsReceiver` upstream.
@@ -204,7 +204,7 @@ forward_rtp_stats_base!(RtpStatsReceiver, rtp_stats_base);
 impl RtpStatsReceiver {
     pub fn new(params: RtpStatsParams) -> Self {
         Self {
-            lock: RwLock::new(RtpStatsReceiverInner {
+            lock: Mutex::new(RtpStatsReceiverInner {
                 rtp_stats_base: RtpStatsBase::new(params),
                 sequence_number: WrapAround::new(WrapAroundParams {
                     is_restart_allowed: false,
@@ -230,7 +230,7 @@ impl RtpStatsReceiver {
     }
 
     pub fn set_clock_rate(&self, clock_rate: u32) {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         r.ts_rollover_threshold = (1i64 << 31) * 1_000_000_000 / clock_rate as i64;
@@ -238,7 +238,7 @@ impl RtpStatsReceiver {
     }
 
     pub fn new_snapshot_id(&self) -> u32 {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         r.rtp_stats_base
@@ -286,7 +286,7 @@ impl RtpStatsReceiver {
         payload_size: usize,
         padding_size: usize,
     ) -> RtpFlowState {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let mut flow_state = RtpFlowState::default();
@@ -944,7 +944,7 @@ impl RtpStatsReceiver {
         &self,
         sr_data: Option<&livekit::RtcpSenderReportState>,
     ) -> bool {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let Some(sr_data) = sr_data else {
@@ -1000,13 +1000,13 @@ impl RtpStatsReceiver {
     }
 
     pub fn get_rtcp_sender_report_data(&self) -> Option<livekit::RtcpSenderReportState> {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.rtp_stats_base.sr_newest
     }
 
     pub fn last_sender_report_time(&self) -> Time {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         if let Some(sr_newest) = &r.rtp_stats_base.sr_newest
             && sr_newest.at != 0
@@ -1024,7 +1024,7 @@ impl RtpStatsReceiver {
         proxy_frac_lost: u8,
         snapshot_id: u32,
     ) -> Option<ReceptionReport> {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let ext_highest_sn = r.sequence_number.get_extended_highest();
@@ -1095,7 +1095,7 @@ impl RtpStatsReceiver {
     }
 
     pub fn delta_info(&self, snapshot_id: u32) -> Option<RtpDeltaInfo> {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let (delta_info, logging_fields, err) = r.rtp_stats_base.delta_info(
@@ -1118,7 +1118,7 @@ impl RtpStatsReceiver {
 
 impl fmt::Debug for RtpStatsReceiver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         fmt::Debug::fmt(&*r, f)
     }
@@ -1126,7 +1126,7 @@ impl fmt::Debug for RtpStatsReceiver {
 
 impl RtpStatsReceiver {
     pub fn to_proto(&self) -> Option<livekit::RtpStats> {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         let (ext_start_sn, ext_highest_sn) = (
             r.sequence_number.get_extended_start(),
@@ -1154,21 +1154,21 @@ impl RtpStatsReceiverInner {
 
 impl RtpStatsReceiver {
     pub fn highest_timestamp(&self) -> u32 {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.timestamp.get_highest()
     }
 
     // for testing only
     pub fn highest_sequence_number(&self) -> u16 {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.sequence_number.get_highest()
     }
 
     // for testing only
     pub fn extended_highest_sequence_number(&self) -> u64 {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.sequence_number.get_extended_highest()
     }

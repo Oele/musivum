@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_receiver_lite.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_receiver_lite.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the lock is the outer type's and everything else,
 // with the `rtpStatsBaseLite` the original embeds, is in `RtpStatsReceiverLiteInner` (see
@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use parking_lot::RwLock;
+use parking_lot::Mutex;
 
 use crate::debugw;
 use crate::mediatransportutil::utils::{WrapAround, WrapAroundParams, WrapAroundUpdateResult};
@@ -34,7 +34,7 @@ pub struct RtpFlowStateLite {
 // ---------------------------------------------------------------------
 
 pub struct RtpStatsReceiverLite {
-    pub(super) lock: RwLock<RtpStatsReceiverLiteInner>,
+    pub(super) lock: Mutex<RtpStatsReceiverLiteInner>,
 }
 
 // What the lock guards: all of `RTPStatsReceiverLite` upstream.
@@ -49,7 +49,7 @@ forward_rtp_stats_base_lite!(RtpStatsReceiverLite, rtp_stats_base_lite);
 impl RtpStatsReceiverLite {
     pub fn new(params: RtpStatsParams) -> Self {
         Self {
-            lock: RwLock::new(RtpStatsReceiverLiteInner {
+            lock: Mutex::new(RtpStatsReceiverLiteInner {
                 rtp_stats_base_lite: RtpStatsBaseLite::new(params),
                 sequence_number: WrapAround::new(WrapAroundParams {
                     is_restart_allowed: false,
@@ -61,13 +61,13 @@ impl RtpStatsReceiverLite {
     // rtpStatsBaseLite.SetClockRate, inherited upstream
     pub fn set_clock_rate(&self, clock_rate: u32) {
         self.lock
-            .write()
+            .lock()
             .rtp_stats_base_lite
             .set_clock_rate(clock_rate)
     }
 
     pub fn new_snapshot_lite_id(&self) -> u32 {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         r.rtp_stats_base_lite
@@ -80,7 +80,7 @@ impl RtpStatsReceiverLite {
         packet_size: usize,
         sequence_number: u16,
     ) -> RtpFlowStateLite {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let mut flow_state_lite = RtpFlowStateLite::default();
@@ -148,7 +148,7 @@ impl RtpStatsReceiverLite {
     }
 
     pub fn delta_info_lite(&self, snapshot_lite_id: u32) -> Option<RtpDeltaInfoLite> {
-        let mut lock = self.lock.write();
+        let mut lock = self.lock.lock();
         let r = &mut *lock;
 
         let (delta_info_lite, logging_fields, err) = r.rtp_stats_base_lite.delta_info_lite(
@@ -164,7 +164,7 @@ impl RtpStatsReceiverLite {
     }
 
     pub fn to_proto(&self) -> Option<livekit::RtpStats> {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         r.rtp_stats_base_lite.to_proto(
             r.sequence_number.get_extended_start(),
@@ -176,7 +176,7 @@ impl RtpStatsReceiverLite {
 
 impl fmt::Debug for RtpStatsReceiverLite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let r = self.lock.read();
+        let r = self.lock.lock();
 
         fmt::Debug::fmt(&*r, f)
     }
