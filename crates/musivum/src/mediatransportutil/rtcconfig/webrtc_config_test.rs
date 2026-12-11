@@ -1,19 +1,28 @@
 // Ported from LiveKit's mediatransportutil, pkg/rtcconfig/webrtc_config_test.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the candidate type and the rewrite modes the third
-// test compares with are this module's where they were pion's. The tests after the three
-// of the original are new for musivum and say so: what `new_webrtc_config` makes of the
-// options, on made-up lists of interfaces and, where the system's own are used, held to the
-// loopback interface by the filter on addresses.
+// test compares with are this module's where they were pion's; a test that the original
+// skips without the loopback addresses it needs returns early; `startSTUNServer` takes no
+// network (the address says the family) and gives back a `StunServer` that stops the server
+// when it is dropped (`t.Cleanup`). The tests after `start_stun_server` are new for musivum
+// and say so: what `new_webrtc_config` makes of the options, on made-up lists of interfaces
+// and, where the system's own are used, held to the loopback interface by the filter on
+// addresses.
+
+use std::net::UdpSocket;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
 
 use tracing::Level;
 
-use super::super::ip::ip_test::{StunResponder, free_port};
+use super::super::ip::ip_test::{StunResponder, binding_success, free_port};
 use super::super::{NodeIp, PortRange};
 use super::*;
 use crate::testutils::capture_log;
 use crate::webrtc::peerconnection::Node;
+use crate::webrtc::stun::message::Message;
 
 #[test]
 fn test_ip_filter_from_conf() {
@@ -121,6 +130,201 @@ fn test_nat_1to1_address_rewrite_rules() {
 
         assert_eq!(vec!["1.2.3.4"], rules[1].external);
         assert_eq!(IceAddressRewriteMode::Append, rules[1].mode);
+    }
+}
+
+#[test]
+fn test_get_nat_1to1_ips_for_conf_families() {
+    let is_loopback: InterfaceFilter = Arc::new(|name: &str| name.starts_with("lo"));
+    let local_ips = get_local_ip_addresses(true, true, Some(&is_loopback), None).unwrap();
+    if !local_ips.iter().any(|ip| ip == "127.0.0.1") || !local_ips.iter().any(|ip| ip == "::1") {
+        // needs IPv4 and IPv6 loopback
+        return;
+    }
+
+    let get_ips = |name: &str, servers: &[String]| {
+        let conf = RtcConfig {
+            stun_servers: servers.to_vec(),
+            enable_loopback_candidate: true,
+            skip_external_ip_validation: true,
+            external_ip_only: true,
+            ..Default::default()
+        };
+        let (ips, ip_filter) = get_nat_1to1_ips_for_conf(&conf, Some(&is_loopback), None)
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert!(
+            ip_filter.expect(name)("127.0.0.1".parse().unwrap()),
+            "{name}"
+        );
+        ips
+    };
+    let elements_match = |name: &str, expected: &[&str], mut actual: Vec<String>| {
+        let mut expected: Vec<String> = strings(expected);
+        expected.sort();
+        actual.sort();
+        assert_eq!(expected, actual, "{name}");
+    };
+
+    // the slow family answers 2s after the fast one, past the 1s grace period
+    {
+        let v4 = start_stun_server(
+            "127.0.0.1:0",
+            "203.0.113.1".parse().unwrap(),
+            Duration::from_secs(2),
+            None,
+        );
+        let v6 = start_stun_server(
+            "[::1]:0",
+            "2001:db8::1".parse().unwrap(),
+            Duration::ZERO,
+            None,
+        );
+        let ips = get_ips("slow IPv4", &[v4.addr(), v6.addr()]);
+        elements_match(
+            "slow IPv4",
+            &["203.0.113.1/127.0.0.1", "2001:db8::1/::1"],
+            ips,
+        );
+    }
+
+    {
+        let v4 = start_stun_server(
+            "127.0.0.1:0",
+            "203.0.113.1".parse().unwrap(),
+            Duration::ZERO,
+            None,
+        );
+        let v6 = start_stun_server(
+            "[::1]:0",
+            "2001:db8::1".parse().unwrap(),
+            Duration::from_secs(2),
+            None,
+        );
+        let ips = get_ips("slow IPv6", &[v4.addr(), v6.addr()]);
+        elements_match(
+            "slow IPv6",
+            &["203.0.113.1/127.0.0.1", "2001:db8::1/::1"],
+            ips,
+        );
+    }
+
+    // IPv6 has no server, so its lookup fails at once and must not hold up the result
+    {
+        let start = Instant::now();
+        let v4 = start_stun_server(
+            "127.0.0.1:0",
+            "203.0.113.1".parse().unwrap(),
+            Duration::ZERO,
+            None,
+        );
+        let ips = get_ips("failed IPv6", &[v4.addr()]);
+        elements_match("failed IPv6", &["203.0.113.1/127.0.0.1", "::1/::1"], ips);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "failed IPv6: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn test_get_nat_1to1_ips_for_conf_honors_stun_timeout() {
+    let is_loopback: InterfaceFilter = Arc::new(|name: &str| name.starts_with("lo"));
+    let local_ips = get_local_ip_addresses(true, true, Some(&is_loopback), None).unwrap();
+    if !local_ips.iter().any(|ip| ip == "127.0.0.1") {
+        // needs IPv4 loopback
+        return;
+    }
+
+    // a STUN server that never answers: the mapping phase must give up at the
+    // configured ExternalIPStunTimeout, not the 5s default
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+
+    let conf = RtcConfig {
+        stun_servers: vec![silent.local_addr().unwrap().to_string()],
+        enable_loopback_candidate: true,
+        skip_external_ip_validation: true,
+        external_ip_stun_timeout: Duration::from_millis(300),
+        ..Default::default()
+    };
+    let start = Instant::now();
+    get_nat_1to1_ips_for_conf(&conf, Some(&is_loopback), None).unwrap();
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+/// What `start_stun_server` gives back: the server stops when it is dropped.
+pub(crate) struct StunServer {
+    addr: String,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl StunServer {
+    /// What `startSTUNServer` returns: the address to put into `stun_servers`.
+    pub(crate) fn addr(&self) -> String {
+        self.addr.clone()
+    }
+}
+
+impl Drop for StunServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+// startSTUNServer answers binding requests with external as the mapped address, after
+// delay. When sources is not nil, it gets the source address of each request.
+pub(crate) fn start_stun_server(
+    addr: &str,
+    external: IpAddr,
+    delay: Duration,
+    sources: Option<mpsc::Sender<SocketAddr>>,
+) -> StunServer {
+    let conn = UdpSocket::bind(addr).unwrap();
+    conn.set_read_timeout(Some(std::time::Duration::from_millis(20)))
+        .unwrap();
+    let local = conn.local_addr().unwrap().to_string();
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let thread = std::thread::spawn({
+        let stop = stop.clone();
+        move || {
+            let mut buf = [0u8; 1500];
+            while !stop.load(Ordering::SeqCst) {
+                let Ok((n, from)) = conn.recv_from(&mut buf) else {
+                    continue;
+                };
+                let mut req = Message::new();
+                if req.unmarshal_binary(&buf[..n]).is_err() {
+                    continue;
+                }
+                if let Some(sources) = &sources {
+                    let _ = sources.send(from);
+                }
+                let res =
+                    binding_success(req.transaction_id, SocketAddr::new(external, from.port()));
+                // time.AfterFunc(delay, ...)
+                let Ok(conn) = conn.try_clone() else {
+                    continue;
+                };
+                std::thread::spawn(move || {
+                    std::thread::sleep(delay.to_std());
+                    let _ = conn.send_to(&res, from);
+                });
+            }
+        }
+    });
+    StunServer {
+        addr: local,
+        stop,
+        thread: Some(thread),
     }
 }
 

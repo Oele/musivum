@@ -1,18 +1,226 @@
-// New for musivum: the original has no tests of ip.go. The filters are tried on made-up
-// lists of interfaces (the addresses are those set aside for documentation), and the STUN
-// exchange against a server of the test's own on the loopback interface. Nothing here sends
-// a datagram off the machine: where an address is validated, it is a loopback address.
+// Ported from LiveKit's mediatransportutil, pkg/rtcconfig/ip_test.go at
+// v0.0.0-20261116220501-6af81419a977.
+// Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Changes: translated from Go to Rust; `startSTUNServer` is in webrtc_config_test.rs, as in
+// the original, and stops its server when what it returns is dropped (`t.Cleanup`); the test
+// that the original skips without an IPv6 loopback address returns early; the error of a
+// port that is in use has Rust's text ("Address already in use"), which is compared without
+// regard to case; the two tests that have a mapped address validated that does not route back
+// use 127.0.0.2, on which nothing listens, where the original uses 203.0.113.1 (TEST-NET-3),
+// so that no probe is sent off the machine. The tests after `free_udp_addr` are new for
+// musivum and say so: the filters are tried on made-up lists of interfaces (the addresses
+// are those set aside for documentation), and the STUN exchange against a server of the
+// test's own on the loopback interface. Nothing here sends a datagram off the machine: where
+// an address is validated, it is a loopback address.
 
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+use super::super::webrtc_config::webrtc_config_test::start_stun_server;
 use super::super::{InterfacesConfig, IpsConfig, interface_filter_from_conf, ip_filter_from_conf};
 use super::*;
 use crate::webrtc::stun::message::{BINDING_ERROR, BINDING_SUCCESS, Message, TransactionId};
 use crate::webrtc::stun::xoraddr::XorMappedAddress;
+
+fn ip(s: &str) -> IpAddr {
+    s.parse().unwrap()
+}
+
+#[test]
+fn test_get_external_ip_down_server() {
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+
+    let server = start_stun_server("127.0.0.1:0", ip("203.0.113.1"), Duration::ZERO, None);
+    let servers = [silent.local_addr().unwrap().to_string(), server.addr()];
+    let start = Instant::now();
+    let ip = get_external_ipv4(&Context::background(), &servers, None, &[]).unwrap();
+    assert_eq!("203.0.113.1", ip);
+    assert!(start.elapsed() < STUN_PING_TIMEOUT.to_std());
+}
+
+#[test]
+fn test_get_external_ip_prefers_ipv4() {
+    if UdpSocket::bind("[::1]:0").is_err() {
+        // needs IPv6 loopback
+        return;
+    }
+
+    let v6 = start_stun_server("[::1]:0", ip("2001:db8::1"), Duration::ZERO, None);
+    let v4 = start_stun_server(
+        "127.0.0.1:0",
+        ip("203.0.113.1"),
+        Duration::from_millis(300),
+        None,
+    );
+    let servers = [v6.addr(), v4.addr()];
+    let ip = get_external_ip(&Context::background(), &servers, None, &[]).unwrap();
+    assert_eq!("203.0.113.1", ip);
+}
+
+#[test]
+fn test_get_external_ip_configured_port() {
+    // the server maps to loopback so that validation can reach the configured port
+    let (sources_tx, sources) = mpsc::channel();
+    let s1 = start_stun_server(
+        "127.0.0.1:0",
+        ip("127.0.0.1"),
+        Duration::ZERO,
+        Some(sources_tx.clone()),
+    );
+    let s2 = start_stun_server(
+        "127.0.0.1:0",
+        ip("127.0.0.1"),
+        Duration::ZERO,
+        Some(sources_tx),
+    );
+    let servers = [s1.addr(), s2.addr()];
+    let local_addr = free_udp_addr();
+
+    let ip = get_external_ip(&Context::background(), &servers, Some(local_addr), &[]).unwrap();
+    assert_eq!("127.0.0.1", ip);
+    assert_eq!(local_addr.port(), sources.recv().unwrap().port());
+}
+
+#[test]
+fn test_get_external_ip_validates_each_candidate() {
+    // the servers map the socket to different addresses, like a multi-homed node, and
+    // only the slower answer routes back to the socket
+    let s1 = start_stun_server("127.0.0.1:0", ip("127.0.0.2"), Duration::ZERO, None);
+    let s2 = start_stun_server(
+        "127.0.0.1:0",
+        ip("127.0.0.1"),
+        Duration::from_millis(300),
+        None,
+    );
+    let servers = [s1.addr(), s2.addr()];
+    let start = Instant::now();
+    let ip = get_external_ip(&Context::background(), &servers, Some(free_udp_addr()), &[]).unwrap();
+    assert_eq!("127.0.0.1", ip);
+    assert!(start.elapsed() < VALIDATION_TIMEOUT.to_std());
+}
+
+#[test]
+fn test_get_external_ip_no_candidate_validates() {
+    // 203.0.113.1 is TEST-NET-3, so the probe never comes back (here: nothing listens on
+    // 127.0.0.2)
+    let server = start_stun_server("127.0.0.1:0", ip("127.0.0.2"), Duration::ZERO, None);
+    let servers = [server.addr()];
+    let start = Instant::now();
+    let err =
+        get_external_ip(&Context::background(), &servers, Some(free_udp_addr()), &[]).unwrap_err();
+    assert!(err.to_string().contains("127.0.0.2"), "{err}");
+    // a failed probe must end the call at its own timeout, not at the socket's
+    assert!(start.elapsed() < (VALIDATION_TIMEOUT + Duration::from_secs(1)).to_std());
+}
+
+#[test]
+fn test_get_external_ip_port_in_use() {
+    let local_addr = free_udp_addr();
+    let _holder = UdpSocket::bind(local_addr).unwrap();
+
+    let server = start_stun_server("127.0.0.1:0", ip("127.0.0.1"), Duration::ZERO, None);
+    let servers = [server.addr()];
+    let err = get_external_ip(&Context::background(), &servers, Some(local_addr), &[]).unwrap_err();
+    // getNAT1to1IPsForConf moves to the next port on this error
+    assert!(
+        err.to_string()
+            .to_lowercase()
+            .contains("address already in use"),
+        "{err}"
+    );
+}
+
+#[test]
+fn test_external_ip_options_defaults() {
+    let o = resolve_external_ip_options(&[]);
+    assert_eq!(STUN_PING_TIMEOUT, o.stun_ping_timeout);
+    assert_eq!(VALIDATION_TIMEOUT, o.validation_timeout);
+    assert_eq!(STUN_PING_TIMEOUT, o.lookup_timeout(false));
+    assert_eq!(
+        STUN_PING_TIMEOUT + VALIDATION_TIMEOUT,
+        o.lookup_timeout(true)
+    );
+
+    // zero or negative keeps the default
+    let o = resolve_external_ip_options(&[
+        with_stun_ping_timeout(Duration::ZERO),
+        with_validation_timeout(Duration::from_nanos(-1)),
+    ]);
+    assert_eq!(STUN_PING_TIMEOUT, o.stun_ping_timeout);
+    assert_eq!(VALIDATION_TIMEOUT, o.validation_timeout);
+
+    // a positive value overrides
+    let o = resolve_external_ip_options(&[
+        with_stun_ping_timeout(Duration::from_secs(1)),
+        with_validation_timeout(Duration::from_secs(2)),
+    ]);
+    assert_eq!(Duration::from_secs(1), o.stun_ping_timeout);
+    assert_eq!(Duration::from_secs(2), o.validation_timeout);
+}
+
+#[test]
+fn test_get_external_ip_stun_ping_timeout_option() {
+    // a server that never answers: the lookup must give up at the custom timeout,
+    // well before the 5s default
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+
+    let start = Instant::now();
+    let res = get_external_ipv4(
+        &Context::background(),
+        &[silent.local_addr().unwrap().to_string()],
+        None,
+        &[with_stun_ping_timeout(Duration::from_millis(500))],
+    );
+    assert!(res.is_err());
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed >= std::time::Duration::from_millis(500),
+        "{elapsed:?}"
+    );
+    assert!(elapsed < STUN_PING_TIMEOUT.to_std(), "{elapsed:?}");
+}
+
+#[test]
+fn test_determine_ip_retries_and_timeout() {
+    // mirrors the cold-boot case: STUN is configured but unreachable. determineIP
+    // must honor the configured try count and per-lookup timeout instead of the
+    // 3-try / 5s defaults.
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+
+    let conf = RtcConfig {
+        use_external_ip: true,
+        stun_servers: vec![silent.local_addr().unwrap().to_string()],
+        external_ip_retries: 2,
+        external_ip_retry_interval: Duration::from_millis(100),
+        external_ip_stun_timeout: Duration::from_millis(300),
+        ..Default::default()
+    };
+    let start = Instant::now();
+    let err = conf.determine_ip().unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(
+        err.to_string().contains("could not resolve external IP"),
+        "{err}"
+    );
+    // 2 tries of ~300ms plus one retry interval; far below 3 default tries of 5s
+    assert!(
+        elapsed >= std::time::Duration::from_millis(300),
+        "{elapsed:?}"
+    );
+    assert!(elapsed < std::time::Duration::from_secs(3), "{elapsed:?}");
+}
+
+fn free_udp_addr() -> SocketAddr {
+    let conn = UdpSocket::bind("127.0.0.1:0").unwrap();
+    conn.local_addr().unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// New for musivum from here on.
 
 /// A STUN server of the test's own: on the loopback interface, on a port of the system's
 /// choosing. It answers as the test says.
@@ -267,11 +475,11 @@ fn test_get_external_ip() {
     // No local address: the system chooses one, and nothing is validated.
     assert_eq!(
         "127.0.0.1",
-        get_external_ip(&Context::background(), &servers, None).unwrap()
+        get_external_ip(&Context::background(), &servers, None, &[]).unwrap()
     );
     assert_eq!(
         "127.0.0.1",
-        get_external_ipv4(&Context::background(), &servers, None).unwrap()
+        get_external_ipv4(&Context::background(), &servers, None, &[]).unwrap()
     );
     assert_eq!(2, responder.requests());
 
@@ -288,12 +496,18 @@ fn test_get_external_ip() {
     });
     assert_eq!(
         "127.0.0.1",
-        get_external_ip(&Context::background(), &[recording.server()], Some(local)).unwrap()
+        get_external_ip(
+            &Context::background(),
+            &[recording.server()],
+            Some(local),
+            &[]
+        )
+        .unwrap()
     );
     assert_eq!(vec![local], *seen.lock());
 
     // The address is the one the server names, whatever it is. (Not validated: that would
-    // send to it.)
+    // send to it.) Without a local address an IPv4 answer would be preferred; there is none.
     let elsewhere = StunResponder::start(|_, req, _| {
         vec![binding_success(
             req.transaction_id,
@@ -302,19 +516,19 @@ fn test_get_external_ip() {
     });
     assert_eq!(
         "2001:db8::7",
-        get_external_ip(&Context::background(), &[elsewhere.server()], None).unwrap()
+        get_external_ip(&Context::background(), &[elsewhere.server()], None, &[]).unwrap()
     );
 
     assert_eq!(
         "STUN servers are required but not defined",
-        get_external_ip(&Context::background(), &[], None)
+        get_external_ip(&Context::background(), &[], None, &[])
             .unwrap_err()
             .to_string()
     );
     // IPv4 is asked for and the server has no such address: nothing is sent.
     assert_eq!(
         "no suitable address found",
-        get_external_ipv4(&Context::background(), &["[::1]:9".to_string()], None)
+        get_external_ipv4(&Context::background(), &["[::1]:9".to_string()], None, &[])
             .unwrap_err()
             .to_string()
     );
@@ -325,7 +539,7 @@ fn test_get_external_ip_answers() {
     // New for musivum: what the exchange makes of answers that are late, not for it, or
     // without an address.
 
-    // The first request is lost: it is sent again after 300 ms. With it comes an answer to
+    // The first request is lost: it is sent again after 500 ms. With it comes an answer to
     // another transaction, which is passed over.
     let lossy = StunResponder::start(|nth, req, from| {
         if nth == 0 {
@@ -340,33 +554,37 @@ fn test_get_external_ip_answers() {
     let start = Instant::now();
     assert_eq!(
         "127.0.0.1",
-        get_external_ip(&Context::background(), &[lossy.server()], None).unwrap()
+        get_external_ip(&Context::background(), &[lossy.server()], None, &[]).unwrap()
     );
     assert_eq!(2, lossy.requests());
     assert!(
-        start.elapsed() >= STUN_RTO.to_std(),
+        start.elapsed() >= std::time::Duration::from_millis(500),
         "{:?}",
         start.elapsed()
     );
 
-    // An answer without the address is an error, and the next server is asked.
+    // An answer without the address is an error of that server, and the answer of another
+    // server is taken.
     let refusing = StunResponder::start(|_, req, _| {
         let mut res = Message::new();
         res.build(&[Box::new(req.transaction_id), Box::new(BINDING_ERROR)])
             .unwrap();
         vec![res.raw]
     });
-    assert!(matches!(
-        get_external_ip(&Context::background(), &[refusing.server()], None),
-        Err(Error::Stun(_))
-    ));
+    let err = get_external_ip(&Context::background(), &[refusing.server()], None, &[]);
+    assert!(
+        matches!(&err, Err(Error::Wrapped(server, err))
+            if *server == refusing.server() && matches!(**err, Error::Stun(_))),
+        "{err:?}"
+    );
     let responder = StunResponder::reflecting();
     assert_eq!(
         "127.0.0.1",
         get_external_ip(
             &Context::background(),
             &[refusing.server(), responder.server()],
-            None
+            None,
+            &[]
         )
         .unwrap()
     );
@@ -384,7 +602,7 @@ fn test_get_external_ip_context() {
     let start = Instant::now();
     let ctx = Context::background().with_timeout(Duration::from_millis(400));
     assert!(matches!(
-        get_external_ip(&ctx, &servers, None),
+        get_external_ip(&ctx, &servers, None, &[]),
         Err(Error::DeadlineExceeded)
     ));
     assert!(
@@ -393,8 +611,8 @@ fn test_get_external_ip_context() {
         "{:?}",
         start.elapsed()
     );
-    // Once at the start and once after 300 ms.
-    assert_eq!(2, silent.requests());
+    // Once at the start: the next would be after 500 ms.
+    assert_eq!(1, silent.requests());
 
     let (ctx, cancel) = Context::background().with_cancel();
     let canceller = std::thread::spawn(move || {
@@ -403,7 +621,7 @@ fn test_get_external_ip_context() {
     });
     let start = Instant::now();
     assert!(matches!(
-        get_external_ip(&ctx, &servers, None),
+        get_external_ip(&ctx, &servers, None, &[]),
         Err(Error::Canceled)
     ));
     assert!(
@@ -414,7 +632,8 @@ fn test_get_external_ip_context() {
     canceller.join().unwrap();
 
     // An address that cannot be reached from the outside (the server names another
-    // loopback address than the one that listens) is not validated: the deadline passes.
+    // loopback address than the one that listens) is not validated: the deadline passes,
+    // and the probe may have said so too.
     let wrong = StunResponder::start(|_, req, from| {
         vec![binding_success(
             req.transaction_id,
@@ -423,10 +642,11 @@ fn test_get_external_ip_context() {
     });
     let local: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
     let ctx = Context::background().with_timeout(Duration::from_millis(400));
-    assert!(matches!(
-        get_external_ip(&ctx, &[wrong.server()], Some(local)),
-        Err(Error::DeadlineExceeded)
-    ));
+    let err = get_external_ip(&ctx, &[wrong.server()], Some(local), &[]).unwrap_err();
+    assert!(
+        err.to_string().ends_with("context deadline exceeded"),
+        "{err}"
+    );
     // Without validation the same answer is taken.
     assert_eq!(
         "127.0.0.2",
@@ -435,7 +655,8 @@ fn test_get_external_ip_context() {
             &[wrong.server()],
             Some(local),
             false,
-            Network::Udp
+            Network::Udp,
+            &[]
         )
         .unwrap()
     );

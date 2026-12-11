@@ -78,6 +78,15 @@ pub enum Error {
     /// A STUN message that cannot be made or read.
     #[error("{0}")]
     Stun(String),
+    #[error("no STUN server answered")]
+    NoStunServerAnswered,
+    /// `fmt.Errorf("%s: %w", what, err)`: a STUN server or an address and what went wrong
+    /// with it.
+    #[error("{0}: {1}")]
+    Wrapped(String, #[source] Box<Error>),
+    /// Go's `errors.Join` of more than one error: their texts, one per line.
+    #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
+    Joined(Vec<Error>),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

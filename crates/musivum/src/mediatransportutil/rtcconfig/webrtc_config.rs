@@ -1,5 +1,5 @@
 // Ported from LiveKit's mediatransportutil, pkg/rtcconfig/webrtc_config.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, and written against musivum's connection layer
 // (`crate::webrtc::peerconnection`) where the original is written against pion. What that
@@ -35,10 +35,10 @@
 //   by it: when the node has no public address (`reachable_without_reflexive_candidates`).
 // - `ICEAddressRewriteRule` and its mode are pion's types, with the fields this package
 //   sets; `net.IPNet` is `IpNet`.
-// - In `get_nat_1to1_ips_for_conf` the goroutines are threads, the mapping keeps the order
-//   in which it was filled (Go's is random), and the wait for answers ends when every
-//   lookup has ended, where the original always waits for its timer.
+// - In `get_nat_1to1_ips_for_conf` the goroutines are threads, and the mapping keeps the
+//   order in which it was filled (Go's is random).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -55,7 +55,10 @@ use crate::webrtc::peerconnection::{
 use crate::{debugw, infow, warnw};
 
 use super::config::{DEFAULT_UDP_BUFFER_SIZE, parse_ip};
-use super::ip::{Context, Interface, Network, get_external_ip_on, interfaces, is_link_local};
+use super::ip::{
+    Context, Interface, Network, get_external_ip_on, interfaces, is_link_local,
+    resolve_external_ip_options, with_stun_ping_timeout, with_validation_timeout,
+};
 use super::{
     DEFAULT_STUN_SERVERS, Error, InterfacesConfig, IpsConfig, RtcConfig, get_local_ip_addresses,
 };
@@ -810,6 +813,13 @@ fn get_nat_1to1_ips_for_conf(
     if stun_servers.is_empty() {
         stun_servers = DEFAULT_STUN_SERVERS.map(str::to_string).to_vec();
     }
+    // Honor the configured lookup timeouts here too, so a deployment that widens
+    // external_ip_stun_timeout for slow STUN gets the same budget for per-interface
+    // NAT mapping as for boot-time node-IP resolution.
+    let ip_opts = vec![
+        with_stun_ping_timeout(rtc_conf.external_ip_stun_timeout),
+        with_validation_timeout(rtc_conf.external_ip_validation_timeout),
+    ];
     let local_ips = get_local_ip_addresses(
         rtc_conf.enable_loopback_candidate,
         true,
@@ -852,70 +862,107 @@ fn get_nat_1to1_ips_for_conf(
         let udp_ports = udp_ports.clone();
         let logger = logger.clone();
         let validate = !rtc_conf.skip_external_ip_validation;
+        let ip_opts = ip_opts.clone();
         wg.push(std::thread::spawn(move || {
-            for port in &udp_ports {
-                let addr = parse_ip(&local_ip)
-                    .ok_or_else(|| Error::InvalidIp(local_ip.clone()))
-                    .and_then(|ip| {
-                        let port = u16::try_from(*port).map_err(|_| Error::Port)?;
-                        get_external_ip_on(
-                            &ctx,
-                            &stun_servers,
-                            Some(SocketAddr::new(ip, port)),
-                            validate,
-                            Network::Udp,
-                        )
-                    });
-                match addr {
-                    Err(err) => {
-                        if is_address_in_use(&err) {
-                            infow!(logger, "failed to get external ip, address already in use", "local" => local_ip, "port" => port);
-                            continue;
-                        }
-                        infow!(logger, "failed to get external ip", "local" => local_ip, "err" => err.to_string());
-                        return;
-                    }
-                    Ok(addr) => {
-                        let _ = addr_tx.send(IpMapping {
-                            external_ip: addr,
-                            local_ip,
+            // every lookup reports once, with an empty externalIP on failure
+            let mut mapping = IpMapping {
+                external_ip: String::new(),
+                local_ip: local_ip.clone(),
+            };
+            'ports: {
+                for port in &udp_ports {
+                    let addr = parse_ip(&local_ip)
+                        .ok_or_else(|| Error::InvalidIp(local_ip.clone()))
+                        .and_then(|ip| {
+                            let port = u16::try_from(*port).map_err(|_| Error::Port)?;
+                            get_external_ip_on(
+                                &ctx,
+                                &stun_servers,
+                                Some(SocketAddr::new(ip, port)),
+                                validate,
+                                Network::Udp,
+                                &ip_opts,
+                            )
                         });
-                        return;
+                    match addr {
+                        Err(err) => {
+                            if is_address_in_use(&err) {
+                                infow!(logger, "failed to get external ip, address already in use", "local" => local_ip, "port" => port);
+                                continue;
+                            }
+                            infow!(logger, "failed to get external ip", "local" => local_ip, "err" => err.to_string());
+                            break 'ports;
+                        }
+                        Ok(addr) => {
+                            mapping.external_ip = addr;
+                            break 'ports;
+                        }
                     }
                 }
+                infow!(logger, "failed to get external ip after all ports tried", "local" => local_ip, "ports" => udp_ports);
             }
-            infow!(logger, "failed to get external ip after all ports tried", "local" => local_ip, "ports" => udp_ports);
+            let _ = addr_tx.send(mapping);
         }));
     }
     drop(addr_tx);
+
+    // The grace period starts once every local address family has a mapping or no
+    // lookup left, so a fast result in one family does not cancel a slower lookup
+    // in the other. ExternalIPOnly drops any IPv4 that is not mapped.
+    let is_ipv4 = |ip: &str| parse_ip(ip).is_some_and(|ip| ip.is_ipv4());
+    let mut pending: HashMap<bool, i64> = HashMap::new();
+    let mut mapped: HashMap<bool, bool> = HashMap::new();
+    for ip in &local_ips {
+        *pending.entry(is_ipv4(ip)).or_default() += 1;
+    }
+    let settled = |pending: &HashMap<bool, i64>, mapped: &HashMap<bool, bool>| {
+        for (family, n) in pending {
+            if *n > 0 && !mapped.get(family).copied().unwrap_or_default() {
+                return false;
+            }
+        }
+        true
+    };
 
     let mut first_resolved = false;
     let mut mapped_ips: Vec<String> = Vec::new();
     // Go's `map[string]string`, external to local, in the order it was filled.
     let mut nat_mapping: Vec<(String, String)> = Vec::new();
-    let mut timeout = Instant::now() + Duration::from_secs(5).to_std();
+    let mut timeout = Instant::now()
+        + resolve_external_ip_options(&ip_opts)
+            .lookup_timeout(!rtc_conf.skip_external_ip_validation)
+            .to_std();
 
-    // Until the timer, or until every lookup has ended.
-    while let Ok(mapping) = addr_rx.recv_timeout(timeout.saturating_duration_since(Instant::now()))
-    {
-        if !first_resolved {
+    let mut remaining = local_ips.len();
+    while remaining > 0 {
+        let Ok(mapping) = addr_rx.recv_timeout(timeout.saturating_duration_since(Instant::now()))
+        else {
+            break;
+        };
+        let family = is_ipv4(&mapping.local_ip);
+        *pending.entry(family).or_default() -= 1;
+        if !mapping.external_ip.is_empty() {
+            mapped.insert(family, true);
+            if let Some((_, local)) = nat_mapping
+                .iter()
+                .find(|(external, _)| *external == mapping.external_ip)
+            {
+                infow!(
+                    logger,
+                    "external ip already resolved, ignore duplicate",
+                    "external" => mapping.external_ip,
+                    "local" => local,
+                    "ignore" => mapping.local_ip);
+            } else {
+                nat_mapping.push((mapping.external_ip, mapping.local_ip.clone()));
+                mapped_ips.push(mapping.local_ip);
+            }
+        }
+        if !first_resolved && settled(&pending, &mapped) {
             first_resolved = true;
             timeout = Instant::now() + Duration::from_secs(1).to_std();
         }
-        if let Some((_, local)) = nat_mapping
-            .iter()
-            .find(|(external, _)| *external == mapping.external_ip)
-        {
-            infow!(
-                logger,
-                "external ip already resolved, ignore duplicate",
-                "external" => mapping.external_ip,
-                "local" => local,
-                "ignore" => mapping.local_ip);
-        } else {
-            nat_mapping.push((mapping.external_ip, mapping.local_ip.clone()));
-            mapped_ips.push(mapping.local_ip);
-        }
+        remaining -= 1;
     }
     cancel.cancel();
     for lookup in wg {
@@ -1072,4 +1119,4 @@ fn mask_v6(ip: Ipv6Addr, prefix: u32) -> Ipv6Addr {
 
 #[cfg(test)]
 #[path = "webrtc_config_test.rs"]
-mod webrtc_config_test;
+pub(super) mod webrtc_config_test;
