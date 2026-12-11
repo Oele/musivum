@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/datachannel/datachannel_writer_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/datachannel/datachannel_writer_test.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the mocks are channels that do not block, as those of
@@ -12,7 +12,6 @@
 // new and say so. The channels of `TestDataChannelWriterConcurrentBufferLimit` are
 // `std::sync::mpsc` channels, and the one the original closes to let the gated writes go on
 // is a flag with a condition variable; its `gatedDataChannelWriter` does block in `send`.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 use std::sync::mpsc;

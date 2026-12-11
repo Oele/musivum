@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/datachannel/datachannel_writer.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/datachannel/datachannel_writer.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust, and written against the data channel of musivum's
@@ -39,7 +39,6 @@
 //   connection's task is what takes in the acknowledgements.
 // - The unexported `write` that `Write` and `WriteWithBufferLimit` call with the writer's
 //   lock held is `do_write`: Rust has one `write` for both spellings.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 
