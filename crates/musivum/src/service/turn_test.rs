@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/turn_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/turn_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A connection the listener closed reads as the end of
 // the stream (`Ok(0)`), which is Go's `io.EOF` error. TestNewTurnServer_InvalidPeerCIDRFailsStartup
@@ -6,8 +6,11 @@
 // server on port 39563, its client on 39564 and its relays on 39545..=39559 (in place of an
 // ephemeral port and 41000..=41200), taking turns on that range
 // (`testutils::lock_fixed_turn_ports`). New: three tests of the certificate read again when
-// its files change (`ReloadingCert`), at the end. Has upstream's fixes after v1.13.11:
-// 042900449 (livekit/livekit#5335).
+// its files change (`ReloadingCert`), at the end. `allocateTURNRelay` and
+// `TestNewTurnServer_RelayAddressFamily` are not ported: the test needs a server on the
+// wildcard address of IPv4 that an IPv6 client reaches, which Go's dual-stack listener is
+// and the listener here (bound to the address as given, IPv4 only) is not, and it would
+// listen on every interface of the machine.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -442,6 +445,23 @@ async fn test_new_turn_tcp_listener_proxy_protocol_requires_trusted_cidrs() {
     assert!(
         new_turn_tcp_listener(&proxy_protocol_turn_config(&["not-a-cidr"]), "127.0.0.1:0").is_err()
     );
+}
+
+// Not here: TestNewTurnServer_RelayAddressFamily (see the header).
+
+#[test]
+fn test_has_ipv6_bind_address() {
+    assert!(!has_ipv6_bind_address(&[]));
+    assert!(!has_ipv6_bind_address(&["0.0.0.0".to_string()]));
+    assert!(!has_ipv6_bind_address(&[
+        "0.0.0.0".to_string(),
+        "10.0.0.1".to_string()
+    ]));
+    assert!(has_ipv6_bind_address(&["::".to_string()]));
+    assert!(has_ipv6_bind_address(&[
+        "0.0.0.0".to_string(),
+        "2001:db8::1".to_string()
+    ]));
 }
 
 #[test]

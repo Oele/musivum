@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/turn.go at v1.13.11.
+// Ported from LiveKit, pkg/service/turn.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The TURN server is pion/turn's as ported (`webrtc::turn`); `NewTurnServer` gives `Ok(None)`
@@ -17,7 +17,6 @@
 //   default `error`) and `component_levels` govern it as in LiveKit.
 // - `getTURNAuthHandlerFunc` gives the handler as pion's `AuthHandler` (an `Arc` of a function).
 // - base62 is jxskiss/base62 as ported (`protocol/utils/base62.rs`).
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -63,6 +62,19 @@ pub(crate) fn parse_peer_cidrs(field: &str, cidrs: &[String]) -> Result<Vec<IpNe
         parsed.push(ipnet);
     }
     Ok(parsed)
+}
+
+// hasIPv6BindAddress reports whether any TURN bind address is IPv6, the only
+// kind that can open an IPv6 relay. It classifies addresses the same way
+// NewTurnServer picks the node IP for each one.
+fn has_ipv6_bind_address(addrs: &[String]) -> bool {
+    for addr in addrs {
+        // `net.ParseIP(addr).To4() == nil`: not an address, or not one of IPv4
+        if !addr.parse::<IpAddr>().is_ok_and(is_ipv4) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Go's `net.JoinHostPort(host, strconv.Itoa(port))`.
@@ -111,6 +123,11 @@ pub fn new_turn_server(
         realm: LIVEKIT_REALM.to_string(),
         auth_handler,
         logger_factory: Some(logger::get_logger().with_component("pion.turn")),
+        // without REQUESTED-ADDRESS-FAMILY, pion picks the relay family from the
+        // address the client reached, so an IPv6 client of a dual-stack 0.0.0.0
+        // listener would be refused (508) an IPv6 relay that no IPv4 bind address
+        // can open. With no IPv6 bind address, keep the RFC 8656 default of IPv4.
+        strict_address_family: !has_ipv6_bind_address(&turn_conf.bind_addresses),
         ..Default::default()
     };
 
