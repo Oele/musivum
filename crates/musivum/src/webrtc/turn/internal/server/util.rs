@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/server/util.go at v5.0.13.
+// Ported from pion/turn, internal/server/util.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust, on tokio (sending is async).
 // - The attributes of a message are `Attr`s (`Arc`s of `stun::Setter`s), so that a response's
@@ -8,7 +8,8 @@
 //   handler) and `Err` with what failed otherwise: the original's `hasAuth` and `err`. The
 //   message integrity is its key; `message_integrity` makes the attribute of it. The check is
 //   made on a copy of the message (the WebRTC library's check changes the message while it
-//   runs).
+//   runs). `errors.Join(err, sendErr)` of a request that does not authenticate is `err` when
+//   the answer with a nonce was sent, and `Error::FailedToSendError` with both otherwise.
 // - MESSAGE-INTEGRITY is computed by the WebRTC library's STUN crate with its default
 //   cryptography (ring), made once for the process.
 
@@ -197,31 +198,33 @@ pub(crate) async fn authenticate_request(
         method: calling_method,
     });
     if !ok {
-        return Err(build_and_send_err(
-            req.conn.as_ref(),
-            req.src_addr,
+        let sent = respond_with_nonce(CODE_UNAUTHORIZED).await;
+
+        return Err(join_send_err(
             Error::NoSuchUser(username_attr.text.clone()),
-            bad_request_msg,
-        )
-        .await);
+            sent,
+        ));
     }
 
     let mut checked = stun_msg.clone();
     if let Err(err) = MessageIntegrity::check(&mut checked, &our_key, crypto()) {
         gen_auth_event(req, stun_msg, calling_method, false);
+        let sent = respond_with_nonce(CODE_UNAUTHORIZED).await;
 
-        return Err(build_and_send_err(
-            req.conn.as_ref(),
-            req.src_addr,
-            err.into(),
-            bad_request_msg,
-        )
-        .await);
+        return Err(join_send_err(err.into(), sent));
     }
 
     gen_auth_event(req, stun_msg, calling_method, true);
 
     Ok(Some((our_key, user_id)))
+}
+
+// errors.Join(err, sendErr): see the header.
+fn join_send_err<T>(err: Error, sent: Result<T, Error>) -> Error {
+    match sent {
+        Ok(_) => err,
+        Err(send_err) => Error::FailedToSendError(send_err.to_string(), err.to_string()),
+    }
 }
 
 fn gen_auth_event(req: &Request<'_>, stun_msg: &Message, calling_method: Method, verdict: bool) {
