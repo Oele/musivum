@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, datatrack/packet_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks that carry their names in the
 // assertion messages. The tests after `test_packet` are new and say so.
@@ -348,6 +348,17 @@ fn test_packet() {
         ]);
         let err = unmarshaled.unmarshal(&bad_packet);
         assert!(err.is_err(), "{name}");
+
+        // repeated extension id
+        let bad_packet = Bytes::from_static(&[
+            0x14, 0x00, 0x0d, 0x05, 0x1a, 0x0a, 0x27, 0x0f, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x01,
+            0x07, 0x00, 0x07, 0x00, 0x00, 0x00, 0xff, 0xfe, 0xfd, 0xfc,
+        ]);
+        let err = unmarshaled.unmarshal(&bad_packet);
+        assert!(
+            matches!(err, Err(Error::ExtensionDuplicateId(_))),
+            "{name}: {err:?}"
+        );
     }
 
     {
@@ -385,6 +396,138 @@ fn test_packet() {
         ]);
         let err = unmarshaled.unmarshal(&bad_packet);
         assert!(err.is_err(), "{name}");
+    }
+
+    {
+        let name = "many empty extensions are bounded";
+        // 2-byte (id, size 0) extensions filling a 64 KiB block
+        let mut raw = vec![0u8; 65532];
+        raw[0] = 1 << EXTENSIONS_SHIFT;
+        let size_field = ((raw.len() - HEADER_LENGTH) / 4 - 1) as u16;
+        raw[EXTENSIONS_SIZE_OFFSET..EXTENSIONS_SIZE_OFFSET + EXTENSIONS_SIZE_LENGTH]
+            .copy_from_slice(&size_field.to_be_bytes());
+        let mut i = EXTENSIONS_SIZE_OFFSET + EXTENSIONS_SIZE_LENGTH;
+        while i < raw.len() {
+            raw[i] = 7;
+            i += 2;
+        }
+
+        let mut unmarshaled = Packet::default();
+        let err = unmarshaled.unmarshal(&Bytes::from(raw));
+        assert!(
+            matches!(err, Err(Error::ExtensionDuplicateId(_))),
+            "{name}: {err:?}"
+        );
+        assert!(unmarshaled.extensions.len() <= 255, "{name}");
+    }
+
+    {
+        let name = "extensions size above 64 KiB round trips";
+        // 255 distinct extensions of 255 bytes: 65535 bytes, more than a uint16 total can hold with the size field
+        let mut raw = vec![
+            0x1c, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00,
+        ];
+        for id in 1..=255u8 {
+            raw.extend_from_slice(&[id, 0xff]);
+            raw.extend_from_slice(&[id; 255]);
+        }
+        raw.extend_from_slice(&[0x00, 0x00, 0x00]);
+        raw.extend_from_slice(b"payload");
+
+        let mut unmarshaled = Packet::default();
+        assert_eq!(
+            Ok(()),
+            unmarshaled.unmarshal(&Bytes::copy_from_slice(&raw)),
+            "{name}"
+        );
+        let buf = unmarshaled.marshal().unwrap();
+        assert_eq!(
+            raw[..EXTENSIONS_SIZE_OFFSET + EXTENSIONS_SIZE_LENGTH],
+            buf[..EXTENSIONS_SIZE_OFFSET + EXTENSIONS_SIZE_LENGTH],
+            "{name}"
+        );
+        assert!(raw == buf, "{name}");
+    }
+
+    {
+        let name = "stale extensions size marshals from the list";
+        // user timestamp + 1 byte participant SID extension, 4 byte payload
+        let raw_packet: &[u8] = &[
+            0x1c, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+            0x02, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2a, 0xff, 0x01, 0x78, 0x00,
+            0xde, 0xad, 0xbe, 0xef,
+        ];
+        let mut received = Packet::default();
+        assert_eq!(
+            Ok(()),
+            received.unmarshal(&Bytes::from_static(raw_packet)),
+            "{name}"
+        );
+
+        let ext_participant_sid = ExtensionParticipantSid::new("PA_abcdefghijkl".into()).unwrap();
+        let ext = ext_participant_sid.marshal().unwrap();
+
+        // by-value copies share the Extensions backing array, so the second copy's ExtensionsSize lags its list
+        // (in Go; a clone here shares nothing)
+        for handle in [101u16, 102] {
+            let mut forwarded = received.clone();
+            forwarded.handle = handle;
+            forwarded.add_extension(ext.clone());
+            let buf = forwarded.marshal().unwrap();
+
+            let mut unmarshaled = Packet::default();
+            assert_eq!(Ok(()), unmarshaled.unmarshal(&Bytes::from(buf)), "{name}");
+            assert_eq!(handle, unmarshaled.handle, "{name}");
+            assert_eq!(received.payload, unmarshaled.payload, "{name}");
+            let got = unmarshaled
+                .get_extension(livekit::DataTrackExtensionId::DteiParticipantSid as u8)
+                .unwrap();
+            assert_eq!(ext.data(), got.data(), "{name}");
+        }
+
+        let mut larger = Packet::default();
+        assert_eq!(
+            Ok(()),
+            larger.unmarshal(&Bytes::from_static(raw_packet)),
+            "{name}"
+        );
+        larger.extensions_size = 52;
+        let buf = larger.marshal().unwrap();
+        assert_eq!(raw_packet, buf.as_slice(), "{name}");
+    }
+
+    {
+        let name = "reused packet unmarshal";
+        let raw_packet: &[u8] = &[
+            0x14, 0x00, 0x0d, 0x05, 0x1a, 0x0a, 0x27, 0x0f, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x03,
+            0xff, 0x0b, 0x70, 0x61, 0x72, 0x74, 0x69, 0x63, 0x69, 0x70, 0x61, 0x6e, 0x74, 0x00,
+            0xff, 0xfe, 0xfd, 0xfc,
+        ];
+        let mut unmarshaled = Packet::default();
+        assert_eq!(
+            Ok(()),
+            unmarshaled.unmarshal(&Bytes::from_static(raw_packet)),
+            "{name}"
+        );
+        assert_eq!(
+            Ok(()),
+            unmarshaled.unmarshal(&Bytes::from_static(raw_packet)),
+            "{name}"
+        );
+        assert_eq!(1, unmarshaled.extensions.len(), "{name}");
+        let buf = unmarshaled.marshal().unwrap();
+        assert_eq!(raw_packet, buf.as_slice(), "{name}");
+
+        let mut no_ext_packet = vec![0x10];
+        no_ext_packet.extend_from_slice(&raw_packet[1..HEADER_LENGTH]);
+        assert_eq!(
+            Ok(()),
+            unmarshaled.unmarshal(&Bytes::from(no_ext_packet)),
+            "{name}"
+        );
+        assert!(!unmarshaled.has_extensions, "{name}");
+        assert!(unmarshaled.extensions.is_empty(), "{name}");
+        assert_eq!(0, unmarshaled.extensions_size, "{name}");
     }
 }
 
@@ -524,7 +667,10 @@ fn describe(data: &[u8]) -> String {
 // New for musivum: inputs with what the original gives for them, taken from a run of 5173
 // pseudo-random inputs through the original and through this port (valid packets with each
 // extension, truncated at every length, with bits flipped; random bytes), in which all agreed.
-// One of each kind of outcome is kept here.
+// One of each kind of outcome is kept here. The run was made at the pin before v1.14.0; of what
+// v1.14.0 changes, only its refusal of a repeated extension ID changes an outcome here, in two
+// inputs, whose expected outcome is that error now (written from the release's code, not from
+// a run of it).
 #[test]
 fn test_unmarshal_and_marshal_as_the_original() {
     const PINNED: &[(&str, &str)] = &[
@@ -643,7 +789,8 @@ fn test_unmarshal_and_marshal_as_the_original() {
         ),
         (
             "0400123456789abc0102030400020101aa0502bbcc05000084b6e2",
-            "OK v=0 s=false f=false x=true h=4660 sn=22136 fn=39612 ts=16909060 es=9 ms=24 exts=[1:aa,5:bbcc,5:] payload=84b6e2 e2ee=ERR extension data too short uts=ERR data track packet extension not found, id: 2 psid=ERR data track packet extension not found, id: 255 first=extension data too short/invalid extension ID/invalid extension ID marshal=0400123456789abc0102030400020101aa0502bbcc05000084b6e2 rt=true short=ERR data track packet buffer size insufficient: 26 < 27 es2=18 add=0400123456789abc0102030400040101aa0502bbcc0500ff0750415f6469666684b6e2 big=ERR extension size is too big: 256 > 255",
+            // v1.14.0 refuses a repeated extension ID (at v1.13.11 the original took it)
+            "ERR duplicate extension ID: 5",
         ),
         (
             "0400123456789abc010203040002bf024142ff034344450050ae28",
@@ -651,7 +798,8 @@ fn test_unmarshal_and_marshal_as_the_original() {
         ),
         (
             "0400123456789abc010203040002ff0241c2ff034344450050ae28",
-            "OK v=0 s=false f=false x=true h=4660 sn=22136 fn=39612 ts=16909060 es=9 ms=24 exts=[255:41c2,255:434445] payload=50ae28 e2ee=ERR data track packet extension not found, id: 1 uts=ERR data track packet extension not found, id: 2 psid=nonutf8 first=invalid extension ID/invalid extension ID/ok marshal=0400123456789abc010203040002ff0241c2ff034344450050ae28 rt=true short=ERR data track packet buffer size insufficient: 26 < 27 es2=14 add=0400123456789abc010203040003ff0750415f64696666ff0343444550ae28 big=ERR extension size is too big: 256 > 255",
+            // v1.14.0 refuses a repeated extension ID (at v1.13.11 the original took it)
+            "ERR duplicate extension ID: 255",
         ),
         (
             "0400123456789abc0102030400030202112220000000000000000000861def",
@@ -707,15 +855,16 @@ fn test_unmarshal_and_marshal_as_the_original() {
     }
 }
 
-// New for musivum: extensions of 64 KiB and more, from the same run. The original keeps the
-// size of the extensions in 16 bits and writes the size field with 16 bit arithmetic: from
-// 65531 bytes of extensions on, what `marshal` makes of a packet that `unmarshal` took does
-// not read back, or reads back as another packet. Ported as it is. What the original gives
-// for these inputs is too long to keep here: its SHA-256 is.
+// New for musivum: extensions of 64 KiB and more, from the same run. At the pin before v1.14.0
+// the original kept the size of the extensions in 16 bits and wrote the size field with 16 bit
+// arithmetic: from 65531 bytes of extensions on, what `marshal` made of a packet that
+// `unmarshal` took did not read back, or read back as another packet (what it gave is kept as
+// its SHA-256, and how it read back). v1.14.0 sizes the field from the extensions (its test
+// "extensions size above 64 KiB round trips") and refuses a repeated extension ID: the IDs of
+// these inputs repeat after 250 extensions, so each is now refused at its 251st (written from
+// the release's code, not from a run of it).
 #[test]
 fn test_extensions_of_64_kib_as_the_original() {
-    use sha2::{Digest, Sha256};
-
     fn repeat_ext(n: usize, size: usize) -> Vec<u8> {
         let mut out = Vec::new();
         for i in 0..n {
@@ -739,7 +888,8 @@ fn test_extensions_of_64_kib_as_the_original() {
         buf
     }
 
-    // the bytes of extensions, the input, how what is marshalled reads back, the SHA-256
+    // the bytes of extensions, the input, how what was marshalled read back before v1.14.0, the
+    // SHA-256 of what the original gave then
     let cases: [(usize, Vec<u8>, &str, &str); 4] = [
         (
             65534,
@@ -782,10 +932,9 @@ fn test_extensions_of_64_kib_as_the_original() {
             "985253447d1e001793b303996d4c7bea3d7c61708c27f2b033045d84265e9ac8",
         ),
     ];
-    for (size, input, read_back, sha256) in cases {
+    for (size, input, _read_back_before, _sha256_before) in cases {
         assert_eq!(12 + 2 + size + 5, input.len(), "{size}");
         let got = describe(&input);
-        assert!(got.contains(read_back), "{size}");
-        assert_eq!(sha256, hex(&Sha256::digest(got.as_bytes())), "{size}");
+        assert_eq!("ERR duplicate extension ID: 1", got, "{size}");
     }
 }

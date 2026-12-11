@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, datatrack/packet.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, datatrack/packet.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The errors are one enum: the ones the original wraps
 // with numbers (`fmt.Errorf("%w: ...")`) carry those numbers, and their texts are the wrapped
@@ -31,10 +31,17 @@ pub enum Error {
     /// ErrExtensionSizeTooBig, with the size of the extension's data.
     #[error("extension size is too big: {0} > 255")]
     ExtensionSizeTooBig(usize),
+    /// ErrExtensionSizeTooBig, with the size of all the extensions, which the size field
+    /// cannot hold.
+    #[error("extension size is too big: {0}")]
+    ExtensionsSizeTooBig(usize),
     #[error("invalid extension ID")]
     ExtensionInvalidId,
     #[error("extension data too short")]
     ExtensionDataTooShort,
+    /// ErrExtensionDuplicateID, with the ID.
+    #[error("duplicate extension ID: {0}")]
+    ExtensionDuplicateId(u8),
     /// What `NewExtensionParticipantSid` makes with `errors.New` on the spot.
     #[error("participantID too long")]
     ParticipantIdTooLong,
@@ -137,6 +144,9 @@ pub struct Header {
 
 impl Header {
     pub fn unmarshal(&mut self, buf: &Bytes) -> Result<usize, Error> {
+        // nil, not [:0]: by-value copies of an earlier header may still share the backing array
+        self.extensions = Vec::new();
+        self.extensions_size = 0;
         if buf.len() < HEADER_LENGTH {
             return Err(Error::HeaderSizeInsufficient(buf.len(), HEADER_LENGTH));
         }
@@ -171,6 +181,7 @@ impl Header {
             let extension_header_size = EXTENSION_ID_LENGTH + EXTENSION_SIZE_LENGTH;
             let mut remaining_size = extensions_size;
             let mut idx = EXTENSIONS_SIZE_OFFSET + EXTENSIONS_SIZE_LENGTH;
+            let mut seen_ids = [false; 256];
             while remaining_size != 0 {
                 // read extension header
                 if buf[idx..].len() < EXTENSION_ID_LENGTH
@@ -195,6 +206,11 @@ impl Header {
                     hdr_size += remaining_size as usize;
                     break;
                 }
+                // GetExtension/AddExtension address one entry per ID, this also bounds a packet to 255 extensions
+                if seen_ids[id as usize] {
+                    return Err(Error::ExtensionDuplicateId(id));
+                }
+                seen_ids[id as usize] = true;
 
                 if buf[idx + 1..].len() < EXTENSION_SIZE_LENGTH
                     || remaining_size < EXTENSION_SIZE_LENGTH as i64
@@ -247,11 +263,11 @@ impl Header {
     }
 
     pub fn marshal_to(&self, buf: &mut [u8]) -> Result<usize, Error> {
-        if buf.len() < HEADER_LENGTH {
-            return Err(Error::HeaderSizeInsufficient(buf.len(), HEADER_LENGTH));
+        let hdr_size = self.marshal_size();
+        if buf.len() < hdr_size {
+            return Err(Error::HeaderSizeInsufficient(buf.len(), hdr_size));
         }
 
-        let mut hdr_size = HEADER_LENGTH;
         buf[0] = self.version << VERSION_SHIFT;
         if self.is_start_of_frame {
             buf[0] |= 1 << START_OF_FRAME_SHIFT;
@@ -270,43 +286,28 @@ impl Header {
         (&mut buf[TIMESTAMP_OFFSET..TIMESTAMP_OFFSET + TIMESTAMP_LENGTH]).put_u32(self.timestamp);
 
         if self.has_extensions {
-            // `uint16` arithmetic in the original, here and for the padding below: it wraps.
-            let extensions_size = (EXTENSIONS_SIZE_LENGTH as u16)
-                .wrapping_add(self.extensions_size)
-                .wrapping_add(3)
-                / 4
-                * 4;
+            // sized from Extensions like MarshalSize, ExtensionsSize is not kept in sync by copies or callers
+            let extensions_size = hdr_size - HEADER_LENGTH;
+            if extensions_size / 4 - 1 > u16::MAX as usize {
+                return Err(Error::ExtensionsSizeTooBig(extensions_size));
+            }
             (&mut buf[EXTENSIONS_SIZE_OFFSET..EXTENSIONS_SIZE_OFFSET + EXTENSIONS_SIZE_LENGTH])
-                .put_u16((extensions_size / 4).wrapping_sub(1));
-            hdr_size += EXTENSIONS_SIZE_LENGTH;
+                .put_u16((extensions_size / 4 - 1) as u16);
 
-            let mut added_size = 0;
             let mut idx = EXTENSIONS_SIZE_OFFSET + EXTENSIONS_SIZE_LENGTH;
             for ext in &self.extensions {
-                buf[idx] = ext.id;
                 if ext.data.len() > 255 {
                     return Err(Error::ExtensionSizeTooBig(ext.data.len()));
                 }
+                buf[idx] = ext.id;
                 buf[idx + EXTENSION_ID_LENGTH] = ext.data.len() as u8;
                 copy(
                     &mut buf[idx + EXTENSION_ID_LENGTH + EXTENSION_SIZE_LENGTH..],
                     &ext.data,
                 );
-
-                let ext_size = ext.data.len() + EXTENSION_ID_LENGTH + EXTENSION_SIZE_LENGTH;
-                idx += ext_size;
-                hdr_size += ext_size;
-                added_size += ext_size;
+                idx += ext.data.len() + EXTENSION_ID_LENGTH + EXTENSION_SIZE_LENGTH;
             }
-
-            let padding_size = extensions_size
-                .wrapping_sub(EXTENSIONS_SIZE_LENGTH as u16)
-                .wrapping_sub(added_size as u16);
-            for i in 0..padding_size {
-                buf[idx + i as usize] = 0;
-            }
-            // The original also moves `idx` past the padding, and does not read it again.
-            hdr_size += padding_size as usize;
+            buf[idx..hdr_size].fill(0);
         }
 
         Ok(hdr_size)
