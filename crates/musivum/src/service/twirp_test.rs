@@ -49,9 +49,7 @@ fn test_convert_err_to_twirp() {
 // the requests and the original's answers. The fakes here answer as those of the Go test do,
 // from the request alone; the calls into rooms and participants go through the bus to fake
 // servers, and a room or participant of `gone` has none (the Go test's psrpc clients answer
-// `ErrNoResponse` for it). While the pin moves to v1.14.0, the JSON answers carry by hand the
-// permission's `can_receive_sensitive_data` of the new protocol, as Go's protojson writes it
-// (`[]`); the file is written again by the Go test once the reference is at the new pin.
+// `ErrNoResponse` for it).
 
 fn musivum_room(name: &str, metadata: &str) -> livekit::Room {
     livekit::Room {

@@ -302,6 +302,7 @@ func newMusivumRoomService(t *testing.T) *service.RoomService {
 		rpc.NewTopicFormatter(),
 		roomClient,
 		participantClient,
+		service.NilRevokeTokenClient{},
 	)
 	require.NoError(t, err)
 	return svc
