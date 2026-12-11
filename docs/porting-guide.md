@@ -23,7 +23,7 @@ way, to look at first.
 ## The header
 
 ```rust
-// Ported from LiveKit, pkg/sfu/rtpmunger.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpmunger.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; <what else differs from the original, if anything>.
 ```

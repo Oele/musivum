@@ -164,6 +164,7 @@ for the Rust library, or not needed. Sizes: source lines / test lines.
 | File | Size | | Depends on | Notes |
 |---|---|---|---|---|
 | `downtrack.go` | 2884 / (1484) | S | forwarder, sequencer, rtpstats, pacer, connectionquality, bwe, ccutils, rtpextension, packettrailer | The subscriber side of a track: receives `ExtPacket`s from a receiver, has the forwarder translate them, writes RTP, answers NACKs from the sequencer, sends padding and probes, handles RTCP from the subscriber. Seams: `TrackLocal` (`Bind`, `Unbind`), `TrackLocalWriter`, `TrackLocalContext`, `RTPTransceiver`, the RTCP reader. Its test is `downtrack_downstream_integration_test.go`, which runs a down track over pion's virtual network (`pkg/testutils/vnettest`) against both estimators: ported after step 3, onto whatever the chosen library offers for a simulated network. |
+| `downtrack_fec.go` | added in v1.14.0 | S | flexfec, pacer | Downstream FlexFEC of a down track (livekit/livekit#5195): binds the encoder to the subscriber's FEC SSRC, feeds it the forwarded packets and paces its repairs after the media. Ported as `downtrack_fec.rs`, with its unit and integration tests. |
 | `forwarder.go` | 2624 / 3131 | P | buffer, codecmunger, videolayerselector, rtpmunger, rtpstats | Which layer a subscriber gets and how packets are rewritten for it; the allocation arithmetic the stream allocator uses. The largest test file of the port. |
 | `receiver_base.go` | 1245 / 289 (`receiver_test.go`) | P | buffer, streamtrackermanager, rtpstats, audio, bucket, sfu/utils (down track spreader) | The publisher side of a track, without the WebRTC part: buffers per layer, forwarding to down tracks, PLI throttling, bitrates per layer. |
 | `receiver.go` | 370 | S | receiver_base, connectionquality | `WebRTCReceiver`: `receiver_base` plus pion's `RTPReceiver` and `TrackRemote`. |
@@ -205,6 +206,7 @@ for the Rust library, or not needed. Sizes: source lines / test lines.
 | `rtpextension/abscapturetime` | 119 | P | mtu helpers | |
 | `rtpextension/dependencydescriptor` | 1478 / 391 | P | | Reads and writes the AV1 dependency descriptor, bit by bit. Has a benchmark file (247 lines of the 391) that becomes a `criterion` bench or is left. |
 | `flexfec` | 524 / 739 | P | rtp | FlexFEC-03 decoder. Tests encode with pion's encoder: see `buffer.go`. |
+| `flexfec` (`encoder.go`, `protection.go`, `loss_aggregator.go`, `fec_rate_table.go`) | added in v1.14.0 | P | rtp | The downstream half (livekit/livekit#5195): the encoder over pion's FlexFEC-03, the protection a subscriber's loss and preset ask for, and libwebrtc's FEC rate table (BSD-3-Clause, in NOTICE). Ported whole, with their tests. |
 | `ccutils` | 1016 | P | | Trend detector, prober, probe regulator. No tests upstream; exercised through `bwe` and the stream allocator. |
 | `bwe` | 200 | P | ccutils | The estimator interface and a null one. |
 | `bwe/remotebwe` | 875 | P | bwe, ccutils | Estimation from REMB and NACKs (for subscribers without transport-wide feedback). No tests upstream. |
@@ -243,6 +245,8 @@ the code is written against the Rust library. X = left out.
 | `mediatrackreceiver.go` | 1247 | L | The codec receivers of a track and its `TrackInfo`. |
 | `mediatracksubscriptions.go` | 366 | L | The subscribers of a track: makes down tracks and adds them to subscribers' transports. |
 | `subscribedtrack.go` | 506 | L | One subscription from the subscriber's side: settings, mute, layers. |
+| `subscribedtrack_fec.go` | added in v1.14.0 | L | The merge of a subscriber's FEC preset with its other settings (livekit/livekit#5195). Ported as a module of `subscribedtrack.rs`. |
+| `nominationfollower.go` | added in v1.14.0 | L | LiveKit's nomination follower, ahead of the release in musivum's `third_party/rtc-ice` (its `MUSIVUM.md`); the switch `DisableNominationFollower` is not carried. |
 | `subscriptionmanager.go` | 1741 / 1077 | L | Desired against actual subscriptions, reconciled; permissions; retries. |
 | `uptrackmanager.go` | 459 / 329 | L | Published tracks and the subscription permissions on them. |
 | `roomtrackmanager.go` | 263 | L | The tracks of a room and who waits for them. |

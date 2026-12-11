@@ -15,7 +15,7 @@ It can run as a standalone service or as a library inside a Rust homeserver.
 
 ## Where it stands
 
-musivum ports LiveKit's server at v1.13.11 file by file, with LiveKit's own tests ported
+musivum ports LiveKit's server at v1.14.0 file by file, with LiveKit's own tests ported
 alongside the code. The upstream revision is recorded in [upstream.toml](upstream.toml).
 
 - A scripted call of two participants with LiveKit's JavaScript SDK in headless Chrome
