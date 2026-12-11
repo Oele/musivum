@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/rtcservice.go at v1.13.11.
+// Ported from LiveKit, pkg/service/rtcservice.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for any HTTP server (see `service/mod.rs`).
 // - The handlers are functions over the `http` crate's `request::Parts`, which carry the
@@ -35,7 +35,8 @@
 //   `drainMessageSource` takes a `write` that returns a future.
 // - `ParticipantInit.reconnect_reason` is the protocol's enum: a reason the protocol does not
 //   know is `RR_UNKNOWN`, where upstream keeps the number.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// - `livekit.AttrRTCJoinRequestTime` (the protocol's livekit/attrs.go, not ported) is the
+//   constant `ATTR_RTC_JOIN_REQUEST_TIME` here, with the protocol's value.
 // The errors of the file are in errors.rs.
 
 use std::collections::HashMap;
@@ -348,10 +349,16 @@ impl RtcService {
 
             pi.adaptive_stream = bool_value(query.get("adaptive_stream"));
             pi.disable_ice_lite = bool_value(query.get("disable_ice_lite"));
+            if let Some(cp) = livekit::CandidateProtocol::from_str_name(
+                &query.get("candidate_protocol").to_uppercase(),
+            ) {
+                pi.candidate_protocol = cp;
+            }
 
             let reconnect_reason = atoi(query.get("reconnect_reason")); // 0 means unknown reason
             pi.reconnect_reason =
                 livekit::ReconnectReason::try_from(reconnect_reason as i32).unwrap_or_default();
+            pi.last_pong_timestamp = atoi(query.get("last_pong_timestamp")); // 0 means not known
 
             if pi.reconnect {
                 pi.id = livekit::ParticipantId::from(query.get("sid"));
@@ -379,6 +386,11 @@ impl RtcService {
 
             pi.adaptive_stream = cs.is_some_and(|cs| cs.adaptive_stream);
             pi.disable_ice_lite = cs.is_some_and(|cs| cs.disable_ice_lite);
+            if let Ok(cp) =
+                livekit::CandidateProtocol::try_from(cs.map_or(0, |cs| cs.candidate_protocol))
+            {
+                pi.candidate_protocol = cp;
+            }
 
             if let Some(cs) = cs
                 && let Some(v) = cs.subscriber_allow_pause
@@ -392,6 +404,7 @@ impl RtcService {
             pi.reconnect = join_request.reconnect;
             pi.reconnect_reason = livekit::ReconnectReason::try_from(join_request.reconnect_reason)
                 .unwrap_or_default();
+            pi.last_pong_timestamp = join_request.last_pong_timestamp;
             pi.id = livekit::ParticipantId::from(join_request.participant_sid);
         }
 
@@ -459,6 +472,9 @@ impl RtcService {
                 "participantInit" => &pi
             );
         }
+
+        // before node selection and the connect attempts below, which are part of the user's wait
+        stamp_join_request_time(&mut pi, started_at);
 
         // give it a few attempts to start session
         let mut result = None;
@@ -1086,6 +1102,24 @@ impl Drop for CloseOnDrop {
             response_source.close();
         }
     }
+}
+
+// `livekit.AttrRTCJoinRequestTime` (see the header)
+const ATTR_RTC_JOIN_REQUEST_TIME: &str = "lk.rtc.joinRequestTime";
+
+// stampJoinRequestTime sets when the server received a new participant's join request.
+fn stamp_join_request_time(pi: &mut ParticipantInit, at: Time) {
+    if pi.reconnect {
+        return;
+    }
+    pi.grants
+        .as_mut()
+        .expect("invalid memory address or nil pointer dereference")
+        .attributes
+        .insert(
+            ATTR_RTC_JOIN_REQUEST_TIME.to_string(),
+            at.unix_milli().to_string(),
+        );
 }
 
 async fn read_initial_response(

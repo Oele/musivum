@@ -1,10 +1,10 @@
-// Ported from LiveKit, pkg/service/rtcservice_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/rtcservice_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The write of `TestDrainMessageSource` returns a future.
-// The tests after it are new. The two before it are upstream's after v1.13.11 (042900449,
-// livekit/livekit#5335): a handler here takes a request's parts and never its body, so a body
-// cannot be read, nor counted (`unreadBody`), and both tests pass without the fix.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// The tests after `TestStampJoinRequestTime`, which follows it, are new. Of the two tests
+// before it (042900449, livekit/livekit#5335): a handler here takes a request's parts and
+// never its body, so a body cannot be read, nor counted (`unreadBody`), and both tests pass
+// without the fix.
 //
 // The tests marked "New for musivum" run the endpoint as a server would: a request's parts
 // (with the grants of `ApiKeyAuthMiddleware` where a token is needed), the local router with
@@ -216,6 +216,66 @@ async fn test_drain_message_source() {
     }
 }
 
+#[test]
+fn test_stamp_join_request_time() {
+    let at = Time::from_unix_nano(1_700_000_000_123 * 1_000_000);
+    let stamped = |mut pi: ParticipantInit| {
+        stamp_join_request_time(&mut pi, at);
+        pi.grants.unwrap().attributes
+    };
+
+    // "new user"
+    let attrs = stamped(ParticipantInit {
+        grants: Some(ClaimGrants {
+            attributes: HashMap::from([("a".to_string(), "b".to_string())]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(
+        HashMap::from([
+            ("a".to_string(), "b".to_string()),
+            (
+                ATTR_RTC_JOIN_REQUEST_TIME.to_string(),
+                "1700000000123".to_string()
+            ),
+        ]),
+        attrs
+    );
+
+    // "reconnect"
+    assert!(
+        stamped(ParticipantInit {
+            reconnect: true,
+            grants: Some(ClaimGrants::default()),
+            ..Default::default()
+        })
+        .is_empty()
+    );
+
+    // "every participant kind"
+    for kind in [
+        livekit::participant_info::Kind::Sip,
+        livekit::participant_info::Kind::Agent,
+        livekit::participant_info::Kind::Egress,
+    ] {
+        let mut grants = ClaimGrants::default();
+        grants.set_participant_kind(kind);
+        assert_eq!(
+            HashMap::from([(
+                ATTR_RTC_JOIN_REQUEST_TIME.to_string(),
+                "1700000000123".to_string()
+            )]),
+            stamped(ParticipantInit {
+                grants: Some(grants),
+                ..Default::default()
+            }),
+            "{}",
+            kind.as_str_name()
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // The endpoint, new for musivum.
 
@@ -380,12 +440,14 @@ const JOIN_GZIP: &str = "CAESYR-LCAAAAAAAAP_i4uFgFGIz0jM01TOQEBBi42AUYJRglGLKTVF
 const JOIN_NONE_RECONNECT: &str = "ElUKDAgBEgYyLjE1LjAYEBIGCAEQARgBGgJtZCIGCgFhEgExIggKBGdvbmUSACoJCgJjMRIDbWljMg4KBW9mZmVyEgN2PTAYAzgBQAFKBlBBX29sZFIA";
 
 // What the original sent for each request, as `protojson` wrote it, with the connection ID
-// set to CO_test.
+// set to CO_test. The time of the join request in the grants' attributes, which the original
+// has put there since d1b95c28 (livekit/livekit#5240) and which changes with every run, is
+// written in by hand as MASKED (see `mask_join_request_time`).
 const START_SESSIONS: &[(&str, &str, &str)] = &[
     (
         "v1-gzip",
         "/rtc/v1?join_request=",
-        r#"{"roomName":"room1", "identity":"alice", "connectionId":"CO_test", "autoSubscribe":true, "autoSubscribeDataTrack":false, "client":{"sdk":"JS", "version":"2.15.0", "protocol":16, "os":"Linux", "deviceModel":"Other", "browser":"Chrome", "browserVersion":"130.0.0", "address":"192.0.2.1"}, "name":"Alice", "grantsJson":"{\"identity\":\"alice\",\"name\":\"Alice\",\"video\":{\"roomJoin\":true,\"room\":\"room1\",\"canUpdateOwnMetadata\":true},\"metadata\":\"md\",\"attributes\":{\"a\":\"1\"}}", "adaptiveStream":true, "subscriberAllowPause":true, "createRoom":{"name":"room1"}, "addTrackRequests":[{"cid":"c1", "name":"mic"}], "publisherOffer":{"type":"offer", "sdp":"v=0", "id":3}, "useSinglePeerConnection":true, "tokenExpiresAt":"1800000000", "apiKey":"APIkey"}"#,
+        r#"{"roomName":"room1", "identity":"alice", "connectionId":"CO_test", "autoSubscribe":true, "autoSubscribeDataTrack":false, "client":{"sdk":"JS", "version":"2.15.0", "protocol":16, "os":"Linux", "deviceModel":"Other", "browser":"Chrome", "browserVersion":"130.0.0", "address":"192.0.2.1"}, "name":"Alice", "grantsJson":"{\"identity\":\"alice\",\"name\":\"Alice\",\"video\":{\"roomJoin\":true,\"room\":\"room1\",\"canUpdateOwnMetadata\":true},\"metadata\":\"md\",\"attributes\":{\"a\":\"1\",\"lk.rtc.joinRequestTime\":\"MASKED\"}}", "adaptiveStream":true, "subscriberAllowPause":true, "createRoom":{"name":"room1"}, "addTrackRequests":[{"cid":"c1", "name":"mic"}], "publisherOffer":{"type":"offer", "sdp":"v=0", "id":3}, "useSinglePeerConnection":true, "tokenExpiresAt":"1800000000", "apiKey":"APIkey"}"#,
     ),
     (
         "v1-none-reconnect",
@@ -396,12 +458,12 @@ const START_SESSIONS: &[(&str, &str, &str)] = &[
         "v0",
         // attributes: {"a":"1","gone":""}
         "/rtc?sdk=js&version=2.1.0&protocol=15&auto_subscribe=0&adaptive_stream=1&disable_ice_lite=true&subscriber_allow_pause=true&auto_subscribe_data_track=1&reconnect_reason=3&attributes=eyJhIjoiMSIsImdvbmUiOiIifQ==",
-        r#"{"roomName":"room1", "identity":"alice", "connectionId":"CO_test", "autoSubscribeDataTrack":true, "client":{"sdk":"JS", "version":"2.1.0", "protocol":15, "os":"Linux", "deviceModel":"Other", "browser":"Chrome", "browserVersion":"130.0.0", "address":"192.0.2.1"}, "name":"Alice", "grantsJson":"{\"identity\":\"alice\",\"name\":\"Alice\",\"video\":{\"roomJoin\":true,\"room\":\"room1\",\"canUpdateOwnMetadata\":true},\"attributes\":{\"a\":\"1\"}}", "adaptiveStream":true, "reconnectReason":"RR_SUBSCRIBER_FAILED", "subscriberAllowPause":true, "disableIceLite":true, "createRoom":{"name":"room1"}, "tokenExpiresAt":"1800000000", "apiKey":"APIkey"}"#,
+        r#"{"roomName":"room1", "identity":"alice", "connectionId":"CO_test", "autoSubscribeDataTrack":true, "client":{"sdk":"JS", "version":"2.1.0", "protocol":15, "os":"Linux", "deviceModel":"Other", "browser":"Chrome", "browserVersion":"130.0.0", "address":"192.0.2.1"}, "name":"Alice", "grantsJson":"{\"identity\":\"alice\",\"name\":\"Alice\",\"video\":{\"roomJoin\":true,\"room\":\"room1\",\"canUpdateOwnMetadata\":true},\"attributes\":{\"a\":\"1\",\"lk.rtc.joinRequestTime\":\"MASKED\"}}", "adaptiveStream":true, "reconnectReason":"RR_SUBSCRIBER_FAILED", "subscriberAllowPause":true, "disableIceLite":true, "createRoom":{"name":"room1"}, "tokenExpiresAt":"1800000000", "apiKey":"APIkey"}"#,
     ),
     (
         "v0-defaults",
         "/rtc?protocol=16",
-        r#"{"roomName":"room1", "identity":"alice", "connectionId":"CO_test", "autoSubscribe":true, "client":{"protocol":16, "os":"Linux", "deviceModel":"Other", "browser":"Chrome", "browserVersion":"130.0.0", "address":"192.0.2.1"}, "name":"Alice", "grantsJson":"{\"identity\":\"alice\",\"name\":\"Alice\",\"video\":{\"roomJoin\":true,\"room\":\"room1\",\"canUpdateOwnMetadata\":true}}", "createRoom":{"name":"room1"}, "tokenExpiresAt":"1800000000", "apiKey":"APIkey"}"#,
+        r#"{"roomName":"room1", "identity":"alice", "connectionId":"CO_test", "autoSubscribe":true, "client":{"protocol":16, "os":"Linux", "deviceModel":"Other", "browser":"Chrome", "browserVersion":"130.0.0", "address":"192.0.2.1"}, "name":"Alice", "grantsJson":"{\"identity\":\"alice\",\"name\":\"Alice\",\"video\":{\"roomJoin\":true,\"room\":\"room1\",\"canUpdateOwnMetadata\":true},\"attributes\":{\"lk.rtc.joinRequestTime\":\"MASKED\"}}", "createRoom":{"name":"room1"}, "tokenExpiresAt":"1800000000", "apiKey":"APIkey"}"#,
     ),
     (
         "v0-reconnect",
@@ -409,6 +471,19 @@ const START_SESSIONS: &[(&str, &str, &str)] = &[
         r#"{"roomName":"room1", "identity":"alice", "connectionId":"CO_test", "reconnect":true, "autoSubscribe":true, "client":{"os":"Linux", "deviceModel":"Other", "browser":"Chrome", "browserVersion":"130.0.0", "address":"192.0.2.1"}, "name":"Alice", "grantsJson":"{\"identity\":\"alice\",\"name\":\"Alice\",\"video\":{\"roomJoin\":true,\"room\":\"room1\",\"canUpdateOwnMetadata\":true}}", "participantId":"PA_old", "reconnectReason":"RR_PUBLISHER_FAILED", "createRoom":{"name":"room1"}, "tokenExpiresAt":"1800000000", "apiKey":"APIkey"}"#,
     ),
 ];
+
+// The join request time in the grants' attributes, which is now or a moment ago, as MASKED.
+fn mask_join_request_time(grants_json: &str) -> String {
+    const KEY: &str = r#""lk.rtc.joinRequestTime":""#;
+    let Some(start) = grants_json.find(KEY).map(|i| i + KEY.len()) else {
+        return grants_json.to_string();
+    };
+    let end = start + grants_json[start..].find('"').unwrap();
+    let at: i64 = grants_json[start..end].parse().unwrap();
+    let now = time::now().unix_milli();
+    assert!(now - 60_000 <= at && at <= now, "{at} is not a moment ago");
+    format!("{}MASKED{}", &grants_json[..start], &grants_json[end..])
+}
 
 // New for musivum: a connect, in the `/rtc/v1` form with a join request (compressed or not)
 // and in the `/rtc` form with the query, reaches the signal server with the `StartSession`
@@ -434,6 +509,7 @@ async fn a_connect_reaches_the_signal_server_with_the_start_session_of_the_origi
         let mut ss = server.last().ss;
         assert!(ss.connection_id.starts_with("CO_"), "{name}");
         ss.connection_id = "CO_test".into();
+        ss.grants_json = mask_join_request_time(&ss.grants_json);
         let expected: serde_json::Value = serde_json::from_str(expected).unwrap();
         assert_eq!(expected, serde_json::to_value(&ss).unwrap(), "{name}");
     }
