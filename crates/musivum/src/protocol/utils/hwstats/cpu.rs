@@ -1,16 +1,18 @@
 // Ported from LiveKit's protocol, utils/hwstats/cpu.go, cpu_all.go and cpu_null.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The monitor of processes is not ported (see the
 // module's description): `procCallback`, `ProcMemoryEntry`, `GroupMemory`, `ProcStats`,
 // `procEntry`, `aggregateMemoryStats`, `NewProcMonitor` and `monitorProcesses`. The platform's
 // monitor, which changes its last sample when it is asked for the idle CPUs, is behind a
-// lock. `NewCPUStats` returns an `Arc`; its worker is a task that holds it until `Stop`. The
+// lock, and is `Any`, so that a test can tell which it is. `NewCPUStats` returns an `Arc`,
+// and takes its options as a vector; its worker is a task that holds it until `Stop`. The
 // `osStatCPUMonitor` of `cpu_all.go` (Linux without cgroup files) and the
 // `nullStatCPUMonitor` of `cpu_null.go` (every system but Linux here) are at the end.
 // `core.Throttle` of frostbyte73/core is `crate::go::core::Throttle`.
 // `strconv.ParseFloat` is Rust's, which takes neither hexadecimal nor underscores.
 
+use std::any::Any;
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
@@ -49,7 +51,7 @@ fn parse_cpu_request_env() -> f64 {
     }
 }
 
-pub(super) trait PlatformCpuMonitor: Send {
+pub(super) trait PlatformCpuMonitor: Any + Send {
     fn get_cpu_idle(&mut self) -> Result<f64, Error>;
     fn num_cpu(&self) -> f64;
 }
@@ -59,22 +61,49 @@ pub struct CpuStats {
     // set by the first sample, the load reads as 0 until then
     sampled: atomic::Bool,
     platform: Mutex<Box<dyn PlatformCpuMonitor>>,
+    host_cpu: bool,
 
     idle_callback: Option<Box<dyn Fn(f64) + Send + Sync>>,
     warning_throttle: Throttle,
     close_chan: CancellationToken,
 }
 
+pub type CpuStatsOption = Box<dyn Fn(&mut CpuStatsOptions) + Send + Sync>;
+
+#[derive(Default)]
+pub struct CpuStatsOptions {
+    host_cpu: bool,
+}
+
+// WithHostCPU measures CPU for the whole host from /proc/stat instead of the container cgroup,
+// for a process that owns its node, so softirq and other processes on the node count as load.
+pub fn with_host_cpu() -> CpuStatsOption {
+    Box::new(|o| {
+        o.host_cpu = true;
+    })
+}
+
 impl CpuStats {
     pub fn new(
         idle_update_callback: Option<Box<dyn Fn(f64) + Send + Sync>>,
+        opts: Vec<CpuStatsOption>,
     ) -> Result<Arc<CpuStats>, Error> {
-        let p = new_platform_cpu_monitor()?;
+        let mut o = CpuStatsOptions::default();
+        for opt in &opts {
+            opt(&mut o);
+        }
+
+        let p: Box<dyn PlatformCpuMonitor> = if o.host_cpu {
+            Box::new(OsStatCpuMonitor::new()?)
+        } else {
+            new_platform_cpu_monitor()?
+        };
 
         let c = Arc::new(CpuStats {
             idle_cpus: atomic::Float64::new(0.0),
             sampled: atomic::Bool::new(false),
             platform: Mutex::new(p),
+            host_cpu: o.host_cpu,
             idle_callback: idle_update_callback,
             warning_throttle: Throttle::new(time::MINUTE),
             close_chan: CancellationToken::new(),
@@ -90,9 +119,12 @@ impl CpuStats {
     }
 
     pub fn num_cpu(&self) -> f64 {
-        let n = effective_cpu_request();
-        if n > 0.0 {
-            return n;
+        // idle from the host monitor is in host CPUs, a container CPU request does not apply
+        if !self.host_cpu {
+            let n = effective_cpu_request();
+            if n > 0.0 {
+                return n;
+            }
         }
         self.platform.lock().num_cpu()
     }
@@ -159,12 +191,10 @@ pub(super) fn new_platform_cpu_monitor() -> Result<Box<dyn PlatformCpuMonitor>, 
 // ---------------------------------------------------------------------------
 // cpu_all.go
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) struct OsStatCpuMonitor {
     prev: super::osstat::CpuStats,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl OsStatCpuMonitor {
     pub(super) fn new() -> Result<OsStatCpuMonitor, Error> {
         let stats = super::osstat::cpu_get()?;

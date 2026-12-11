@@ -103,7 +103,7 @@ pub fn get_node_stats(
     rate_intervals: &[Duration],
 ) -> Result<livekit::NodeStats, hwstats::Error> {
     let cpu_stats = CPU_STATS
-        .get_or_init(|| CpuStats::new(None))
+        .get_or_init(|| CpuStats::new(None, Vec::new()))
         .as_ref()
         .map_err(Clone::clone)?;
     let memory_stats = MEMORY_STATS

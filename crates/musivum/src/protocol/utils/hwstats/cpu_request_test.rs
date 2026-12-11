@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/hwstats/cpu_request_test.go at
-// v1.53.1-0.20261023175527-46332a036e25 (a file without a notice of its own, of a repository
+// v1.56.1-0.20261208141146-21c02abf2b6c (a file without a notice of its own, of a repository
 // licensed under the Apache License, Version 2.0).
 // Copyright LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The subprocess is this test binary again, asked for
@@ -32,6 +32,7 @@ fn new_test_cpu_stats(plat: MockPlatform) -> CpuStats {
         idle_cpus: atomic::Float64::new(0.0),
         sampled: atomic::Bool::new(false),
         platform: Mutex::new(Box::new(plat)),
+        host_cpu: false,
         idle_callback: None,
         warning_throttle: Throttle::new(time::MINUTE),
         close_chan: CancellationToken::new(),
@@ -65,6 +66,7 @@ struct SubprocessResult {
     effective_cpu: f64,
     num_cpu: f64,
     platform_cpu: f64,
+    host_num_cpu: f64,
 }
 
 #[test]
@@ -128,6 +130,13 @@ fn test_effective_cpu_request() {
     }
 }
 
+#[test]
+fn test_num_cpu_host_ignores_cpu_request() {
+    let result = run_subprocess("host ignores cpu request", "2");
+    assert_eq!(2.0, result.num_cpu);
+    assert_eq!(result.platform_cpu, result.host_num_cpu);
+}
+
 fn run_subprocess(name: &str, cpu_request_env: &str) -> SubprocessResult {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args([
@@ -176,10 +185,16 @@ fn test_subprocess_worker() {
     let platform_cpu = plat.num_cpu();
     let c = new_test_cpu_stats(plat);
 
+    let mut host = new_test_cpu_stats(MockPlatform {
+        n_cpu: num_cpu() as f64,
+    });
+    host.host_cpu = true;
+
     let result = SubprocessResult {
         effective_cpu: effective_cpu_request(),
         num_cpu: c.num_cpu(),
         platform_cpu,
+        host_num_cpu: host.num_cpu(),
     };
 
     // on a line of its own: libtest has written the test's name without a line's end

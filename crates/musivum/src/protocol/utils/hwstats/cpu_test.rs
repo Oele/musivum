@@ -1,16 +1,17 @@
 // Ported from LiveKit's protocol, utils/hwstats/cpu_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `TestAggregateMemoryStats` is not ported: it tests the
 // monitor of processes, which is not ported. The CPU stats of `TestGetCPUIdle` are stopped
-// at the end, where the original leaves their worker running.
+// at the end, where the original leaves their worker running. `require.IsType` on the
+// platform's monitor is a downcast of it.
 
 use super::*;
 use crate::testutils::assert_in_delta;
 
 #[test]
 fn test_get_cpu_idle() {
-    let st = CpuStats::new(None).unwrap();
+    let st = CpuStats::new(None, Vec::new()).unwrap();
 
     let idle = st.get_cpu_idle();
     assert!(idle >= 0.0);
@@ -42,6 +43,7 @@ fn test_get_cpu_load() {
         idle_cpus: atomic::Float64::new(0.0),
         sampled: atomic::Bool::new(false),
         platform: Mutex::new(Box::new(platform)),
+        host_cpu: false,
         idle_callback: None,
         warning_throttle: Throttle::new(time::MINUTE),
         close_chan: CancellationToken::new(),
@@ -77,4 +79,13 @@ fn test_get_cpu_load() {
         st.sample_cpu_idle();
         assert_in_delta(c.load, st.get_cpu_load(), 1e-9);
     }
+}
+
+#[test]
+fn test_new_cpu_stats_with_host_cpu() {
+    let c = CpuStats::new(None, vec![with_host_cpu()]).unwrap();
+    let platform = c.platform.lock();
+    let platform: &dyn Any = &**platform;
+    assert!(platform.is::<OsStatCpuMonitor>());
+    c.stop();
 }
