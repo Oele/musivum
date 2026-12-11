@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/ccutils/probe_signal.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/ccutils/probe_signal.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `ProbeSignal` is an enum and its `String()` is
 // `Display`. The test at the end is new: the original has none.

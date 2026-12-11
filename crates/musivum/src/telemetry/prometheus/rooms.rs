@@ -713,7 +713,7 @@ mod tests {
         assert!(TRACK_SUBSCRIBE_CANCELS.load() >= before_total + 3);
     }
 
-    // Ported from LiveKit, pkg/telemetry/prometheus/rooms_test.go at v1.13.11: the original's
+    // Ported from LiveKit, pkg/telemetry/prometheus/rooms_test.go at v1.14.0: the original's
     // two tests, of the functions added for the telemetry service. They run one after the
     // other, as upstream's do, since both look at the same gauge. There is no `Init`.
     static PACKET_TRAILER_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
@@ -782,7 +782,7 @@ mod tests {
         assert_eq!(before, gauge_value(&PROM_TRACK_PACKET_TRAILER_CURRENT));
     }
 
-    // Upstream's test of rooms_test.go after v1.13.11 (042900449, livekit/livekit#5335).
+    // Upstream's test of rooms_test.go that v1.14.0 added (042900449, livekit/livekit#5335).
     #[test]
     fn test_client_metric_label_domains() {
         let labels = |count: &str| {

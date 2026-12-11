@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, utils/parallel.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, utils/parallel.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the workers are jobs on rayon's pool of threads where
 // the original starts goroutines on Go's threads, and the end of a `rayon::in_place_scope` is

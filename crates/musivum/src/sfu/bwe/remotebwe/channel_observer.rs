@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/bwe/remotebwe/channel_observer.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/bwe/remotebwe/channel_observer.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `channelTrend` and `channelCongestionReason` are enums
 // and their `String()` is `Display`; `MarshalLogObject` is `Debug`, written to read like a

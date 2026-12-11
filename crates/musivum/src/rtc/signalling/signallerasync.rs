@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signallerasync.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/signallerasync.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The participant is held weakly, since the participant
 // holds its signaller: a participant that is gone is one that is disconnected.

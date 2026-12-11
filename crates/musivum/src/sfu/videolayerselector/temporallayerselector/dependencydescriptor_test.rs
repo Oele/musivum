@@ -1,5 +1,5 @@
 // Ported from LiveKit,
-// pkg/sfu/videolayerselector/temporallayerselector/dependencydescriptor_test.go at v1.13.11.
+// pkg/sfu/videolayerselector/temporallayerselector/dependencydescriptor_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks that carry their names in the
 // messages of their assertions; the frames of the table are made by the helpers `frame` and

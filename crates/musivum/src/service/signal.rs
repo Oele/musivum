@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/signal.go at v1.13.11.
+// Ported from LiveKit, pkg/service/signal.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node and without psrpc (see `routing/bus.rs`
 // and `routing/signal.rs`). The context parameters are dropped: `SessionHandler::Logger` is

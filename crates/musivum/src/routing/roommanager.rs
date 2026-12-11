@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/roommanager.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/roommanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node and without psrpc. `RoomManagerClient` is
 // `rpc.TypedRoomManagerClient`'s two methods (`CreateRoom` without the context and the

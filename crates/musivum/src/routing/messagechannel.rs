@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/messagechannel.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/messagechannel.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A message is a `Message` (`message.rs`), the channel
 // tokio's, and `ReadChan()` gives its reading end as a `ReadChan`, which a task awaits and a

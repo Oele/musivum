@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/pacer/no_queue.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/pacer/no_queue.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `NewNoQueue` is `NoQueue::new` and gives an `Arc`,
 // as a pacer is shared; the worker goroutine is a task that holds that `Arc`; the `wake`

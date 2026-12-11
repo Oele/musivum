@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/ccutils/probe_regulator.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/ccutils/probe_regulator.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the `yaml` tags of the configuration are left out, as
 // nothing reads a configuration file yet. The tests at the end are new: the original has none.

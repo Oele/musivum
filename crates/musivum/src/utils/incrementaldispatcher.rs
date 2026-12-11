@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/utils/incrementaldispatcher.go at v1.13.11.
+// Ported from LiveKit, pkg/utils/incrementaldispatcher.go at v1.14.0.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the lock is a `Mutex` where the original has a
 // `RWMutex`, because the condition variable needs one (readers that copy items out take it one

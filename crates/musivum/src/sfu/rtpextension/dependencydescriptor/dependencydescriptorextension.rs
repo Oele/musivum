@@ -1,5 +1,5 @@
 // Ported from LiveKit, pkg/sfu/rtpextension/dependencydescriptor/dependencydescriptorextension.go
-// at v1.13.11.
+// at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The errors of the package are one enum, `Error`, which is here: `ErrBufferTooSmall` of
@@ -19,7 +19,6 @@
 // - `String()` is `Display`, with the text Go's fmt gives.
 // - Of Go's `int`s the counts and indexes are `usize`, the identifiers, differences and
 //   dimensions `i64`.
-// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
 
 use std::fmt;
 use std::sync::Arc;

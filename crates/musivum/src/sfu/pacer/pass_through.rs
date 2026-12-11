@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/pacer/pass_through.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/pacer/pass_through.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `NewPassThrough` is `PassThrough::new` and gives an
 // `Arc`, as a pacer is shared; the embedded `Base` is a field, and the methods of `Pacer`

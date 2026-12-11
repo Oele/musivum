@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/requestlimit_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/requestlimit_test.go at v1.14.0.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The limiter is laid over a router whose handler is
 // `readAllHandler`; what the handler records is shared with the test through a lock. A body

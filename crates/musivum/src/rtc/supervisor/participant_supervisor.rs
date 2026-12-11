@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/supervisor/participant_supervisor.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/supervisor/participant_supervisor.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The supervisor is made as an `Arc`, and the goroutine
 // of `checkState` is a task that holds it weakly: it ends at the first tick after `stop`, as

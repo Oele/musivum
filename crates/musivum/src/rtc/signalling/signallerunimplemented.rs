@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signallerunimplemented.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/signallerunimplemented.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. What the methods of the original do is the default
 // bodies of the methods of `ParticipantSignaller` (`interfaces.rs`), and this is the

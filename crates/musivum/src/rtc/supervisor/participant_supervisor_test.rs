@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/supervisor/participant_supervisor_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/supervisor/participant_supervisor_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks, each under a comment with
 // its name. The test at the end is new: upstream's test goes around the timer.

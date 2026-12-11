@@ -1,5 +1,5 @@
 // Ported from LiveKit, pkg/sfu/videolayerselector/temporallayerselector/null_test.go at
-// v1.13.11.
+// v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the original passes a nil packet, here it is an empty
 // one.

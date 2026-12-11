@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signalling.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/signalling.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A message is a `routing::Message`, and nil, which the
 // builders of the lists return for an empty list, is `None`. What a message is built from is

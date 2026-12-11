@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/utils/changenotifier_test.go at v1.13.11.
+// Ported from LiveKit, pkg/utils/changenotifier_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the wait group and the channel the test waits on are
 // one channel that each observer writes to; two notifiers are the same one when they are the

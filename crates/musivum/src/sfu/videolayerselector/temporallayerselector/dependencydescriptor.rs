@@ -1,5 +1,5 @@
 // Ported from LiveKit, pkg/sfu/videolayerselector/temporallayerselector/dependencydescriptor.go
-// at v1.13.11.
+// at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the `switch` of `select` is a chain of `if`s, its
 // `break` leaves a labelled block; the shifts by a count that is not a constant go through

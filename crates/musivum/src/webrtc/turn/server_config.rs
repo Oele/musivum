@@ -1,4 +1,4 @@
-// Ported from pion/turn, server_config.go at v5.0.13.
+// Ported from pion/turn, server_config.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust.
 // - `RelayAddressGenerator` is a trait without `AllocateListener` and `AllocateConn`: RFC 6062's

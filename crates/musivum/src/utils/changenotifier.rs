@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/utils/changenotifier.go at v1.13.11.
+// Ported from LiveKit, pkg/utils/changenotifier.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the notifiers are shared, so they are made and handed
 // out as `Arc`s; the goroutine that calls the observers is a task on the runtime.

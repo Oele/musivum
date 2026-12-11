@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transport/negotiationstate.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/transport/negotiationstate.go at v1.14.0.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `NegotiationState` is an enum and its `String()` is
 // `Display`, without the text for a number that is none of the states, which an enum cannot

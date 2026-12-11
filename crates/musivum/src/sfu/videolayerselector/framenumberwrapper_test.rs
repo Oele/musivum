@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/framenumberwrapper_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/framenumberwrapper_test.go at v1.14.0.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the random frame numbers come from a small generator
 // of this file instead of `math/rand` (what is asserted holds for every sequence); the

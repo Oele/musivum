@@ -1,4 +1,4 @@
-// Ported from pion/turn, lt_cred_test.go at v5.0.13.
+// Ported from pion/turn, lt_cred_test.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The server listens on an ephemeral port of the loopback
 // interface, not on 127.0.0.1:3478 (a TURN server may already run on the machine); the client is

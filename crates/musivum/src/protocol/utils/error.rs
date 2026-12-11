@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, utils/error.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, utils/error.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0. (The original
 // has no copyright line of its own; this is the notice of its repository.)
 // Changes: translated from Go to Rust; an error is one of the targets when it is equal to it

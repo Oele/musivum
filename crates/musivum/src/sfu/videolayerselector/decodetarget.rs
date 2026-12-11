@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/decodetarget.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/decodetarget.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the embedded `buffer.DependencyDescriptorDecodeTarget`
 // is the field `dependency_descriptor_decode_target`; the chain, a pointer that may be nil,

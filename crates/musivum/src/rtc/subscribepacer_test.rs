@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscribepacer_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/subscribepacer_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks; the check of `Delays` on a
 // nil pacer is left out, see there. The two tests at the end are new.

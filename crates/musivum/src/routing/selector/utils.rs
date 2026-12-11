@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/selector/utils.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/selector/utils.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Nodes are taken as a slice of nodes and a node is
 // returned as a copy, where the original passes pointers. `SelectSortedNode` sorts the slice

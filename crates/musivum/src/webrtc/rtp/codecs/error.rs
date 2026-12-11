@@ -1,4 +1,4 @@
-// Ported from pion/rtp, codecs/error.go at v1.10.5.
+// Ported from pion/rtp, codecs/error.go at v1.10.6.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust; the errors are one enum; only the errors of what is
 // ported (`VP9Packet`) are here, `errUnhandledNALUType` and the AV1 error are not.

@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/hwstats/memory.go, memory_all.go and
-// memory_nonlinux.go at v1.53.1-0.20261023175527-46332a036e25.
+// memory_nonlinux.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the three files are one. `getMemory`'s two results
 // are a tuple, used then total, as in Go's order.

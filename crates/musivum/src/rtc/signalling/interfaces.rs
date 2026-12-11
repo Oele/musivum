@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/interfaces.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/interfaces.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A message is a `routing::Message`; one that may be
 // nil, which the builders of `ParticipantSignalling` return and `WriteMessage` takes, is an

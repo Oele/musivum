@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signallingunimplemented.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/signallingunimplemented.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. What the methods of the original do, which is to
 // return nil, is the default bodies of the methods of `ParticipantSignalling`

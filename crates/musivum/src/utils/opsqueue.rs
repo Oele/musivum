@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/utils/opsqueue.go at v1.13.11.
+// Ported from LiveKit, pkg/utils/opsqueue.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The worker goroutine is a thread, not a task: an op is
 // a function that may block, and `<-oq.Stop()` has to be able to wait for the worker from any

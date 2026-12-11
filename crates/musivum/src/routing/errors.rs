@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/errors.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/errors.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors are one enum, the one of the package, with
 // the two of `signal.go` (`ErrSignalWriteFailed`, `ErrSignalMessageDropped`) at the end.

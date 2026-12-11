@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/rtc/errors.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/errors.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors are one enum, the one of the package:
 // errors that other files of `pkg/rtc` define are added to it when those files are ported.
 // New: a variant for each other package whose errors the interfaces of `pkg/rtc/types` pass
 // on, where the original returns that package's `error` as it is. The test at the end is
 // new: the original has none.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {

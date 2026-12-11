@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/ipnet/util.go at v5.0.13.
+// Ported from pion/turn, internal/ipnet/util.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. A `net.Addr` is `net::Addr`, which is always a UDP or a
 // TCP address, so `AddrIPPort` cannot fail and `errFailedToCastAddr` is gone; `AddrEqual` of

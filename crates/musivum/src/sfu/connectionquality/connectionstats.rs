@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/connectionquality/connectionstats.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/connectionquality/connectionstats.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `NewConnectionStats` is `ConnectionStats::new` and
 // gives an `Arc`, which keeps a `Weak` of itself for the worker; the two providers are held

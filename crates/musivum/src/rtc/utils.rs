@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/utils.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/utils.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `Recover`, which is deferred at the top of a goroutine
 // and recovers its panic, cannot be that in Rust: `recover` runs a function and

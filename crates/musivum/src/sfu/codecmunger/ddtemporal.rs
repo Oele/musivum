@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/codecmunger/ddtemporal.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/codecmunger/ddtemporal.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the methods of the interface are in the block that
 // implements the trait, `decision` and `record` in the type's own after it; `shl` at the end

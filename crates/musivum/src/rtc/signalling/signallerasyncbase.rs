@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signallerasyncbase.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/signallerasyncbase.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. What `resSinkMu` guards is in an inner struct, and the
 // functions the original calls with the lock held take that. The base is made as an `Arc`

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/errors.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/errors.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The original file is empty at this version: the
 // errors of the package are variables in the files that return them (`downtrack.go`,

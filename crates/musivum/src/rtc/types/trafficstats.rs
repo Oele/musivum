@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/types/trafficstats.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/types/trafficstats.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the pointers that the original never checks for nil
 // (the stats of a `TrafficTypeStats`, the entries of the lists) are values; the four named

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/frameintegrity.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/frameintegrity.go at v1.14.0.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; a `FrameEntity` does not point to the packet history
 // of its checker, which the checker owns: `FrameEntity::add_packet` is given it; the counts

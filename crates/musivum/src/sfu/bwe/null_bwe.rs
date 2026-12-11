@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/bwe/null_bwe.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/bwe/null_bwe.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. As in the original, `NullBwe` has every method of
 // `Bwe` but `type`, and so is not a `Bwe` itself: the original embeds it in an estimator for

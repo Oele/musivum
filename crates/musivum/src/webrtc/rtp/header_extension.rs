@@ -1,4 +1,4 @@
-// Ported from pion/rtp, header_extension.go at v1.10.5.
+// Ported from pion/rtp, header_extension.go at v1.10.6.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust; only `headerExtensionCheck` is here, which packet.go
 // needs. The types of the file (`HeaderExtension`, `OneByteHeaderExtension`,

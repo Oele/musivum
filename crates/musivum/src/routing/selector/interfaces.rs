@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/selector/interfaces.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/selector/interfaces.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `ErrUnsupportedSelector` is in errors.rs. A node is
 // taken and returned by value: the original returns the pointer it was given, here a copy.

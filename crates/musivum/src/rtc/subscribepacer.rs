@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscribepacer.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/subscribepacer.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the pacer is made as an `Arc`, as the room manager
 // hands the one of the node to every participant. A pacer that is off, a nil pointer

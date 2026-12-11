@@ -1,5 +1,5 @@
 // Ported from LiveKit, pkg/metric/metric_config.go, with the configuration structs of
-// pkg/metric/metric_timestamper.go, metrics_collector.go and metrics_reporter.go, at v1.13.11.
+// pkg/metric/metric_timestamper.go, metrics_collector.go and metrics_reporter.go, at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; only the configuration structs and their defaults.
 // The rest of pkg/metric is not ported yet; the structs are here, next to the configuration

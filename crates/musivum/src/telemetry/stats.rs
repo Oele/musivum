@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/telemetry/stats.go at v1.13.11.
+// Ported from LiveKit, pkg/telemetry/stats.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `TrackStats` is a method of `TelemetryServiceImpl`
 // (`telemetryService` upstream), which its implementation of the interface hands on to

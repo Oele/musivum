@@ -2,7 +2,7 @@
 //! building TURN clients and servers. What LiveKit's embedded TURN server
 //! (`service/turn.rs`) is made of.
 //!
-//! Ported from pion/turn v5.0.13 (the version LiveKit's `go.mod` names): `server.go`,
+//! Ported from pion/turn v5.1.3 (the version LiveKit's `go.mod` names): `server.go`,
 //! `server_config.go`, `lt_cred.go`, the three relay address generators, `errors.go`,
 //! `addr_family.go`, `stun_conn.go` and the internal packages the server uses (`allocation`,
 //! `auth`, `ipnet`, `server`, and of `proto` what the WebRTC library's TURN crate does not

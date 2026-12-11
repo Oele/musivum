@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/base.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/base.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `Base` is held by the selectors as a field, not
 // through a pointer they share: `get_base` is on the trait, see videolayerselector.rs. The

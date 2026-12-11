@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/framenumberwrapper.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/framenumberwrapper.go at v1.14.0.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the original has no constructor and is made as a
 // struct literal with its logger, so the fields are open to the package and the rest is

@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/server/short_nonce.go at v5.0.13.
+// Ported from pion/turn, internal/server/short_nonce.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. `NonceManager` is a trait. The key comes from `rand`'s
 // generator for keys (the thread's, cryptographically secure), where Go's `crypto/rand` cannot

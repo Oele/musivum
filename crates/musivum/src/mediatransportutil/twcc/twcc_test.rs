@@ -1,5 +1,5 @@
 // Ported from LiveKit's mediatransportutil, pkg/twcc/twcc_test.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are a loop over the table. One case of
 // the table fails upstream: it is kept with its expected value, and what the original does is

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signalhandlerunimplemented.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/signalhandlerunimplemented.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. What the method of the original does is the default
 // body of the method of `ParticipantSignalHandler` (`interfaces.rs`), and this is the handler

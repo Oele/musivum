@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, datatrack/extension_user_timestamp.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `new` gives the value, not a pointer to it, and
 // `unmarshal` borrows the extension; `binary.Size` of the timestamp is `size_of`.

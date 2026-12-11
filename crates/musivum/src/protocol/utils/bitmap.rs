@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, utils/bitmap.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, utils/bitmap.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the type constraint is a trait; a shift by 64, which
 // gives zero in Go, is written out as that.

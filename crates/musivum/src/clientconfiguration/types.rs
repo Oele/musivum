@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/clientconfiguration/types.go at v1.13.11.
+// Ported from LiveKit, pkg/clientconfiguration/types.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the client's information is a reference, which cannot
 // be nil (see staticconfiguration.rs), and the configuration is given by value, `None` where

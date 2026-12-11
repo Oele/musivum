@@ -1,4 +1,4 @@
-// Ported from pion/webrtc (as LiveKit builds it: livekit/webrtc-pion v4.2.18-warp.7),
+// Ported from pion/webrtc (as LiveKit builds it: livekit/webrtc-pion v4.2.25-warp.5),
 // rtpcodec.go, rtcpfeedback.go, rtpcodingparameters.go, mimetype.go and webrtc.go.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust; only the types and constants that LiveKit's code names

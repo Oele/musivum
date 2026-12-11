@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/basic_auth.go at v1.13.11.
+// Ported from LiveKit, pkg/service/basic_auth.go at v1.14.0.
 // Copyright LiveKit, Inc. Licensed under the Apache License, Version 2.0 (the file has no
 // header of its own; the repository's licence).
 // Changes: translated from Go to Rust, as a middleware of axum where the original is one of

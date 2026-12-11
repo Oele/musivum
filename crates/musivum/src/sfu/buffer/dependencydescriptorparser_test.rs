@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/dependencydescriptorparser_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/dependencydescriptorparser_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; a structure is made as an `Arc`, as the descriptors
 // and the parser hold it; the feeder returns the descriptor or the error (the original

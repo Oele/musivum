@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/rtpextension/dependencydescriptor/bitstreamwriter.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpextension/dependencydescriptor/bitstreamwriter.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the writer borrows the buffer it writes to; numbers of
 // bits are `i64` (Go's `int`), as in the reader; where the original moves its slice on by a

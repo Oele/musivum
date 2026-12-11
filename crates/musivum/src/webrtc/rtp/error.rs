@@ -1,4 +1,4 @@
-// Ported from pion/rtp, error.go at v1.10.5.
+// Ported from pion/rtp, error.go at v1.10.6.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust; the errors are one enum. It also has the two errors
 // that audiolevelextension.go and playoutdelayextension.go define, and Go's

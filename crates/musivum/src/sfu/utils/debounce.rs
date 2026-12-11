@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/utils/debounce.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/utils/debounce.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust. At this version the original is a debouncer of its

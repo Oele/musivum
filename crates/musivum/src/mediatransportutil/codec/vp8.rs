@@ -1,5 +1,5 @@
 // Ported from LiveKit's mediatransportutil, pkg/codec/vp8.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors of the package are one enum, which also has
 // the errors that h26xhelper.go makes in place (`errors.New`, `fmt.Errorf`); a `&[u8]` is

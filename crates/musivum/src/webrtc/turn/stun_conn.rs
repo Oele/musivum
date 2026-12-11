@@ -1,4 +1,4 @@
-// Ported from pion/turn, stun_conn.go at v5.0.13.
+// Ported from pion/turn, stun_conn.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust.
 

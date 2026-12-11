@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/telemetry/statsworker_test.go at v1.13.11.
+// Ported from LiveKit, pkg/telemetry/statsworker_test.go at v1.14.0.
 // Licensed under the Apache License, Version 2.0 (the original file has no copyright line).
 // Changes: translated from Go to Rust. The worker's nil service is a `Weak` that leads
 // nowhere. Logging a nil worker is logging `None` (`Option<Arc<StatsWorker>>`, as

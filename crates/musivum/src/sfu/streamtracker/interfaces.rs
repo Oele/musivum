@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/streamtracker/interfaces.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/streamtracker/interfaces.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `StreamStatusChange` is an enum and its `String()` is
 // `Display`, without the text for a value that is none of the three; the methods of

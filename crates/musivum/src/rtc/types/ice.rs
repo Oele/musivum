@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/types/ice.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/types/ice.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the candidates are those of the WebRTC library musivum
 // stands on, under the names the connection layer gives them: pion's `webrtc.ICECandidate`,

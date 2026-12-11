@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/utils/downtrackspreader_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/utils/downtrackspreader_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `accept` of the test sender is atomic, because the
 // test changes it after the sender has been stored and is shared; slices of senders are

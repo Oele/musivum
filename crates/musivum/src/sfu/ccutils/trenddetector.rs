@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/ccutils/trenddetector.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/ccutils/trenddetector.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the type constraint `int64 | float64` is a trait;
 // `TrendDirection` is an enum and its `String()` is `Display`; `MarshalLogObject` is `Debug`,

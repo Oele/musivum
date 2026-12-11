@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/connectionquality/scorer.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/connectionquality/scorer.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `qualityTransitionScore`, a map in the original, is a
 // function, which gives Go's zero value for the quality the map has no entry for; what

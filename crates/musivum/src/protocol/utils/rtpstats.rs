@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, utils/rtpstats.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, utils/rtpstats.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the sums wrap as Go's do. A time is kept here as what
 // a timestamp of the protocol holds, seconds and nanoseconds since 1970 (`GoTime`, at the end

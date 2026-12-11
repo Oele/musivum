@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/bwe/bwe.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/bwe/bwe.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `BWEType` and `CongestionState` are enums and their
 // `String()` is `Display`; the two interfaces are traits, whose methods take `&self`: an

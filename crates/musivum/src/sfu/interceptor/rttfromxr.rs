@@ -1,5 +1,5 @@
 // Ported from LiveKit's mediatransportutil, pkg/interceptor/rttfromxr.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0. (The original
 // has no copyright line of its own; this is the notice of its repository.)
 // Changes: translated from Go to Rust.

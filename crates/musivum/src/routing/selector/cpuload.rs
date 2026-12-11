@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/selector/cpuload.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/selector/cpuload.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the nodes are copies (see utils.rs). A node without
 // statistics panics, as in the original (see `stats` in utils.rs).

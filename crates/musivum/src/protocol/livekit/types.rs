@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, livekit/types.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, livekit/types.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; only the identifier types are here (the YAML
 // conversions and the tracing attributes of the original are not used by musivum). The

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/node.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/node.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `Clone()` is `clone_node()`: a method `clone` would be
 // shadowed by `Arc`'s own wherever the node is held as an `Arc<dyn LocalNode>`. The node's

@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, auth/provider_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The key file of the test is written next to the test
 // binary (in `target/`), not in the system's directory for temporary files. The original has

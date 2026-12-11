@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/null.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/null.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the embedded `*Base` is the field `base`, and the
 // selector says where it is: every method of the trait is `Base`'s.

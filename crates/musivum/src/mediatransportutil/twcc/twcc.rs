@@ -1,5 +1,5 @@
 // Ported from LiveKit's mediatransportutil, pkg/twcc/twcc.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the responder is made as an `Arc`, as it is shared by
 // the buffers of a publisher; the callback, a field that the original writes without the

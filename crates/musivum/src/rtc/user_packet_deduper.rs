@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/user_packet_deduper.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/user_packet_deduper.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `uuid.UUID` is the 16 bytes it is, and
 // `uuid.FromBytes`, which only checks that there are 16 of them, the conversion of the nonce

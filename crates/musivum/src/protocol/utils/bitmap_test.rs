@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/bitmap_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `BenchmarkBitmap` is left out. The tests after
 // `test_bitmap` are new and say so.
