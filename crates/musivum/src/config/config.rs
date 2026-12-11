@@ -25,9 +25,7 @@
 //   has the text Rust gives it.
 // - An `int` is an `i64`. A slice that is nil and one that is empty are the same `Vec`, so
 //   `bind_addresses: []` is `bind_addresses` left out.
-// - Not taken from v1.14.0: the downstream FlexFEC of livekit/livekit#5195
-//   (`FlexFECConfig.DownstreamEnabled` and its comment), which is ported with the rest of
-//   that change; and what is for parts that are not ported: `numericCLIFlag` of the
+// - Not taken from v1.14.0, as it is for parts that are not ported: `numericCLIFlag` of the
 //   generated flags (livekit/livekit#5022), `NodeStatsConfig.HostCPU` (livekit/livekit#5095)
 //   and the check in `NewConfig` that puts back the default of a `stats_update_interval`
 //   that is not positive (livekit/livekit#5309), which reads `node_stats`.
@@ -499,16 +497,20 @@ impl CongestionControlConfig {
     }
 }
 
-// FlexFECConfig controls FlexFEC-03 recovery on the publisher -> SFU leg.
+// FlexFECConfig controls FlexFEC-03 independently on each media leg.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlexFecConfig {
     // negotiate flexfec-03 with publishers and use it to recover lost upstream packets
     /// `upstream_enabled` in YAML.
     pub upstream_enabled: bool,
+    // allow repair packets for subscribers that negotiate flexfec-03 and select a per-track FEC preset
+    /// `downstream_enabled` in YAML.
+    pub downstream_enabled: bool,
 }
 
 yaml_struct!(FlexFecConfig, "config.FlexFECConfig", {
     upstream_enabled: "upstream_enabled",
+    downstream_enabled: "downstream_enabled",
 });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

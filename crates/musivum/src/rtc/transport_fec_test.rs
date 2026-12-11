@@ -225,6 +225,7 @@ fn test_web_rtc_config_flex_fec() {
         let mut conf = new_config();
         conf.rtc.flex_fec = config::FlexFecConfig {
             upstream_enabled: true,
+            ..Default::default()
         };
 
         let mut web_rtc_config = WebRtcConfig::new(&conf).unwrap();

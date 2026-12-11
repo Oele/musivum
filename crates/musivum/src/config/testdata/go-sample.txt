@@ -197,6 +197,7 @@ rtc.external_ip_retries=0
 rtc.external_ip_retry_interval=0
 rtc.external_ip_stun_timeout=0
 rtc.external_ip_validation_timeout=0
+rtc.flexfec.downstream_enabled=false
 rtc.flexfec.upstream_enabled=false
 rtc.force_tcp=false
 rtc.forward_stats.report_interval=0
