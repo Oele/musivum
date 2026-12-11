@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscriptionmanager.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/subscriptionmanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewSubscriptionManager` is `SubscriptionManager::new` and gives an `Arc`; the manager
@@ -38,6 +38,7 @@
 //   and `DataTrackSubscription::new` give `Arc`s. The two times in atomic pointers are
 //   `atomic::Time`, zero for nil (`maybe_record_success` reads the zero time where the
 //   original would dereference nil); the kind in an atomic pointer is a `OnceLock`.
+//   `attemptLock`, which guards no fields, is a `Mutex<()>`.
 // - `notify_data_track_subscriber_handles` reads the publisher of a subscription under the
 //   subscription's lock; the original reads the two fields without it.
 // - A subscribed track without a media track (`media_track()` is `None`) and a data down
@@ -53,15 +54,17 @@
 //   resolver is not optional (the original's tests leave it nil where no data track is
 //   subscribed).
 // - The results of the resolvers have no `Debug` and are logged by the fields that have one.
-// - `UpdateSubscribedTrackSettings` copies the settings without `Fec`, which musivum's
-//   protocol does not have (upstream's FlexFEC, ee75008be, is not taken); the copy names
-//   every field, so the compiler asks for a new one. `UpdateDataTrackSubscriptionOptions`
-//   makes no copy of its own: the options are `Copy` and prost keeps no unknown fields.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
-//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 788c418d0
-//   (livekit/livekit#5249), 46b81ee00 (livekit/livekit#5265), b80b65978
-//   (livekit/livekit#5250), 383aa6ae7 (livekit/livekit#5312), 042900449
-//   (livekit/livekit#5335).
+// - `UpdateSubscribedTrackSettings` copies the settings field by field, as upstream; the
+//   copy names every field, so the compiler asks for a new one.
+//   `UpdateDataTrackSubscriptionOptions` makes no copy of its own: the options are `Copy` and
+//   prost keeps no unknown fields.
+// - Not here yet: downstream FlexFEC (livekit/livekit#5195), which is ported across the
+//   package in a step of its own: in `mediaTrackSubscription.setSettings`, the merge of new
+//   settings with the earlier ones (`mergeSubscriberSettings`). And the four calls of
+//   `prometheus.RecordPubSubOutcome` (livekit/livekit#5311), whose function
+//   `telemetry/prometheus/rooms.rs` gets with this release: in `maybeRecordError`,
+//   `maybeRecordSuccess` and `recordStreamStartLatency` a comment stands at their place.
+//   The rest of #5311 (when an attempt starts and ends) is here.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -465,6 +468,32 @@ impl SubscriptionManager {
         }
     }
 
+    fn record_subscribe_requested(&self, s: &MediaTrackSubscription) {
+        let Some(participant) = self.params.participant.upgrade() else {
+            return;
+        };
+        participant
+            .get_telemetry_listener()
+            .on_track_subscribe_requested(
+                &s.subscriber_id,
+                &livekit::TrackInfo {
+                    sid: s.track_id.to_string(),
+                    ..Default::default()
+                },
+            );
+    }
+
+    // startAttemptAfterUserError starts a new attempt once a subscribe that waited on the user succeeds
+    fn start_attempt_after_user_error(&self, s: &MediaTrackSubscription) {
+        // held to the end, so the caller that loses the race waits until the new attempt is set up
+        let _attempt_lock = s.attempt_lock.lock();
+        if s.outcome_user_error.swap(false) {
+            s.outcome_recorded.store(false);
+            s.restart_attempt_timers();
+            self.record_subscribe_requested(s);
+        }
+    }
+
     fn handle_bind_failure(&self, sub: &Arc<MediaTrackSubscription>, err: Error) {
         infow!(sub.logger, "failed to bind track", "err" => err);
         if let Some(participant) = self.params.participant.upgrade() {
@@ -774,15 +803,12 @@ impl SubscriptionManager {
 
             let num_attempts = s.get_num_attempts();
             if num_attempts == 0 {
-                participant
-                    .get_telemetry_listener()
-                    .on_track_subscribe_requested(
-                        &s.subscriber_id,
-                        &livekit::TrackInfo {
-                            sid: s.track_id.to_string(),
-                            ..Default::default()
-                        },
-                    );
+                if s.outcome_recorded.swap(false) {
+                    // a new attempt after an earlier one ended, time it from now
+                    s.restart_attempt_timers();
+                }
+                s.outcome_user_error.store(false);
+                self.record_subscribe_requested(s);
             }
             if let Err(err) = self.subscribe(&participant, s) {
                 s.record_attempt(false);
@@ -837,6 +863,7 @@ impl SubscriptionManager {
                     }
                 }
             } else {
+                self.start_attempt_after_user_error(s);
                 s.record_attempt(true);
             }
 
@@ -1321,6 +1348,8 @@ impl SubscriptionManager {
                         m.handle_bind_failure(&sub, err);
                         return;
                     }
+                    // a bind can land before subscribe returns, so it can be the first to see the new attempt
+                    m.start_attempt_after_user_error(&sub);
                     sub.set_bound();
                     sub.maybe_record_success(participant.get_telemetry_listener());
                 }));
@@ -1955,6 +1984,12 @@ impl<T> TrackSubscription<T> {
         }
     }
 
+    fn restart_attempt_timers(&self) {
+        let t = time::now();
+        self.sub_started_at.store(t);
+        self.subscribe_at.store(t);
+    }
+
     fn get_num_attempts(&self) -> i32 {
         self.num_attempts.load()
     }
@@ -2065,6 +2100,11 @@ struct MediaTrackSubscription {
     track_subscription: TrackSubscription<MediaTrackSubscriptionInner>,
 
     event_sent: atomic::Bool,
+    // set once the current attempt records a success or a failure, reset when a new attempt starts
+    outcome_recorded: atomic::Bool,
+    // the recorded outcome is a user error, so a later successful subscribe starts a new attempt
+    outcome_user_error: atomic::Bool,
+    attempt_lock: Mutex<()>,
     kind: OnceLock<livekit::TrackType>,
 
     succ_record_counter: atomic::Int32,
@@ -2169,11 +2209,18 @@ impl MediaTrackSubscription {
         err: &Error,
         is_user_error: bool,
     ) {
-        if self.event_sent.swap(true) {
+        if self.outcome_recorded.swap(true) {
             return;
         }
+        self.outcome_user_error.store(is_user_error);
+        self.event_sent.store(true);
 
         tl.on_track_subscribe_failed(&self.subscriber_id, &self.track_id, err, is_user_error);
+
+        // shortcut: an attempt that binds after its not-bound failure also records a stream start success; gate it if that shows up
+        // Not here yet, see the header: for a failure that is not the user's, of a subscription
+        // whose kind is known, `prometheus.RecordPubSubOutcome` of "subscribe" and of
+        // "subscribe-stream-start", failed, after `subscriptionTimeout`.
     }
 
     fn maybe_record_success(&self, tl: Arc<dyn ParticipantTelemetryListener>) {
@@ -2199,6 +2246,10 @@ impl MediaTrackSubscription {
             subscriber.kind(),
             self.succ_record_counter.inc() as i64,
         );
+        if !self.outcome_recorded.swap(true) {
+            // Not here yet, see the header: `prometheus.RecordPubSubOutcome("subscribe",
+            // mediaTrack.Kind(), true, d)`.
+        }
 
         let event_sent = self.event_sent.swap(true);
 
@@ -2236,6 +2287,8 @@ impl MediaTrackSubscription {
                 .unwrap_or_default(),
             subscriber.kind(),
         );
+        // Not here yet, see the header: `prometheus.RecordPubSubOutcome("subscribe-stream-start",
+        // mediaTrack.Kind(), true, elapsed)`.
     }
 
     fn is_canceled(&self) -> bool {

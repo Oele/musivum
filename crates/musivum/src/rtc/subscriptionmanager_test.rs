@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscriptionmanager_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/subscriptionmanager_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks.
 // - `init()`, which shortens three times for every test of the package, is the three
@@ -34,18 +34,13 @@
 //   participant when the manager is made. The tests of the data track give their mock
 //   participant a data track transport, and read a data down track's close callback with
 //   `on_close_for_test`.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), c8196add0
-//   (livekit/livekit#5177), 529bd357b (livekit/livekit#5196), 46b81ee00
-//   (livekit/livekit#5265), b80b65978 (livekit/livekit#5250), 383aa6ae7
-//   (livekit/livekit#5312), 4b9f2f75e (livekit/livekit#5274), 042900449
-//   (livekit/livekit#5335).
-// - Of 042900449: the tests that fill the subscription budget, or read entries that have
-//   only settings, use a manager without a worker (`new_manual_subscription_manager`) where
-//   the original holds `notFoundTimeout` at a minute or makes the manager without its
-//   worker. The checks of unknown fields are left out: prost keeps none.
-// - Of 4b9f2f75e only its change to this file is here: the two helpers that close a track
-//   wait for its close callback, which the manager registers when the install returns. The
-//   wait blocks the test's thread (`eventually`), as the helpers are called from stubs too.
+// - The tests that fill the subscription budget, or read entries that have only settings,
+//   use a manager without a worker (`new_manual_subscription_manager`) where the original
+//   holds `notFoundTimeout` at a minute or makes the manager without its worker. The checks
+//   of unknown fields are left out: prost keeps none.
+// - The two helpers that close a track wait for its close callback by blocking the test's
+//   thread (`eventually`), as the helpers are called from stubs too.
+// - `TestSubscribeAfterUserErrorStartsNewAttempt` reads no metric yet: see at its place.
 
 use std::sync::LazyLock;
 
@@ -1325,7 +1320,8 @@ async fn test_subscription_limits() {
     assert!(!s2.needs_subscribe());
     assert_eq!(2, sub_count.load());
     assert!(s2.get_subscribed_track().is_some());
-    assert_eq!(2, tl.on_track_subscribe_requested_call_count());
+    // the subscribe after the limit wait is a new attempt
+    assert_eq!(3, tl.on_track_subscribe_requested_call_count());
     assert_eq!(1, sm.get_subscribed_tracks().len());
 
     // ensure bound
@@ -1338,7 +1334,7 @@ async fn test_subscription_limits() {
     assert!(s.is_desired());
     time::sleep(SUBSCRIPTION_TIMEOUT * 2).await;
     assert!(s.needs_subscribe());
-    assert_eq!(3, tl.on_track_subscribe_requested_call_count());
+    assert_eq!(4, tl.on_track_subscribe_requested_call_count());
     assert_eq!(2, tl.on_track_subscribe_failed_call_count());
     assert_eq!(1, sm.get_subscribed_tracks().len());
 }
@@ -1384,6 +1380,182 @@ async fn test_fail_track_bind() {
     // an unknown track is ignored
     sm.fail_track_bind(&"unknown".into(), unsupported_codec());
     assert_eq!(1, tl.on_track_subscribe_failed_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscribe_failure_after_resubscribe() {
+    let sm = new_test_subscription_manager();
+    sm.participant.active_at_returns(time::now());
+    let resolver = new_test_resolver(true, true, "pub", "pubID");
+    sm.set_track_resolver({
+        let resolver = resolver.clone();
+        move |sub, track_id| resolver.resolve(sub, track_id)
+    });
+
+    sm.subscribe_to_track(&"track".into(), false);
+    let s = sm.subscription("track");
+    eventually_async(
+        || s.get_subscribed_track().is_some(),
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    )
+    .await; // track was not subscribed
+    set_test_subscribed_track_bound(s.get_subscribed_track().unwrap());
+    eventually_async(|| !s.needs_bind(), SUB_SETTLE_TIMEOUT, SUB_CHECK_INTERVAL).await; // track was not bound
+
+    // the subscription works for longer than the timeout, then its track closes
+    time::sleep(SUBSCRIPTION_TIMEOUT * 2).await;
+    let first = s.get_subscribed_track().unwrap();
+    set_test_subscribed_track_closed(first.clone(), false);
+    eventually_async(
+        || {
+            s.get_subscribed_track()
+                .is_some_and(|st| !Arc::ptr_eq(&st, &first))
+        },
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    )
+    .await; // track was not subscribed again
+
+    // the new attempt is counted and gets its own timeout
+    let tl = sm.telemetry_listener();
+    assert_eq!(2, tl.on_track_subscribe_requested_call_count());
+    time::sleep(SUBSCRIPTION_TIMEOUT / 2).await;
+    assert_eq!(0, tl.on_track_subscribe_failed_call_count());
+
+    // the new track never binds, so the second attempt fails
+    eventually_async(
+        || tl.on_track_subscribe_failed_call_count() == 1,
+        SUB_SETTLE_TIMEOUT,
+        SUB_CHECK_INTERVAL,
+    )
+    .await; // failure of the second attempt was not recorded
+    let (_, track_id, err, is_user_error) = tl.on_track_subscribe_failed_args_for_call(0);
+    assert_eq!(livekit::TrackId::from("track"), track_id);
+    assert_eq!(Error::TrackNotBound, err);
+    assert!(!is_user_error);
+}
+
+// `livekit_pubsub_outcome_ms`, which the original reads with `promSum` for the case of a
+// bind during the subscribe, is not here yet (see the header). In its place the test waits
+// for the success of the new attempt to reach telemetry, and checks that the request of the
+// new attempt was counted by then: that is what makes the original's metric count the
+// success.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_subscribe_after_user_error_starts_new_attempt() {
+    for bind_during_subscribe in [false, true] {
+        let name = format!("bindDuringSubscribe={bind_during_subscribe}");
+        let sm = new_test_subscription_manager_with_params(TestSubscriptionParams {
+            subscription_limit_audio: 1,
+            subscription_limit_video: 1,
+            ..Default::default()
+        });
+        let p = sm.participant.clone();
+        p.active_at_returns(time::now());
+        let resolver = new_test_resolver(true, true, "pub", "pubID");
+        sm.set_track_resolver({
+            let resolver = resolver.clone();
+            move |sub, track_id| resolver.resolve(sub, track_id)
+        });
+        let tl = sm.telemetry_listener();
+
+        sm.subscribe_to_track(&"track".into(), false);
+        let s = sm.subscription("track");
+        eventually_async(
+            || s.get_subscribed_track().is_some(),
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // track was not subscribed
+        eventually_async(
+            || {
+                set_test_subscribed_track_bound(s.get_subscribed_track().unwrap());
+                !s.needs_bind()
+            },
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // track was not bound
+
+        // the second track waits on the limit and records a user error
+        sm.subscribe_to_track(&"track2".into(), false);
+        let s2 = sm.subscription("track2");
+        eventually_async(
+            || tl.on_track_subscribe_failed_call_count() == 1,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // limit failure was not recorded
+        let (_, _, err, is_user_error) = tl.on_track_subscribe_failed_args_for_call(0);
+        assert_eq!(Error::SubscriptionLimitExceeded, err, "{name}");
+        assert!(is_user_error, "{name}");
+        assert_eq!(2, tl.on_track_subscribe_requested_call_count(), "{name}");
+
+        if bind_during_subscribe {
+            // the permission check runs after the track is set and before subscribe returns
+            let bound = Arc::new(atomic::Bool::default());
+            // the stub holds the subscription weakly: the fake keeps its stubs
+            let s2 = Arc::downgrade(&s2);
+            p.can_subscribe_calls(move || {
+                if let Some(st) = s2.upgrade().and_then(|s2| s2.get_subscribed_track())
+                    && !bound.swap(true)
+                {
+                    set_test_subscribed_track_bound(st);
+                }
+                true
+            });
+        }
+        let successes = tl.on_track_subscribed_call_count();
+        // the count of requests when a success reaches telemetry; the stub holds the
+        // listener weakly, as the fake keeps its stubs
+        let requested_at_success = Arc::new(Mutex::new(Vec::new()));
+        {
+            let tl_weak = Arc::downgrade(&tl);
+            let requested_at_success = requested_at_success.clone();
+            tl.on_track_subscribed_calls(move |_, _, _, _| {
+                if let Some(tl) = tl_weak.upgrade() {
+                    requested_at_success
+                        .lock()
+                        .push(tl.on_track_subscribe_requested_call_count());
+                }
+            });
+        }
+
+        // a slot opens: the subscribe that follows is a new attempt
+        sm.unsubscribe_from_track(&"track".into());
+        time::sleep(RECONCILE_INTERVAL).await;
+        set_test_subscribed_track_closed(s.get_subscribed_track().unwrap(), false);
+        if bind_during_subscribe {
+            // the new attempt records its success, after it counts the request
+            eventually_async(
+                || tl.on_track_subscribed_call_count() == successes + 1,
+                SUB_SETTLE_TIMEOUT,
+                SUB_CHECK_INTERVAL,
+            )
+            .await; // success of the new attempt was not recorded
+            assert_eq!(Some(&3), requested_at_success.lock().last(), "{name}");
+            assert_eq!(3, tl.on_track_subscribe_requested_call_count(), "{name}");
+            assert_eq!(1, tl.on_track_subscribe_failed_call_count(), "{name}");
+            continue;
+        }
+        eventually_async(
+            || tl.on_track_subscribe_requested_call_count() == 3,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // new attempt was not counted
+
+        // the new attempt never binds, so it records its own failure
+        eventually_async(
+            || tl.on_track_subscribe_failed_call_count() == 2,
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // bind failure of the new attempt was not recorded
+        let (_, _, err, is_user_error) = tl.on_track_subscribe_failed_args_for_call(1);
+        assert_eq!(Error::TrackNotBound, err, "{name}");
+        assert!(!is_user_error, "{name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

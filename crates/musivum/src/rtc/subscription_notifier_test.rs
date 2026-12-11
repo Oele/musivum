@@ -1,21 +1,21 @@
-// Ported from LiveKit, pkg/rtc/subscription_notifier_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/subscription_notifier_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. Upstream added this file after v1.13.11, with the fix
-// it tests. It is a module of subscriptionmanager_test.rs, whose test manager and helpers it
-// uses. `newManualSubscriptionManager` stops the worker of a manager and opens the manager
-// again; here the manager is made without a worker (`new_without_worker`), and the test holds
-// the receiving halves of its queues. The subscriber that the original sets as
-// `sm.params.Participant` afterwards is given when the manager is made. The room is one of
-// room_test.rs, where upstream calls `NewRoom` with `telemetry.NullTelemetryService{}`. A
-// channel that is only closed is a `Step`; the goroutines are threads of a scope, which enter
-// the runtime, and the waits block the test's thread. The subscriber fake gives a data track
-// transport, which the real data track needs for the down track it makes (nil does there
-// upstream), and a data down track's close callback is read with `on_close_for_test`.
-// `getSub` gives either kind of subscription as a `TrackSubscriptionView`. `t.Cleanup` and
-// `defer release()` are guards; the one that releases the gate is also in the scope, so that
-// a failed wait does not leave a thread blocked on it. The stubs hold the manager and the
-// track weakly: the fakes keep their stubs.
-// Has upstream's fixes after v1.13.11: b80b65978 (livekit/livekit#5250).
+// Changes: translated from Go to Rust. It is a module of subscriptionmanager_test.rs, whose
+// test manager and helpers it uses. `newManualSubscriptionManager` stops the worker of a
+// manager and opens the manager again; here the manager is made without a worker
+// (`new_without_worker`), and the test holds the receiving halves of its queues. The
+// subscriber that the original sets as `sm.params.Participant` afterwards is given when the
+// manager is made. The room is one of room_test.rs, where upstream calls `NewRoom` with
+// `telemetry.NullTelemetryService{}` (and `config.DefaultConfig.Limit`, which the room has
+// no use for here: see room.rs). A channel that is only closed is a `Step`; the goroutines
+// are threads of a scope, which enter the runtime, and the waits block the test's thread.
+// The subscriber fake gives a data track transport, which the real data track needs for the
+// down track it makes (nil does there upstream), and a data down track's close callback is
+// read with `on_close_for_test`. `getSub` gives either kind of subscription as a
+// `TrackSubscriptionView`. `t.Cleanup` and `defer release()` are guards; the one that
+// releases the gate is also in the scope, so that a failed wait does not leave a thread
+// blocked on it. The stubs hold the manager and the track weakly: the fakes keep their
+// stubs.
 
 use std::sync::Once;
 use std::time::Duration as StdDuration;
