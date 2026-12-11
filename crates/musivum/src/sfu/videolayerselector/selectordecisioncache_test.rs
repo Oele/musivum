@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/selectordecisioncache_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/selectordecisioncache_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the function given to `expect_decision` writes to a
 // list behind a lock, since it has to be `Send + Sync`; `require.NoError` followed by
 // `require.Equal` on the decision is one comparison with `Ok(..)`; the time bound of
 // `test_selector_decision_cache_jump_is_bounded` is ten seconds in a build without
-// optimisation, see there. Has upstream's fixes after v1.13.11: 042900449
-// (livekit/livekit#5335).
+// optimisation, see there.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

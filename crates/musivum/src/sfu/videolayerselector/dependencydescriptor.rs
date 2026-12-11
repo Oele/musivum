@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/dependencydescriptor.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/dependencydescriptor.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The embedded `*Base` is the field `base`. `new_from_other` takes the selector it
@@ -27,7 +27,6 @@
 //   `invalidate_key_frame` and `restart`.
 // - The lines of logging that are commented out in the original are kept so, as the macros
 //   would be written.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};

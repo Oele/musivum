@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/ddforwarder.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/ddforwarder.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The fields `descriptor` and `activeDecodeTargetsBitmask` are gone: they are the storage
@@ -8,8 +8,6 @@
 // - The `switch` of `forward` is a chain of `if`s. `new_from_other` and `seed_state` take an
 //   `Option<&..>` where the original takes a pointer that may be nil, `get_state` gives an
 //   `Option`.
-// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), 9a2693259
-//   (livekit/livekit#5114), 042900449 (livekit/livekit#5335).
 
 use std::sync::Arc;
 

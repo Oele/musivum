@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/framechain.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/framechain.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - A chain is pointed at by the selector, by the decode targets it protects and by the
@@ -11,7 +11,6 @@
 // - What the chain gives the cache to call holds the chain weakly, where the original's
 //   method value keeps it alive. A chain that nothing else holds any more would only change
 //   itself when called.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::{Arc, Weak};
 

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/selectordecisioncache.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/selectordecisioncache.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `selectorDecision` is an enum of its four values and is public, since public functions
@@ -9,7 +9,6 @@
 // - The cache has no lock, as in the original. The selector and its frame chains share it as
 //   an `Arc<Mutex<SelectorDecisionCache>>` where the original shares a pointer. A function
 //   given to `expect_decision` is called with that lock held, so it must not call the cache.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::fmt;

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/ddforwarder_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/videolayerselector/ddforwarder_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `forward` gives the decoded descriptor as an `Option`, `None` where the original gives
@@ -8,8 +8,6 @@
 //   is in the original.
 // - `TestDDForwarderAllocations`: the assertion on allocations per call is left out, see
 //   there. The calls are made as often as `testing.AllocsPerRun` makes them.
-// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), 9a2693259
-//   (livekit/livekit#5114), 042900449 (livekit/livekit#5335).
 
 use super::super::dependencydescriptor::dependencydescriptor_test::{
     DEPENDENCY_DESCRIPTOR_FIXTURE, hex_decode_string,
