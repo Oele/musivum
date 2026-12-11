@@ -118,8 +118,7 @@ pub enum Error {
     GzipReadFailed(String),
     #[error("decompressed data too large")]
     GzipTooLarge,
-    /// `errors.New` of `ValidateConnectRequest`, after v1.13.11 (042900449,
-    /// livekit/livekit#5335).
+    /// `errors.New` of `ValidateConnectRequest`, since 042900449 (livekit/livekit#5335).
     #[error("publish identity suffix is no longer supported")]
     PublishIdentitySuffixNotSupported,
 
