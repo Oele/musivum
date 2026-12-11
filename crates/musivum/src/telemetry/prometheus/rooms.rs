@@ -1,13 +1,15 @@
-// Ported from LiveKit, pkg/telemetry/prometheus/rooms.go at v1.13.11.
+// Ported from LiveKit, pkg/telemetry/prometheus/rooms.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Only the functions that ported code calls are here,
 // more are added as they are needed. The collectors are musivum's own (see the module's
 // description) and are statics, so there is no `initRoomStats` to call first; the constant
 // labels `node_id` and `node_type` are left to whoever serves the metrics. The labels of
 // `promPubSubTime` are written out, where the original appends to `promStreamLabels` of
-// `packets.go`. A count of cancels that is negative panics as the original's counter does.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for
-// `RecordSessionJoinLatency`, which is not ported.
+// `packets.go`. A count of cancels or failures that is negative panics as the original's
+// counter does. `RecordSessionJoinLatency` is not ported. `rooms_included.go` and its test
+// (livekit/livekit#5239, the opt-in gauge `livekit_room_included_total`) are not ported: the
+// gauge needs regular expressions, which musivum has no dependency for, and the setting
+// `prometheus.room_exclude_regex`, which its configuration does not have.
 
 use std::collections::HashMap;
 
@@ -20,8 +22,8 @@ use crate::protocol::livekit;
 // read by the node's statistics upstream (`node.go`)
 pub(super) static TRACK_SUBSCRIBE_CANCELS: atomic::Int32 = atomic::Int32::new(0);
 
-pub static PROM_TRACK_SUBSCRIBE_COUNTER: MetricVec<Counter, 2> =
-    MetricVec::new(["state", "error"], Counter::new);
+pub static PROM_TRACK_SUBSCRIBE_COUNTER: MetricVec<Counter, 3> =
+    MetricVec::new(["state", "error", "user_error"], Counter::new);
 pub static PROM_PUB_SUB_TIME: MetricVec<Histogram<7>, 7> = MetricVec::new(
     // append(promStreamLabels, "sdk", "kind", "count")
     [
@@ -35,6 +37,12 @@ pub static PROM_PUB_SUB_TIME: MetricVec<Histogram<7>, 7> = MetricVec::new(
     ],
     || Histogram::new([100.0, 200.0, 500.0, 700.0, 1000.0, 5000.0, 10000.0]),
 );
+pub static PROM_PUB_SUB_OUTCOME: MetricVec<Histogram<8>, 3> =
+    MetricVec::new(["direction", "type", "outcome"], || {
+        Histogram::new([
+            100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 15000.0,
+        ])
+    });
 pub static PROM_SUBSCRIBE_PACE_SHADOW: MetricVec<Histogram<14>, 1> =
     MetricVec::new(["rate"], || {
         Histogram::new([
@@ -152,6 +160,11 @@ pub(super) fn collect(families: &mut Vec<MetricFamily>) {
         &PROM_PUB_SUB_TIME,
     ));
     families.push(MetricFamily::of_vec(
+        "livekit_pubsub_outcome_ms",
+        "Time to publish or subscribe a track, one sample per attempt. A failed attempt records the time it failed at.",
+        &PROM_PUB_SUB_OUTCOME,
+    ));
+    families.push(MetricFamily::of_vec(
         "livekit_subscribe_pace_shadow_delay_ms",
         "Wait that pacing video subscribes at each rate would add, per video subscribe.",
         &PROM_SUBSCRIBE_PACE_SHADOW,
@@ -258,6 +271,22 @@ pub fn record_subscribe_stream_start_time(
     );
 }
 
+// RecordPubSubOutcome records how long one publish or subscribe attempt took, or the time it failed at.
+pub fn record_pub_sub_outcome(
+    direction: &str,
+    track_type: livekit::TrackType,
+    success: bool,
+    d: Duration,
+) {
+    let mut outcome = "failure";
+    if success {
+        outcome = "success";
+    }
+    PROM_PUB_SUB_OUTCOME
+        .with_label_values([direction, track_type.as_str_name(), outcome])
+        .observe(d.milliseconds() as f64);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn record_pub_sub_stream_start_time(
     direction: &str,
@@ -294,7 +323,7 @@ pub fn record_subscribe_pace_shadow(delays: &HashMap<String, Duration>) {
 pub fn record_track_subscribe_cancels(num_cancels: i32) {
     TRACK_SUBSCRIBE_CANCELS.add(num_cancels);
     PROM_TRACK_SUBSCRIBE_COUNTER
-        .with_label_values(["cancel", ""])
+        .with_label_values(["cancel", "", ""])
         .add(u64::try_from(num_cancels).expect("counter cannot decrease in value"));
 }
 
@@ -401,6 +430,12 @@ pub fn record_track_publish_cancels(kind: &str, num_cancels: i32) {
         .add(u64::try_from(num_cancels).expect("counter cannot decrease in value"));
 }
 
+pub fn record_track_publish_failures(kind: &str, num_failures: usize) {
+    PROM_TRACK_PUBLISH_COUNTER
+        .with_label_values([kind, "failure"])
+        .add(num_failures as u64);
+}
+
 pub fn record_publish_time(
     country: &str,
     source: livekit::TrackSource,
@@ -438,7 +473,7 @@ pub fn record_track_subscribe_success(kind: &str) {
     TRACK_SUBSCRIBED_CURRENT.inc();
 
     PROM_TRACK_SUBSCRIBE_COUNTER
-        .with_label_values(["success", ""])
+        .with_label_values(["success", "", ""])
         .inc();
     TRACK_SUBSCRIBE_SUCCESS.inc();
 }
@@ -455,14 +490,15 @@ pub fn record_track_unsubscribed(kind: &str) {
 pub fn record_track_subscribe_attempt() {
     TRACK_SUBSCRIBE_ATTEMPTS.inc();
     PROM_TRACK_SUBSCRIBE_COUNTER
-        .with_label_values(["attempt", ""])
+        .with_label_values(["attempt", "", ""])
         .inc();
 }
 
 /// `RecordTrackSubscribeFailure(err error, isUserError bool)`, with the error's text.
 pub fn record_track_subscribe_failure(err: &str, is_user_error: bool) {
+    // strconv.FormatBool(isUserError)
     PROM_TRACK_SUBSCRIBE_COUNTER
-        .with_label_values(["failure", err])
+        .with_label_values(["failure", err, &is_user_error.to_string()])
         .inc();
 
     if is_user_error {
@@ -666,7 +702,7 @@ mod tests {
     fn cancelled_subscribes_count() {
         let count = || {
             PROM_TRACK_SUBSCRIBE_COUNTER
-                .with_label_values(["cancel", ""])
+                .with_label_values(["cancel", "", ""])
                 .get()
         };
         let (before, before_total) = (count(), TRACK_SUBSCRIBE_CANCELS.load());
@@ -805,15 +841,21 @@ mod tests {
         record_track_unsubscribed("a kind of this test");
         assert_eq!(subscribed + 1.0, gauge(&PROM_TRACK_SUBSCRIBED_CURRENT));
 
-        let failures = || {
+        let failures = |user_error: &str| {
             PROM_TRACK_SUBSCRIBE_COUNTER
-                .with_label_values(["failure", "an error of this test"])
+                .with_label_values(["failure", "an error of this test", user_error])
                 .get()
         };
-        let (before, user_errors) = (failures(), TRACK_SUBSCRIBE_USER_ERROR.load());
+        let (before_user, before_other, user_errors) = (
+            failures("true"),
+            failures("false"),
+            TRACK_SUBSCRIBE_USER_ERROR.load(),
+        );
         record_track_subscribe_failure("an error of this test", true);
         record_track_subscribe_failure("an error of this test", false);
-        assert_eq!(before + 2, failures());
+        record_track_subscribe_failure("an error of this test", false);
+        assert_eq!(before_user + 1, failures("true"));
+        assert_eq!(before_other + 2, failures("false"));
         assert!(TRACK_SUBSCRIBE_USER_ERROR.load() > user_errors);
     }
 }

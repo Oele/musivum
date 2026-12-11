@@ -118,6 +118,7 @@ mod tests {
                 "livekit_room_duration_seconds",
                 "livekit_track_subscribe_counter",
                 "livekit_pubsubtime_ms",
+                "livekit_pubsub_outcome_ms",
                 "livekit_subscribe_pace_shadow_delay_ms",
                 "livekit_peer_connection_state",
                 "livekit_participant_total",
