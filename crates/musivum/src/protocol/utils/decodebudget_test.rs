@@ -7,7 +7,8 @@
 // (a reference here), the quadratic growth of protobuf-go's slices (`TestProtoRejectsQuadratic*`:
 // a Rust vector grows by doubling), a schema rebuilt at run time (`TestReloadedDescriptorLayout`:
 // the layouts are worked out per walk), `Any`'s lookahead, the costs of Go's JSON strings, the
-// calibration against Go's allocator and the benchmarks.
+// calibration against Go's allocator (calibration_test.go, cost_test.go), `JSON` (json_test.go,
+// see decodebudget.rs) and the benchmarks (bench_test.go).
 
 use prost_reflect::prost_types::field_descriptor_proto::{Label, Type};
 use prost_reflect::prost_types::{

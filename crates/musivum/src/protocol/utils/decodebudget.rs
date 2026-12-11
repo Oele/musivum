@@ -18,7 +18,8 @@
 //   prost returns by value (protobuf-go allocates it). The margin of 5% stays.
 // - Extensions are unknown fields: prost decodes none. Not here: `Unmarshal` (the caller
 //   decodes with prost after `validate`, see `utils::unmarshal_proto_bounded`) and the
-//   dynamicpb model.
+//   dynamicpb model. Nor `JSON` (json.go), a bound on the tokens of any JSON: nothing musivum
+//   has uses it.
 // - The JSON forms of the well-known types (protojson_wkt.go) are walked as values that no
 //   field takes, and `Any` is not looked into. The JSON is read with serde_json's
 //   deserializer, not with encoding/json's tokens; a value after the document is serde_json's
