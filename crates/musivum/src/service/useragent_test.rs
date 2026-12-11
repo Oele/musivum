@@ -1,7 +1,8 @@
 // New for musivum: what `augment_client_info` makes of user agents of current browsers,
 // against what LiveKit's server (uap-go with uap-core's expressions) made of the same strings
-// in a run of the original at v1.13.11: browser, browser version, operating system, its
-// version, device model.
+// in a run of the original at v1.14.0 (`AugmentClientInfo` of a JS client, with the agent as
+// its `User-Agent`; the same as at v1.13.11, with the older uap-go): browser, browser
+// version, operating system, its version, device model.
 
 use http::Request;
 
