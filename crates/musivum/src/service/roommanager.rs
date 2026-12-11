@@ -99,7 +99,7 @@ use crate::webrtc::peerconnection::Node;
 use crate::{debugw, errorw, infow, warnw};
 
 const TOKEN_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
-const TOKEN_DEFAULT_TTL: Duration = Duration::from_secs(10 * 60);
+pub(super) const TOKEN_DEFAULT_TTL: Duration = Duration::from_secs(10 * 60);
 
 // `version.Version` of the server the original is built as
 const VERSION: &str = "1.14.0";

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/interfaces.go at v1.13.11.
+// Ported from LiveKit, pkg/service/interfaces.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; only what one node needs: the stores of rooms and
 // participants and the room allocator. Not here: `EgressStore`, `IngressStore`, `SIPStore`
@@ -9,10 +9,11 @@
 // stores it again, which comes to the same). A room's internal settings that may be nil are
 // an `Option`, and so are the room names `ListRooms` filters by (nil: all rooms).
 // `OSSServiceStore` has a fake too, which counterfeiter does not make: it is a supertrait of
-// `ObjectStore`, whose fake implements it.
+// `ObjectStore`, whose fake implements it. `IsRoomParticipantRevoked` gives the time as an
+// `Option` where the original gives a pointer that may be nil.
 
 use super::Error;
-use crate::go::time::Duration;
+use crate::go::time::{Duration, Time};
 use crate::protocol::auth::ClaimGrants;
 use crate::protocol::livekit;
 
@@ -112,3 +113,28 @@ pub trait RoomAllocator: Send + Sync {
 }
 
 // SIPStore and AgentStore: not ported (SIP and agents are left out).
+
+pub trait RevokeTokenClient: Send + Sync {
+    fn is_revoke_token_enabled(&self, room: &livekit::RoomName) -> bool;
+    fn revoke_token(
+        &self,
+        room: &livekit::RoomName,
+        identity: &livekit::ParticipantIdentity,
+        not_before: Time,
+    ) -> Result<(), Error>;
+}
+
+pub trait TokenRevocationStore: Send + Sync {
+    fn revoke_room_participant(
+        &self,
+        room: &livekit::RoomName,
+        identity: &livekit::ParticipantIdentity,
+        not_before: Time,
+        ttl: Duration,
+    ) -> Result<(), Error>;
+    fn is_room_participant_revoked(
+        &self,
+        identity: &livekit::ParticipantIdentity,
+        room: &livekit::RoomName,
+    ) -> Result<(bool, Option<Time>), Error>;
+}

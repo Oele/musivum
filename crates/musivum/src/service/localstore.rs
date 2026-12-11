@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/localstore.go at v1.13.11.
+// Ported from LiveKit, pkg/service/localstore.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the agent dispatches and jobs (`StoreAgentDispatch`,
 // `DeleteAgentDispatch`, `ListAgentDispatches`, `StoreAgentJob`, `DeleteAgentJob` and their
@@ -8,20 +8,43 @@
 // the caller's room. The global lock, a Go mutex locked by `LockRoom` and unlocked by
 // `UnlockRoom`, is a flag with a condition variable, since a Rust mutex's guard cannot be
 // held from one call to the next. The methods are in three blocks, one per trait they belong
-// to, each in the original's order.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// to, each in the original's order; `RevokeRoomParticipant` and `IsRoomParticipantRevoked`
+// are a fourth, for `TokenRevocationStore`. The revocations' queue ordered by expiry
+// (`container/list`, whose elements each revocation keeps) is an ordered map, keyed by the
+// expiry and a number counting up with every insertion, so that revocations of the same
+// expiry stay in the order they were queued in, as in the list; the key is what a revocation
+// keeps as its element.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use parking_lot::{Condvar, Mutex, RwLock};
 
-use super::{Error, ObjectStore, OssServiceStore, ServiceStore};
-use crate::go::time::{self, Duration};
+use super::{
+    Error, ObjectStore, OssServiceStore, ServiceStore, TokenRevocationStore,
+    gen_room_participant_revocation_identifier,
+};
+use crate::go::time::{self, Duration, Time};
 use crate::protocol::livekit;
+
+const TOKEN_REVOCATION_CLEANUP_INTERVAL: Duration = time::MINUTE;
+
+#[derive(Clone, Debug)]
+struct TokenRevocation {
+    id: String,
+    not_before: Time,
+    expires_at: Time,
+    expire_ele: ExpireEle,
+}
+
+// `*list.Element`: the revocation's key in the queue
+type ExpireEle = (Time, u64);
 
 // encapsulates CRUD operations for room settings
 pub struct LocalStore {
+    // `revocationLock sync.RWMutex` and what it guards
+    revocation_lock: RwLock<TokenRevocations>,
+
     lock: RwLock<LocalStoreInner>,
     // `globalLock sync.Mutex`: whether it is locked, and where a locker waits for it
     global_lock: Mutex<bool>,
@@ -38,9 +61,25 @@ struct LocalStoreInner {
         HashMap<livekit::RoomName, HashMap<livekit::ParticipantIdentity, livekit::ParticipantInfo>>,
 }
 
+struct TokenRevocations {
+    token_revocations: HashMap<String, TokenRevocation>,
+    // ordered by expiresAt
+    token_revocation_queue: BTreeMap<ExpireEle, String>,
+    // the number of the next insertion into the queue
+    queued: u64,
+    last_revocation_cleanup: Time,
+}
+
 impl LocalStore {
     pub fn new() -> Arc<LocalStore> {
         Arc::new(LocalStore {
+            revocation_lock: RwLock::new(TokenRevocations {
+                token_revocations: HashMap::new(),
+                token_revocation_queue: BTreeMap::new(),
+                queued: 0,
+                last_revocation_cleanup: time::now(),
+            }),
+
             lock: RwLock::new(LocalStoreInner::default()),
             global_lock: Mutex::new(false),
             global_unlocked: Condvar::new(),
@@ -248,3 +287,108 @@ impl OssServiceStore for LocalStore {
 
 // StoreAgentDispatch, DeleteAgentDispatch, ListAgentDispatches, StoreAgentJob and
 // DeleteAgentJob: not ported (agents are left out).
+
+impl TokenRevocationStore for LocalStore {
+    fn revoke_room_participant(
+        &self,
+        room: &livekit::RoomName,
+        identity: &livekit::ParticipantIdentity,
+        not_before: Time,
+        ttl: Duration,
+    ) -> Result<(), Error> {
+        let now = time::now();
+        let not_before = Time::unix(not_before.unix_secs(), 0);
+        let expires_at = now.add(ttl);
+
+        let mut s = self.revocation_lock.write();
+
+        s.cleanup_revoked_tokens_locked(now);
+
+        let id = gen_room_participant_revocation_identifier(identity, room);
+        let Some(mut r) = s.token_revocations.get(&id).cloned() else {
+            let mut r = TokenRevocation {
+                id: id.clone(),
+                not_before,
+                expires_at,
+                expire_ele: (Time::ZERO, 0),
+            };
+            s.queue_token_revocation_locked(&mut r);
+            s.token_revocations.insert(id, r);
+            return Ok(());
+        };
+
+        // an expired revocation that was not cleaned up yet is replaced
+        if !now.before(r.expires_at) || not_before.after(r.not_before) {
+            r.not_before = not_before;
+        }
+        if expires_at.after(r.expires_at) {
+            r.expires_at = expires_at;
+            s.token_revocation_queue.remove(&r.expire_ele);
+            s.queue_token_revocation_locked(&mut r);
+        }
+        s.token_revocations.insert(id, r);
+        Ok(())
+    }
+
+    fn is_room_participant_revoked(
+        &self,
+        identity: &livekit::ParticipantIdentity,
+        room: &livekit::RoomName,
+    ) -> Result<(bool, Option<Time>), Error> {
+        let now = time::now();
+
+        let s = self.revocation_lock.read();
+        let mut not_before = None;
+        if let Some(r) = s
+            .token_revocations
+            .get(&gen_room_participant_revocation_identifier(identity, room))
+            && now.before(r.expires_at)
+        {
+            not_before = Some(r.not_before);
+        }
+        let cleanup_due = s.is_revoked_tokens_cleanup_due_locked(now);
+        drop(s);
+
+        if cleanup_due {
+            self.revocation_lock
+                .write()
+                .cleanup_revoked_tokens_locked(now);
+        }
+
+        Ok((not_before.is_some(), not_before))
+    }
+}
+
+impl TokenRevocations {
+    fn queue_token_revocation_locked(&mut self, r: &mut TokenRevocation) {
+        // after every revocation that does not expire later, where the original inserts it
+        r.expire_ele = (r.expires_at, self.queued);
+        self.queued += 1;
+        self.token_revocation_queue
+            .insert(r.expire_ele, r.id.clone());
+    }
+
+    fn is_revoked_tokens_cleanup_due_locked(&self, now: Time) -> bool {
+        !self.token_revocation_queue.is_empty()
+            && now.sub(self.last_revocation_cleanup) >= TOKEN_REVOCATION_CLEANUP_INTERVAL
+    }
+
+    fn cleanup_revoked_tokens_locked(&mut self, now: Time) {
+        if !self.is_revoked_tokens_cleanup_due_locked(now) {
+            return;
+        }
+        self.last_revocation_cleanup = now;
+
+        while let Some(entry) = self.token_revocation_queue.first_entry() {
+            if now.before(self.token_revocations[entry.get()].expires_at) {
+                break;
+            }
+            let id = entry.remove();
+            self.token_revocations.remove(&id);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tokenrevocation_internal_test.rs"]
+mod tokenrevocation_internal_test;
