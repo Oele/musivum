@@ -16,8 +16,7 @@
 // would pass without testing anything. `TestRestartOfferAnsweredWhileGathering` has no STUN
 // server, which the layer would not gather from (said at the test). The channels of Go that
 // the tests of livekit/livekit#5335 use as gates are `std::sync::mpsc` channels, closed by
-// dropping the sender. `TestAnsweringDTLSRole` is left out with the answering DTLS role of
-// v1.14.0 (transport_impl.rs says why). `TestShutdownICE` reads the selected pair from the
+// dropping the sender. `TestShutdownICE` reads the selected pair from the
 // connection (no `iceTransport`), sends its checks from a socket on the loopback interface
 // (the original's takes any address), builds them with the STUN crate of `rtc`, and has
 // `require.Never` as a loop.
@@ -54,7 +53,6 @@ pub(super) fn web_rtc_config() -> Arc<WebRtcConfig> {
         c.web_rtc_config.nat_1to1_ips = Vec::new();
         c.web_rtc_config.use_mdns = false;
         c.buffer_factory = None;
-        c.answering_dtls_role = DtlsRole::Unspecified;
         Arc::new(c)
     });
     CONFIG.clone()
@@ -1861,8 +1859,58 @@ async fn test_ice_restart_offer_with_rejected_section() {
     let _ = client.close();
 }
 
-// (`TestAnsweringDTLSRole` is not here: the transport does not set the answering DTLS role
-// of v1.14.0 yet, see transport_impl.rs.)
+#[tokio::test(flavor = "multi_thread")]
+async fn test_answering_dtls_role() {
+    let sdk_info = |sdk: livekit::client_info::Sdk| ClientInfo {
+        client_info: Some(Arc::new(livekit::ClientInfo {
+            sdk: sdk as i32,
+            ..Default::default()
+        })),
+    };
+    struct Case {
+        name: &'static str,
+        client_info: ClientInfo,
+        expected: sdp::ConnectionRole,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "js", client_info: sdk_info(livekit::client_info::Sdk::Js), expected: sdp::ConnectionRole::Passive },
+        Case { name: "unknown sdk", client_info: ClientInfo::default(), expected: sdp::ConnectionRole::Active },
+        Case { name: "esp32", client_info: sdk_info(livekit::client_info::Sdk::Esp32), expected: sdp::ConnectionRole::Active },
+    ];
+    for c in &cases {
+        let handler = Arc::new(FakeHandler::default());
+        let mut params = transport_params(&handler);
+        params.protocol_version = types::ProtocolVersion(16);
+        params.client_info = c.client_info.clone();
+        let answerer = PcTransport::new(params).unwrap();
+
+        // `webrtc.NewPeerConnection(webrtc.Configuration{})`
+        let mut me = MediaEngine::default();
+        me.register_default_codecs().unwrap();
+        let offerer = new_peer_connection_with(me);
+        offerer.create_data_channel("test", None).unwrap();
+        let offer = offerer.create_offer(None).unwrap();
+
+        answerer.pc.set_remote_description(offer).unwrap();
+        let answer = answerer.pc.create_answer().unwrap();
+
+        let parsed = answer.unmarshal().unwrap();
+        let setup = sdp::attribute(
+            &parsed.media_descriptions[0].attributes,
+            sdp::ATTR_KEY_CONNECTION_SETUP,
+        );
+        assert_eq!(
+            Some(c.expected.to_string().as_str()),
+            setup,
+            "a=setup: {}",
+            c.name
+        );
+
+        answerer.close();
+        let _ = offerer.close();
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_ice_lite_placement() {

@@ -60,8 +60,7 @@
 //   function (`resumeICE`, `resumeCandidateProtocol`, livekit/livekit#5268) and the last pong
 //   time (livekit/livekit#5291), for which the resume takes the cached ICE configuration as
 //   before; `APIKey`, `CandidateProtocol` and `EnableDTLSPQC` of the participant's parameters
-//   (livekit/livekit#5088, #5267, #5310); `DisableICELite` (livekit/livekit#5143), for which the
-//   setting engine is no longer lite as before; `getSigningKeyPair` (livekit/livekit#5088), for
+//   (livekit/livekit#5088, #5267, #5310); `getSigningKeyPair` (livekit/livekit#5088), for
 //   which `refreshToken` signs with the first key as before; and
 //   `roomManagerParticipantHelper.IsMigratingOut` (livekit/livekit#5293). Nor are
 //   `prometheus.RoomIncludedStarted` and `RoomIncludedEnded` (livekit/livekit#5239, of the
@@ -552,7 +551,7 @@ impl RoomManager {
         let mut rtc_conf = (*self.rtc_config).clone();
         rtc_conf.set_buffer_factory(room.get_buffer_factory());
         if pi.disable_ice_lite {
-            rtc_conf.web_rtc_config.setting_engine.lite = false;
+            rtc_conf.disable_ice_lite();
         }
         rtc_conf.update_publisher_config(pi.use_single_peer_connection);
 

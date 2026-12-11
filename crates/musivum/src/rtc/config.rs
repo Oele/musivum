@@ -5,13 +5,10 @@
 // - `NewWebRTCConfig` is `WebRtcConfig::new`. It returns the error of `rtcconfig`, the only
 //   one there is to return (`rtc::Error` cannot hold it: that one is `Clone` and `Eq`).
 // - The embedded `rtcconfig.WebRTCConfig` is the field `web_rtc_config`. Its `SettingEngine`
-//   is data here (`rtcconfig::SettingEngineConfig`), which has no field for pion's answering
-//   DTLS role: that is the field `answering_dtls_role` of `WebRtcConfig`, which whoever makes
-//   the layer's engine for a connection (`web_rtc_config.setting_engine.build()`) puts into
-//   that engine's field of the same name. Since livekit/livekit#5077 this file sets no role
-//   (it stays `Unspecified`, as pion's engine is left; the transport picks the role per
-//   client). `DisableActiveTCP` has no counterpart: the layer has no ICE over TCP (a comment
-//   stands at its place).
+//   is data here (`rtcconfig::SettingEngineConfig`), which the transport makes the layer's
+//   engine of a connection from (`web_rtc_config.setting_engine.build()`). This file sets no
+//   answering DTLS role (the transport picks it per client). `DisableActiveTCP` has no
+//   counterpart: the layer has no ICE over TCP (a comment stands at its place).
 // - `SetBufferFactory` keeps the factory and sets no `SettingEngine.BufferFactory`: in the
 //   layer the received packets of a connection come out at its `PacketSink`
 //   (`sfu::interceptor::BufferFactorySink`, which is made from the factory when the
@@ -34,7 +31,6 @@ use crate::sfu::buffer;
 use crate::sfu::rtpextension::abscapturetime as act;
 use crate::sfu::rtpextension::dependencydescriptor as dd;
 use crate::webrtc;
-use crate::webrtc::peerconnection::DtlsRole;
 use crate::webrtc::sdp;
 
 const FRAME_MARKING_URI: &str = "urn:ietf:params:rtp-hdrext:framemarking";
@@ -50,11 +46,6 @@ pub struct WebRtcConfig {
     pub subscriber: DirectionConfig,
 
     flex_fec: config::FlexFecConfig,
-
-    /// The answering DTLS role of the original's `SettingEngine`, which this file no longer
-    /// sets: `Unspecified`. It goes into the engine a connection is made from: see the
-    /// header.
-    pub answering_dtls_role: DtlsRole,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,7 +121,6 @@ impl WebRtcConfig {
             publisher: get_publisher_config(false, flex_fec),
             subscriber: subscriber_config,
             flex_fec,
-            answering_dtls_role: DtlsRole::Unspecified,
         })
     }
 
@@ -291,6 +281,7 @@ fn get_subscriber_config(enable_twcc: bool) -> DirectionConfig {
 mod tests {
     use super::*;
     use crate::sfu::buffer::FactoryOfBufferFactory;
+    use crate::webrtc::peerconnection::DtlsRole;
 
     const MID: &str = "urn:ietf:params:rtp-hdrext:sdes:mid";
     const RID: &str = "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id";
@@ -503,7 +494,10 @@ mod tests {
     fn the_settings_of_the_engine_and_the_buffer_factory_are_kept() {
         let mut conf = new_config();
         let mut c = WebRtcConfig::new(&conf).unwrap();
-        assert_eq!(DtlsRole::Unspecified, c.answering_dtls_role);
+        assert_eq!(
+            DtlsRole::Unspecified,
+            c.web_rtc_config.setting_engine.build().answering_dtls_role
+        );
         assert!(!c.web_rtc_config.setting_engine.lite);
         assert!(c.buffer_factory.is_none());
 
@@ -515,10 +509,9 @@ mod tests {
 
         conf.rtc.rtc_config.use_ice_lite = true;
         let mut c = WebRtcConfig::new(&conf).unwrap();
-        assert_eq!(DtlsRole::Unspecified, c.answering_dtls_role);
         assert!(c.web_rtc_config.setting_engine.lite);
-        let mut engine = c.web_rtc_config.setting_engine.build();
-        engine.answering_dtls_role = c.answering_dtls_role;
+        let engine = c.web_rtc_config.setting_engine.build();
+        assert_eq!(DtlsRole::Unspecified, engine.answering_dtls_role);
         assert!(engine.lite);
 
         // a participant that asks for full ICE (`DisableICELite`)

@@ -47,7 +47,7 @@ use crate::rtc::{LOSSY_DATA_CHANNEL, PcTransport, RELIABLE_DATA_CHANNEL, Transpo
 use crate::service::{LocalStore, OssServiceStore, ServiceStore, SignalServer, new_room_allocator};
 use crate::telemetry::FakeTelemetryService;
 use crate::testutils::{CONNECT_TIMEOUT, eventually_async};
-use crate::webrtc::peerconnection::{DataChannelInit, DtlsRole, NodeConfig};
+use crate::webrtc::peerconnection::{DataChannelInit, NodeConfig};
 
 const WAIT: StdDuration = StdDuration::from_secs(5);
 const TEN_MS: StdDuration = StdDuration::from_millis(10);
@@ -351,7 +351,6 @@ fn web_rtc_config() -> Arc<rtc::WebRtcConfig> {
         c.web_rtc_config.nat_1to1_ips = Vec::new();
         c.web_rtc_config.use_mdns = false;
         c.buffer_factory = None;
-        c.answering_dtls_role = DtlsRole::Unspecified;
         Arc::new(c)
     });
     CONFIG.clone()

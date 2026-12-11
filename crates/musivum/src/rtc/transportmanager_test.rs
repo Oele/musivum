@@ -45,7 +45,7 @@ use crate::rtc::transport::{FakeHandler, Handler};
 use crate::rtc::types::{FakeParticipantTelemetryListener, ParticipantTelemetryListener};
 use crate::testutils::eventually_async;
 use crate::webrtc::peerconnection::{
-    DtlsRole, IceCandidate, IceCandidatePair, IceCandidateType, IceProtocol, NodeConfig,
+    IceCandidate, IceCandidatePair, IceCandidateType, IceProtocol, NodeConfig,
 };
 
 const SECOND: StdDuration = StdDuration::from_secs(1);
@@ -67,7 +67,6 @@ fn web_rtc_config() -> Arc<WebRtcConfig> {
         c.web_rtc_config.nat_1to1_ips = Vec::new();
         c.web_rtc_config.use_mdns = false;
         c.buffer_factory = None;
-        c.answering_dtls_role = DtlsRole::Unspecified;
         Arc::new(c)
     });
     CONFIG.clone()

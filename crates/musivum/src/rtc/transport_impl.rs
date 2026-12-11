@@ -95,12 +95,6 @@
 //   layer gathers nothing from the servers in either case. Upstream's
 //   `TestMigratingInParticipantWaitsForReconnectResponse` makes such a participant.
 // - Not taken from v1.14.0, and why:
-//   - The answering DTLS role (`SetAnsweringDTLSRole(webrtc.DTLSRoleServer)` when
-//     `ClientInfo.SupportsAnswerDTLSRoleServer()`, livekit/livekit#5143 and #5260) needs that
-//     method of clientinfo.rs, and config.go of v1.14.0 no longer sets the role for ICE lite,
-//     which config.rs still does: the role is taken from the configuration
-//     (`answering_dtls_role`) as at v1.13.11, until those files are moved.
-//     `TestAnsweringDTLSRole` waits with it.
 //   - `EnableDTLSPQC` (livekit/livekit#5310) orders the DTLS curves, which `rtc` cannot set
 //     (see above): the switch is not carried, as `DisableNominationFollower` is not.
 //   - `SendDataMessageUnlabeled(data)` (livekit/livekit#5113) leaves the conversion of an
@@ -161,11 +155,11 @@ use crate::utils;
 use crate::webrtc;
 use crate::webrtc::ice;
 use crate::webrtc::peerconnection::{
-    Configuration, DataChannel, DataChannelInit, IceCandidate, IceCandidateInit, IceCandidatePair,
-    IceCandidateStats, IceConnectionState, IceGatheringState, IceProtocol, MediaEngine, Node,
-    OfferOptions, PeerConnection, PeerConnectionState, RtpReceiver, RtpSender, RtpTransceiver,
-    RtpTransceiverDirection, RtpTransceiverInit, SdpType, SessionDescription, SettingEngine,
-    StatsReportEntry,
+    Configuration, DataChannel, DataChannelInit, DtlsRole, IceCandidate, IceCandidateInit,
+    IceCandidatePair, IceCandidateStats, IceConnectionState, IceGatheringState, IceProtocol,
+    MediaEngine, Node, OfferOptions, PeerConnection, PeerConnectionState, RtpReceiver, RtpSender,
+    RtpTransceiver, RtpTransceiverDirection, RtpTransceiverInit, SdpType, SessionDescription,
+    SettingEngine, StatsReportEntry,
 };
 use crate::webrtc::rtcp;
 use crate::webrtc::sdp;
@@ -523,9 +517,6 @@ fn new_peer_connection(
     )?;
 
     let mut se = params.config.web_rtc_config.setting_engine.build();
-    // the answering DTLS role of the configuration, as config.go of v1.13.11 sets it on the
-    // node's engine (v1.14.0 sets it below for a client that supports it: see the header)
-    se.answering_dtls_role = params.config.answering_dtls_role;
     // `se.DisableMediaEngineCopy(true)`: a connection of the layer has the media engine it
     // is given
     // simulcast layer disable/enable signalled via signalling channel,
@@ -588,8 +579,9 @@ fn new_peer_connection(
         // As Firefox does not support migration, ICE Lite can be disabled.
         se.lite = false;
     }
-    // (`if params.ClientInfo.SupportsAnswerDTLSRoleServer() {
-    // se.SetAnsweringDTLSRole(webrtc.DTLSRoleServer) }`: see the header)
+    if params.client_info.supports_answer_dtls_role_server() {
+        let _ = se.set_answering_dtls_role(DtlsRole::Server);
+    }
     // ICE checks already prove the remote address, so the HelloVerifyRequest cookie only adds a round trip.
     // pion applies this only when this side ends up as the DTLS server.
     // (`se.SetDTLSInsecureSkipHelloVerify(true)`, `se.SetDTLSConnectContextMaker`: not in

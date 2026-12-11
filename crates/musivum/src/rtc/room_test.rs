@@ -43,7 +43,6 @@ use crate::sfu;
 use crate::sfu::audio;
 use crate::telemetry::FakeTelemetryService;
 use crate::testutils::{eventually_async, fakes, with_timeout_async};
-use crate::webrtc::peerconnection::DtlsRole;
 
 const NUM_PARTICIPANTS: usize = 3;
 const DEFAULT_DELAY: StdDuration = StdDuration::from_millis(10);
@@ -1423,7 +1422,6 @@ fn web_rtc_config() -> WebRtcConfig {
         c.web_rtc_config.use_mdns = false;
         c.buffer_factory = None;
         c.receiver = ReceiverConfig::default();
-        c.answering_dtls_role = DtlsRole::Unspecified;
         c
     });
     CONFIG.clone()
