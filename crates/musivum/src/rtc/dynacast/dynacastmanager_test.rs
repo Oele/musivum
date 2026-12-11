@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/dynacast/dynacastmanager_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/dynacast/dynacastmanager_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks of the one test. A test keeps
 // its listener as an `Arc` and hands the manager a `Weak` of it, as a manager does not keep
@@ -8,8 +8,6 @@
 // assertion. The wait and the tick of the `require.Eventually` calls that all have the same
 // are two constants. `TestCodecRegressionClosedDuringUpdate` makes its base in an `Arc` and
 // hands the function that closes it a `Weak` of it, set after the base is made.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), 042900449
-// (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::Arc;

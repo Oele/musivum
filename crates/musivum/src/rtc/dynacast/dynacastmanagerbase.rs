@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/dynacast/dynacastmanagerbase.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/dynacast/dynacastmanagerbase.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Upstream a manager embeds the base and guards its own
 // fields with the base's lock. A lock owns what it guards here, so the base keeps those
@@ -11,8 +11,6 @@
 // embeds are fields, to which a manager passes on the calls it does not define; the base
 // itself does not implement `DynacastManager`. `regressed_codec`, a map to `struct{}`, is a
 // set. `regress_to` takes an `Option` (see the qualities), and is handed `Some` here.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), 042900449
-// (livekit/livekit#5335).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

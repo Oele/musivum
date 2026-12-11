@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/dynacast/dynacastquality_order_test.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/rtc/dynacast/dynacastquality_order_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The tests run on plain threads, a goroutine is a
 // thread. A channel that is closed is a `Step` (a flag and a condition variable, as in
@@ -6,7 +6,6 @@
 // registered in reverse order when the test ends, also when it fails. The qualities are the
 // types themselves, so no type assertion is needed; the listener is kept as an `Arc` and
 // handed to the quality as a `Weak`, as a quality does not keep its listener alive.
-// Has upstream's fixes after v1.13.11: 578a1e934 (livekit/livekit#5334), which added the file.
 
 use std::sync::Arc;
 use std::thread;

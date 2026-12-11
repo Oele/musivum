@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/dynacast/dynacastqualityvideo.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/dynacast/dynacastqualityvideo.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `new` gives an `Arc`, which is a `DynacastQuality`;
 // the methods are the type's own, in the order of the original, and the trait is implemented
@@ -10,7 +10,6 @@
 // panics on a nil interface there, after the same changes of state. `lock`, its guarded
 // struct, `max_subscriber_quality` and `stop_max_quality_timer` are visible to the package,
 // for dynacastquality_order_test.rs, which uses them as the original's test does.
-// Has upstream's fixes after v1.13.11: 578a1e934 (livekit/livekit#5334).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
