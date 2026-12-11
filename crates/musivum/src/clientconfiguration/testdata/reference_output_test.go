@@ -17,11 +17,6 @@
 // more clients and pairs, which it makes from lists of values: that output is kept outside
 // the repository, and ../reference_test.rs reads it when MUSIVUM_CLIENTCONF_REFERENCE names
 // it.
-//
-// LiveKit v1.14.0 publishes VP9 from Safari again for an SDK at 2.13.1 or later
-// (livekit/livekit#5171): until the pin moves to it, the four lines of reference_output.txt
-// that this changes (JS SDKs 2.16.10 to 3.0.0 on Safari after 18.3) have it written in by
-// hand.
 package clientconfiguration
 
 import (
