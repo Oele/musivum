@@ -1,10 +1,9 @@
-// Ported from LiveKit, pkg/sfu/buffer/videolayerutils_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/videolayerutils_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are the rows of a table, each run in a
 // loop and named in the messages of its assertions; the maps of the tables are lists of
 // pairs, in the order they are written in; a `VideoLayersRid` that the original writes with
 // fewer than three rids has the empty ones written out, through the helper `rids`.
-// Has upstream's fixes after v1.13.11: ebc71a6d1 (livekit/livekit#5102).
 
 use super::*;
 

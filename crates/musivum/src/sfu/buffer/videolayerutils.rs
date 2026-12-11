@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/videolayerutils.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/videolayerutils.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; a track info that may be nil is an `Option`; the rids
 // of a `VideoLayersRid` are `String`s, so the three sets of them are made on first use and a
@@ -7,8 +7,6 @@
 // order; a quality or a layer mode that is returned as it is in the track info goes through
 // the accessor of the generated message, which gives the default (`LOW`, `MODE_UNUSED`) for
 // a number that is not a value of the enumeration, where the original returns the number.
-// Has upstream's fixes after v1.13.11: ebc71a6d1 (livekit/livekit#5102), 996b5bfb9
-// (livekit/livekit#5106), b7af480c2 (livekit/livekit#5115).
 
 use std::sync::LazyLock;
 
