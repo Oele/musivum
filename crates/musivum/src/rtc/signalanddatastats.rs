@@ -1,12 +1,16 @@
-// Ported from LiveKit, pkg/rtc/signalanddatastats.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalanddatastats.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - Left out, with LiveKit's observability (`roomobs`), which is not ported: the field
-//   `reporter` of `BytesTrackStats` and what `AddBytes` reports to it per message (the kind
-//   of the participant and its details, the track type "data", the bytes and one packet in
-//   the direction of the message); the fields `kind` and `kindDetails` and the parameters
-//   `kind`, `kindDetails` and `participantReporter` of `NewBytesTrackStats`, which exist for
-//   those reports only; of `BytesSignalStats` the fields `participantResolver` and
+//   `reporter` of `BytesTrackStats` and what `report` reports to it per direction (the kind
+//   of the participant and its details, the track type "data", the bytes and the packets,
+//   and for a data track its name, kind, duration and frames); the fields `kind`,
+//   `kindDetails`, `trackName`, `sendFrames`, `recvFrames` and `lastReportAt`, the
+//   parameters `trackName`, `kind`, `kindDetails` and `participantReporter` of
+//   `NewBytesTrackStats` and the method `AddFrame` (with its calls in datatrack.go and
+//   datadowntrack.go), which exist for those reports only; for the same reason upstream's
+//   signalanddatastats_test.go, whose tests are all of those reports, is not ported. Of
+//   `BytesSignalStats` the fields `participantResolver` and
 //   `trackResolver`, the deferred reporters that `NewBytesSignalStats` makes from
 //   `telemetryService.RoomProjectReporter` (not in the trait here), their `Resolve` in
 //   `maybeStart` and their `Reset` in `Reset`. The `context.Context` is dropped, as from the
@@ -25,8 +29,8 @@
 // - `BytesSignalStats` embeds `BytesTrackStats` and has its `add_bytes`,
 //   `get_traffic_totals` and `stop` written out; it embeds
 //   `NullParticipantTelemetryListener` and has the trait's methods written out. `mu` guards
-//   `stopped`; the guard, the room and the participant, which upstream writes with `mu` held
-//   and the worker reads without it, have a lock of their own (`resolved`), which `reset`
+//   `stopped`; the room and the participant, which upstream writes with `mu` held and the
+//   worker's reports read without it, have a lock of their own (`resolved`), which `reset`
 //   does not hold while it waits. `stopped`, a channel that the worker closes, is a channel
 //   whose sending half the worker drops. `reset` waits for the worker by blocking its
 //   thread, as the original blocks its goroutine, and tells the runtime so when the thread
@@ -86,22 +90,23 @@ pub struct TrafficTotals {
 
 // --------------------------------
 
-// stats for signal and data channel
+// stats for signal, data channel and data tracks
 pub struct BytesTrackStats {
     country: String,
-    // Not here: kind and kindDetails, which are reported to the reporter only.
+    // Not here: kind, kindDetails and trackName, which are reported to the reporter only.
     inner: RwLock<BytesTrackStatsInner>,
     send: atomic::Uint64,
     recv: atomic::Uint64,
     send_messages: atomic::Uint32,
     recv_messages: atomic::Uint32,
+    // Not here: sendFrames and recvFrames, which are reported to the reporter only.
     total_send_bytes: atomic::Uint64,
     total_recv_bytes: atomic::Uint64,
     total_send_messages: atomic::Uint32,
     total_recv_messages: atomic::Uint32,
     telemetry_listener: Box<dyn Fn() -> Arc<dyn types::ParticipantTelemetryListener> + Send + Sync>,
     // Not here: reporter roomobs.TrackReporter, of LiveKit's observability, which is not
-    // ported.
+    // ported, and lastReportAt, for its reports.
 }
 
 // What `BytesSignalStats` writes after construction: see the header.
@@ -151,18 +156,15 @@ impl BytesTrackStats {
             self.send_messages.inc();
             self.total_send_bytes.add(bytes);
             self.total_send_messages.inc();
-
-            // Not here: s.reporter.Tx(...), which reports the participant's kind and its
-            // details, the track type, the bytes sent and one packet sent.
         } else {
             self.recv.add(bytes);
             self.recv_messages.inc();
             self.total_recv_bytes.add(bytes);
             self.total_recv_messages.inc();
-
-            // Not here: s.reporter.Tx(...), the same for bytes and a packet received.
         }
     }
+
+    // Not here: AddFrame, which counts frames for the reporter only.
 
     pub fn get_traffic_totals(&self) -> TrafficTotals {
         TrafficTotals {
@@ -179,9 +181,12 @@ impl BytesTrackStats {
     }
 
     fn report(&self) {
-        let recv = self.recv.swap(0);
-        if recv > 0 {
-            let packets = self.recv_messages.swap(0);
+        // Not here: the duration since the last report, for the reporter.
+
+        // Gate on packets, not bytes: an empty message still counts as a packet.
+        let packets = self.recv_messages.swap(0);
+        if packets > 0 {
+            let recv = self.recv.swap(0);
             let (p_id, track_id) = {
                 let inner = self.inner.read();
                 (inner.p_id.clone(), inner.track_id.clone())
@@ -202,11 +207,15 @@ impl BytesTrackStats {
                     ..Default::default()
                 },
             );
+
+            // Not here: s.reporter.Tx(...), which reports the participant's kind and its
+            // details, the track type, for a data track its name, the kind "pub", the
+            // duration and the frames, and the bytes and the packets received.
         }
 
-        let send = self.send.swap(0);
-        if send > 0 {
-            let packets = self.send_messages.swap(0);
+        let packets = self.send_messages.swap(0);
+        if packets > 0 {
+            let send = self.send.swap(0);
             let (p_id, track_id) = {
                 let inner = self.inner.read();
                 (inner.p_id.clone(), inner.track_id.clone())
@@ -227,10 +236,13 @@ impl BytesTrackStats {
                     ..Default::default()
                 },
             );
+
+            // Not here: s.reporter.Tx(...), the same for what was sent, with the kind "sub".
         }
     }
 
     async fn worker(&self) {
+        // Not here: s.lastReportAt = time.Now(), for the reporter.
         let done = self.inner.read().done.clone();
 
         // Go's `time.NewTicker(5 * time.Second)`: the first tick comes after the interval,
@@ -279,7 +291,6 @@ pub struct BytesSignalStats {
 }
 
 struct BytesSignalStatsResolved {
-    guard: Arc<telemetry::ReferenceGuard>,
     ri: Option<livekit::Room>,
     pi: Option<livekit::ParticipantInfo>,
 }
@@ -310,11 +321,7 @@ impl BytesSignalStats {
                 },
                 telemetry: telemetry_service,
                 mu: Mutex::new(None),
-                resolved: RwLock::new(BytesSignalStatsResolved {
-                    guard: Arc::new(telemetry::ReferenceGuard::default()),
-                    ri: None,
-                    pi: None,
-                }),
+                resolved: RwLock::new(BytesSignalStatsResolved { ri: None, pi: None }),
                 null_participant_telemetry_listener: types::NullParticipantTelemetryListener {},
                 this: this.clone(),
             }
@@ -376,7 +383,6 @@ impl BytesSignalStats {
             self.bytes_track_stats.stop();
             wait_stopped(s);
             self.bytes_track_stats.inner.write().done = CancellationToken::new();
-            self.resolved.write().guard = Arc::new(telemetry::ReferenceGuard::default());
         }
         {
             let mut resolved = self.resolved.write();
@@ -389,12 +395,12 @@ impl BytesSignalStats {
 
     // Called with `mu` held: `stopped` is what it guards.
     fn maybe_start(&self, stopped: &mut Option<mpsc::Receiver<()>>) {
-        let (ri, pi, guard) = {
+        let pi = {
             let resolved = self.resolved.read();
-            let (Some(ri), Some(pi)) = (&resolved.ri, &resolved.pi) else {
+            let (Some(_), Some(pi)) = (&resolved.ri, &resolved.pi) else {
                 return;
             };
-            (ri.clone(), pi.clone(), resolved.guard.clone())
+            pi.clone()
         };
         let Some(s) = self.this.upgrade() else {
             return;
@@ -409,8 +415,6 @@ impl BytesSignalStats {
         // Not here: s.participantResolver.Resolve(room name, room ID, participant identity,
         // participant ID) and s.trackResolver.Resolve(track ID).
 
-        self.telemetry
-            .participant_joined(&ri, &pi, None, None, false, Some(guard));
         let (stopped_tx, stopped_rx) = mpsc::channel();
         *stopped = Some(stopped_rx);
         time::spawn(s.worker(stopped_tx));
@@ -418,18 +422,6 @@ impl BytesSignalStats {
 
     async fn worker(self: Arc<Self>, stopped: mpsc::Sender<()>) {
         self.bytes_track_stats.worker().await;
-        let (ri, pi, guard) = {
-            let resolved = self.resolved.read();
-            (
-                resolved.ri.clone(),
-                resolved.pi.clone(),
-                resolved.guard.clone(),
-            )
-        };
-        if let (Some(ri), Some(pi)) = (ri, pi) {
-            self.telemetry
-                .participant_left(&ri, &pi, false, Some(guard));
-        }
         // close(s.stopped)
         drop(stopped);
     }

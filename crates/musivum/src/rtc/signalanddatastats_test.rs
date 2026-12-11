@@ -1,5 +1,8 @@
-// New for musivum: the original has no tests of these stats. The interval of the reports is
-// the original's, five seconds: the test of it runs on the runtime's paused clock.
+// New for musivum: the original's tests of these stats (since v1.14.0) are all of what is
+// reported to LiveKit's observability, which is not ported. The interval of the reports is
+// the original's, five seconds: the test of it runs on the runtime's paused clock. Since
+// livekit/livekit#5243 the stats of a signal connection tell the telemetry service of no
+// participant joining or leaving.
 
 use std::time::Duration as StdDuration;
 
@@ -105,7 +108,7 @@ async fn bytes_are_counted_in_each_direction_and_reported_at_the_interval_until_
     tokio::time::sleep(StdDuration::from_secs(5)).await;
     assert_eq!(2, listener.on_track_stats_call_count());
 
-    // a report is of its interval and of the directions that had bytes; the totals are of
+    // a report is of its interval and of the directions that had messages; the totals are of
     // all the time
     s.add_bytes(30, true);
     tokio::time::sleep(StdDuration::from_secs(5)).await;
@@ -153,6 +156,33 @@ async fn stats_that_counted_nothing_report_nothing() {
     assert_eq!((0, 0, 0, 0), totals(&s.get_traffic_totals()));
 }
 
+// Since livekit/livekit#5313 a direction is reported when it had messages, whether or not
+// they had bytes.
+#[tokio::test(start_paused = true)]
+async fn empty_messages_are_reported() {
+    let listener = Arc::new(FakeParticipantTelemetryListener::default());
+    let l = listener.clone();
+    let s = BytesTrackStats::new("", &"TR_DTPA_1".into(), &"PA_1".into(), move || {
+        let l: Arc<dyn ParticipantTelemetryListener> = l.clone();
+        l
+    });
+    let key = |stream_type| stats_key_for_data("", stream_type, "PA_1".into(), "TR_DTPA_1".into());
+
+    s.add_bytes(0, false);
+    s.add_bytes(0, true);
+    tokio::time::sleep(StdDuration::from_millis(5100)).await;
+    assert_eq!(2, listener.on_track_stats_call_count());
+    assert_eq!(
+        (key(livekit::StreamType::Upstream), stat(0, 1)),
+        listener.on_track_stats_args_for_call(0)
+    );
+    assert_eq!(
+        (key(livekit::StreamType::Downstream), stat(0, 1)),
+        listener.on_track_stats_args_for_call(1)
+    );
+    s.stop();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn signal_stats_report_to_the_telemetry_service_once_room_and_participant_are_known() {
     let telemetry = Arc::new(FakeTelemetryService::default());
@@ -174,31 +204,25 @@ async fn signal_stats_report_to_the_telemetry_service_once_room_and_participant_
         ..room("RM_1", "a-room")
     };
     s.resolve_room(Some(&ri));
-    assert_eq!(0, telemetry.participant_joined_call_count());
     assert!(s.mu.lock().is_none());
 
-    // with the participant the stats start: the participant joins, as far as telemetry is
-    // concerned, with what the stats keep of the room and of the participant
+    // with the participant the stats start, with what they keep of the room and of the
+    // participant; the telemetry service is told of no participant joining
     let pi = livekit::ParticipantInfo {
         name: "not kept".to_string(),
         ..participant("PA_1", "alice")
     };
     s.resolve_participant(Some(&pi));
-    assert_eq!(1, telemetry.participant_joined_call_count());
     assert!(s.mu.lock().is_some());
-    let (joined_room, joined_participant, client_info, client_meta, should_send_event, guard) =
-        telemetry.participant_joined_args_for_call(0);
-    assert_eq!(room("RM_1", "a-room"), joined_room);
-    assert_eq!(participant("PA_1", "alice"), joined_participant);
-    assert_eq!(None, client_info);
-    assert_eq!(None, client_meta);
-    assert!(!should_send_event);
-    let guard = guard.expect("a guard is handed over");
+    assert_eq!(Some(room("RM_1", "a-room")), s.resolved.read().ri);
+    assert_eq!(Some(participant("PA_1", "alice")), s.resolved.read().pi);
+    assert_eq!(0, telemetry.participant_joined_call_count());
 
     // what is resolved stays
     s.resolve_room(Some(&room("RM_2", "another-room")));
     s.resolve_participant(Some(&participant("PA_2", "bob")));
-    assert_eq!(1, telemetry.participant_joined_call_count());
+    assert_eq!(Some(room("RM_1", "a-room")), s.resolved.read().ri);
+    assert_eq!(Some(participant("PA_1", "alice")), s.resolved.read().pi);
 
     s.add_bytes(100, true);
     s.add_bytes(5, true);
@@ -206,17 +230,16 @@ async fn signal_stats_report_to_the_telemetry_service_once_room_and_participant_
     assert_eq!(0, telemetry.track_stats_call_count());
 
     // `stop` ends the worker: a last report, with the room and under the key of the
-    // participant's signal track, and the participant leaves
+    // participant's signal track
     s.stop();
-    eventually_async(|| telemetry.participant_left_call_count() == 1, WAIT, TICK).await;
-    assert_eq!(2, telemetry.track_stats_call_count());
+    eventually_async(|| telemetry.track_stats_call_count() == 2, WAIT, TICK).await;
     let key = |stream_type| stats_key_for_data("", stream_type, "PA_1".into(), "TR_SGPA_1".into());
     assert_eq!(
         (
             "RM_1".into(),
             "a-room".into(),
             key(livekit::StreamType::Upstream),
-            stat_of_room(&joined_room, 10, 1)
+            stat_of_room(&room("RM_1", "a-room"), 10, 1)
         ),
         telemetry.track_stats_args_for_call(0)
     );
@@ -225,19 +248,15 @@ async fn signal_stats_report_to_the_telemetry_service_once_room_and_participant_
             "RM_1".into(),
             "a-room".into(),
             key(livekit::StreamType::Downstream),
-            stat_of_room(&joined_room, 105, 2)
+            stat_of_room(&room("RM_1", "a-room"), 105, 2)
         ),
         telemetry.track_stats_args_for_call(1)
     );
-    let (left_room, left_participant, should_send_event, left_guard) =
-        telemetry.participant_left_args_for_call(0);
-    assert_eq!(room("RM_1", "a-room"), left_room);
-    assert_eq!(participant("PA_1", "alice"), left_participant);
-    assert!(!should_send_event);
-    assert!(Arc::ptr_eq(&guard, &left_guard.unwrap()));
 
-    // the worker lets go of the stats
+    // the worker lets go of the stats; no participant has left
     eventually_async(|| Arc::strong_count(&s) == 1, WAIT, TICK).await;
+    assert_eq!(0, telemetry.participant_joined_call_count());
+    assert_eq!(0, telemetry.participant_left_call_count());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -247,11 +266,13 @@ async fn signal_stats_that_counted_nothing_report_nothing() {
 
     s.resolve_participant(Some(&participant("PA_1", "alice")));
     s.resolve_room(Some(&room("RM_1", "a-room")));
-    assert_eq!(1, telemetry.participant_joined_call_count());
+    assert!(s.mu.lock().is_some());
 
     s.stop();
-    eventually_async(|| telemetry.participant_left_call_count() == 1, WAIT, TICK).await;
+    eventually_async(|| Arc::strong_count(&s) == 1, WAIT, TICK).await;
     assert_eq!(0, telemetry.track_stats_call_count());
+    assert_eq!(0, telemetry.participant_joined_call_count());
+    assert_eq!(0, telemetry.participant_left_call_count());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -263,12 +284,11 @@ async fn reset_waits_for_the_worker_and_the_stats_start_again_for_another_room()
     s.resolve_room(Some(&room("RM_1", "first")));
     s.reset();
     s.resolve_participant(Some(&participant("PA_1", "alice")));
-    assert_eq!(0, telemetry.participant_joined_call_count());
+    assert!(s.mu.lock().is_none());
     s.resolve_room(Some(&room("RM_1", "first")));
-    assert_eq!(1, telemetry.participant_joined_call_count());
-    let first_guard = telemetry.participant_joined_args_for_call(0).5.unwrap();
+    assert!(s.mu.lock().is_some());
 
-    // when `reset` returns the worker is done: it has reported and the participant has left
+    // when `reset` returns the worker is done: it has reported
     s.add_bytes(40, true);
     s.reset();
     assert_eq!(1, telemetry.track_stats_call_count());
@@ -286,27 +306,19 @@ async fn reset_waits_for_the_worker_and_the_stats_start_again_for_another_room()
         ),
         telemetry.track_stats_args_for_call(0)
     );
-    assert_eq!(1, telemetry.participant_left_call_count());
-    let (left_room, left_participant, _, left_guard) = telemetry.participant_left_args_for_call(0);
-    assert_eq!(room("RM_1", "first"), left_room);
-    assert_eq!(participant("PA_1", "alice"), left_participant);
-    assert!(Arc::ptr_eq(&first_guard, &left_guard.unwrap()));
     assert!(s.mu.lock().is_none());
     assert!(s.resolved.read().ri.is_none());
     assert!(s.resolved.read().pi.is_none());
 
     // what is counted meanwhile is reported for the room that comes next, under the key of
-    // the participant there and with a guard of its own
+    // the participant there
     s.add_bytes(2, false);
     s.resolve_room(Some(&room("RM_2", "second")));
     s.resolve_participant(Some(&participant("PA_2", "alice")));
-    assert_eq!(2, telemetry.participant_joined_call_count());
-    let second_guard = telemetry.participant_joined_args_for_call(1).5.unwrap();
-    assert!(!Arc::ptr_eq(&first_guard, &second_guard));
+    assert!(s.mu.lock().is_some());
 
     s.stop();
-    eventually_async(|| telemetry.participant_left_call_count() == 2, WAIT, TICK).await;
-    assert_eq!(2, telemetry.track_stats_call_count());
+    eventually_async(|| telemetry.track_stats_call_count() == 2, WAIT, TICK).await;
     assert_eq!(
         (
             "RM_2".into(),
@@ -321,9 +333,7 @@ async fn reset_waits_for_the_worker_and_the_stats_start_again_for_another_room()
         ),
         telemetry.track_stats_args_for_call(1)
     );
-    let (left_room, left_participant, _, left_guard) = telemetry.participant_left_args_for_call(1);
-    assert_eq!(room("RM_2", "second"), left_room);
-    assert_eq!(participant("PA_2", "alice"), left_participant);
-    assert!(Arc::ptr_eq(&second_guard, &left_guard.unwrap()));
     assert_eq!((40, 1, 2, 1), totals(&s.get_traffic_totals()));
+    assert_eq!(0, telemetry.participant_joined_call_count());
+    assert_eq!(0, telemetry.participant_left_call_count());
 }
