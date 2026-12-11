@@ -1,16 +1,13 @@
-// Ported from LiveKit, pkg/rtc/participant_sdp_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_sdp_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. The file is not in v1.13.11: upstream added it after
-// that version, with the first fix below, and it is ported as it is there. It is attached to
-// participant.rs, beside participant_internal_test.rs, whose `new_participant_for_test` it
-// uses (the two are one package in Go). The goroutine that moves the track runs on the
-// runtime's blocking threads (making a media track needs the runtime); `close(done)` is a
-// flag and the join of that thread. `TryRLock` is the participant's lock's `try_read`, which
+// Changes: translated from Go to Rust. It is attached to participant.rs, beside
+// participant_internal_test.rs, whose `new_participant_for_test` it uses (the two are one
+// package in Go). The goroutine that moves the track runs on the runtime's blocking threads
+// (making a media track needs the runtime); `close(done)` is a flag and the join of that
+// thread. `TryRLock` is the participant's lock's `try_read`, which
 // fails, as Go's does, while a writer holds the lock or waits for it. pion's
 // `Attribute.String()` is `attribute_string`, a copy. A `t.Run` is a block that names its
 // subtest in the messages of its assertions.
-// Has upstream's fixes after v1.13.11: 0dd174b3e (livekit/livekit#5146), 6087e6bef
-// (livekit/livekit#5148), fc8104b41 (livekit/livekit#5166).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

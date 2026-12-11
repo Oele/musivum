@@ -1,9 +1,8 @@
-// Ported from LiveKit, pkg/rtc/signalling/errors.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/errors.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors are one enum, the one of the package. Those
 // that are psrpc errors upstream say their code with `psrpc_code`, which the service's
 // `psrpc_error` takes (as Go's `errors.As` finds the psrpc error).
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use crate::routing::PsrpcErrorCode;
 

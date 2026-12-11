@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_sdp.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_sdp.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The methods are those of `ParticipantImpl`
 // (participant.rs), in an `impl` block of their own. The parsed descriptions are the WebRTC
@@ -13,8 +13,6 @@
 // - `parsedAnswer.Marshal()` of the library cannot fail: its error branch has no counterpart.
 // - The library's attribute keeps its value as an `Option`: a value that is not there is
 //   taken as the empty one, as pion has it, when the Opus parameters are rewritten.
-// - Has upstream's fixes after v1.13.11: 0dd174b3e (livekit/livekit#5146), 6087e6bef
-//   (livekit/livekit#5148).
 
 use super::participant::{ParticipantImpl, as_media_track, equal_fold};
 use super::{configure_receiver_codecs, is_red_enabled};

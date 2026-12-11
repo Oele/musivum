@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/rtc/signalling/signalhandler.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/signalling/signalhandler.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The participant is held weakly, since the participant
 // holds its handler: a request for a participant that is gone is dropped. `NewSignalHandler`
 // returns the handler in an `Arc`, not as the interface. A request is logged by its `Debug`,
 // where the original logs it through `logger.Proto`, which leaves out what the protocol
 // marks as sensitive. The test at the end is new: the original has none.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::sync::{Arc, Weak};
 
