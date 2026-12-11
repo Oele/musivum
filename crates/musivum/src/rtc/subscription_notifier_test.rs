@@ -6,9 +6,9 @@
 // (`new_without_worker`), and the test holds the receiving halves of its queues. The
 // subscriber that the original sets as `sm.params.Participant` afterwards is given when the
 // manager is made. The room is one of room_test.rs, where upstream calls `NewRoom` with
-// `telemetry.NullTelemetryService{}` (and `config.DefaultConfig.Limit`, which the room has
-// no use for here: see room.rs). A channel that is only closed is a `Step`; the goroutines
-// are threads of a scope, which enter the runtime, and the waits block the test's thread.
+// `telemetry.NullTelemetryService{}`. A channel that is only closed is a `Step`; the
+// goroutines are threads of a scope, which enter the runtime, and the waits block the test's
+// thread.
 // The subscriber fake gives a data track transport, which the real data track needs for the
 // down track it makes (nil does there upstream), and a data down track's close callback is
 // read with `on_close_for_test`. `getSub` gives either kind of subscription as a

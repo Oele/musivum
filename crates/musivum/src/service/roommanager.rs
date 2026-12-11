@@ -55,10 +55,9 @@
 //   proxy in front of it to rewrite the URL (`musivum_server::embed`).
 // - New: `get_rooms`, every room of the node, for a server that builds musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
-// - Not yet here, as they wait for the parts of pkg/rtc they call: the room's limits in
-//   `NewRoom` (livekit/livekit#5335); `EnableDTLSPQC` of the participant's parameters
-//   (livekit/livekit#5310). Nor are `prometheus.RoomIncludedStarted` and `RoomIncludedEnded`
-//   (livekit/livekit#5239, of the telemetry). `egress.AutoRoomRequest` (livekit/livekit#5294)
+// - Not yet here, as they wait for the parts of pkg/rtc they call: `EnableDTLSPQC` of the
+//   participant's parameters (livekit/livekit#5310). Nor are `prometheus.RoomIncludedStarted`
+//   and `RoomIncludedEnded` (livekit/livekit#5239, of the telemetry). `egress.AutoRoomRequest` (livekit/livekit#5294)
 //   is egress, which is not ported.
 
 use std::collections::HashMap;

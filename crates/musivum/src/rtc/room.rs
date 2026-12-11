@@ -9,10 +9,10 @@
 //   `isAgentJobEndedLocked`, `createAgentDispatchFromRoomDispatch` and
 //   `createAgentDispatchesFromRoomAgent`, the fields that serve them (`agentDispatches`,
 //   `agentDispatchMu`, `agentClient`, `agentStore`, `agentParticpants`, `egressLauncher`,
-//   `hasPublished`, `launchedParticipantEgress`, `launchedTrackEgresses`, and
-//   `limitConfig`, which bounds the agents' dispatches only), the launch of auto egress
-//   (`StartAutoEgress`) and what reports to the participant's session reporter
-//   (`GetReporter().Tx`, `ReporterType`). A comment stands at the first place of each kind
+//   `hasPublished`, `launchedParticipantEgress`, `launchedTrackEgresses`; `limitConfig`, which
+//   bounds the agents' dispatches only, is kept, as `NewRoom` takes it, and not read), the
+//   launch of auto egress (`StartAutoEgress`) and what reports to the participant's session
+//   reporter (`GetReporter().Tx`, `ReporterType`). A comment stands at the first place of each kind
 //   where the room calls into them. psrpc and `protocol/rpc` are used by room.go only
 //   there: for the agents' errors (`ErrJobShutdownTimeout`, the "dispatch ID not found" of
 //   `DeleteAgentDispatch`) and the reasons of `TerminateJob`, the RPC between the server

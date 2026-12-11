@@ -10,16 +10,15 @@
 // the room when it is dropped (`TestRoom`). `WebRTCConfig{}` is a configuration of the node
 // with the receiver's sizes zero, as in the original, made once. A `t.Run` is a block that
 // names its subtest in the messages of its assertions; a table is a loop.
-// `newRoomWithParticipants` gives the room no `config.DefaultConfig.Limit`, which the room has
-// no use for here (see room.rs). `require.Empty(t, manager.tracks)` of
-// `TestClosedTrackNotRegistered` asks the manager for the one track's info, as the map is
-// private to its module. `TestJoinWatchdogRegistersCloseCleanup` records the callback with a
-// stub installed before the participant joins, as the fake does not keep the callbacks it is
-// handed; and its participant is one that joins, not one of the room's from the start. The
-// tests of the agents' dispatches and of egress are not here: a comment says so at their
-// place. Not ported either,
-// as musivum has no agents and no egress: room_agent_test.go and room_dispatch_test.go, which
-// test the agents' dispatches of the room, and egress_test.go, which tests egress.go.
+// `require.Empty(t, manager.tracks)` of `TestClosedTrackNotRegistered` asks the manager for
+// the one track's info, as the map is private to its module.
+// `TestJoinWatchdogRegistersCloseCleanup` records the callback with a stub installed before
+// the participant joins, as the fake does not keep the callbacks it is handed; and its
+// participant is one that joins, not one of the room's from the start. The tests of the
+// agents' dispatches and of egress are not here: a comment says so at their place. Not ported
+// either, as musivum has no agents and no egress: room_agent_test.go and
+// room_dispatch_test.go, which test the agents' dispatches of the room, and egress_test.go,
+// which tests egress.go.
 
 use std::collections::HashMap;
 use std::ops::Deref;
