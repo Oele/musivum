@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/server/stun.go at v5.0.13.
+// Ported from pion/turn, internal/server/stun.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The address is always one `AddrIPPort` can read; an
 // IPv4 address in an IPv6 one is written as IPv4, as Go's `XORMappedAddress` does.
