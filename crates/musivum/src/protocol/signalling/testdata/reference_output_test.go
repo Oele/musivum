@@ -4,18 +4,22 @@
 // reference_output.txt, the expected values of ../reference_test.rs, which asks the port the
 // same. The original has no tests of its own.
 //
-// It runs inside a copy of livekit/protocol at the pin. From the root of the repository, or
-// of a git worktree of it (`reference` is in the main checkout), with the cap on memory and
-// time that docs/porting-guide.md asks for:
+// It runs next to a copy of signalling/utils.go of livekit/protocol at the version the pin
+// names, in a scratch module that has LiveKit's requirements, so that pion's webrtc is the
+// version LiveKit is built with (LiveKit replaces it with its own fork, and protocol's own
+// go.mod names versions that are not in reference/gomod). From the root of the repository,
+// or of a git worktree of it (`reference` is in the main checkout), with the cap on memory
+// and time that docs/porting-guide.md asks for:
 //
 //	d=$PWD/crates/musivum/src/protocol/signalling/testdata
-//	m=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference/gomod
-//	rm -rf target/protocol-copy && mkdir -p target
-//	cp -r $m/github.com/livekit/protocol@v1.53.1-0.20261023175527-46332a036e25 target/protocol-copy
-//	chmod -R u+w target/protocol-copy && cp $d/reference_output_test.go target/protocol-copy/signalling/
-//	(cd target/protocol-copy && ulimit -d 8388608 && MUSIVUM_SDP_TESTDATA=$d/../../sdp/testdata GOMODCACHE=$m \
-//	    GOFLAGS=-modcacherw GOCACHE=$HOME/.cache/musivum/gocache GOPROXY=off \
-//	    timeout 600 go test -count=1 -run TestReferenceOutput -v ./signalling) | grep '^REF ' > $d/reference_output.txt
+//	r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference
+//	o=$r/gomod/github.com/livekit/protocol@v1.56.1-0.20261208141146-21c02abf2b6c/signalling
+//	t=$PWD/target/signalling-reference; rm -rf $t; mkdir -p $t
+//	sed '1s/.*/module signallingreference/' $r/livekit/go.mod > $t/go.mod; cp $r/livekit/go.sum $t/
+//	cp $o/utils.go $d/reference_output_test.go $t/
+//	(cd $t; ulimit -d 8388608; GOMODCACHE=$r/gomod GOFLAGS="-modcacherw -mod=mod" GOPROXY=off \
+//	    GOCACHE=$HOME/.cache/musivum/gocache MUSIVUM_SDP_TESTDATA=$d/../../sdp/testdata \
+//	    timeout 600 go test -count=1 -run TestReferenceOutput -v .) | grep '^REF ' > $d/reference_output.txt
 package signalling
 
 import (
