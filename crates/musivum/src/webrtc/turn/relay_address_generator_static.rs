@@ -1,4 +1,4 @@
-// Ported from pion/turn, relay_address_generator_static.go at v5.0.13.
+// Ported from pion/turn, relay_address_generator_static.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The network is the host's (pion's `transport.Net` is not
 // here). `AllocateListener` and `AllocateConn` are not here (RFC 6062). The relay address is a
