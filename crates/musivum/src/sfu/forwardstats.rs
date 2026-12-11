@@ -9,7 +9,8 @@
 // and `closeCh` is a `Notify`: a second `stop` does nothing, where the original panics on
 // closing a closed channel, and an interval that is not positive panics in the worker task,
 // where the original takes the process down. The counters it reports to are
-// `crate::telemetry::prometheus`.
+// `crate::telemetry::prometheus`. What a test of the receiver reads or makes here (the
+// fields, their types and `flush`; Go's package sees them all) is `pub(super)`.
 
 use std::sync::Arc;
 
@@ -69,7 +70,7 @@ impl Default for ForwardSampleShard {
 // forwardSampleBuffer holds per-packet samples produced on the packet
 // path and consumed by the background worker, which performs metric emission.
 #[derive(Default)]
-struct ForwardSampleBuffer {
+pub(super) struct ForwardSampleBuffer {
     shards: [ForwardSampleShard; FORWARD_SAMPLE_NUM_SHARDS],
     dropped: atomic::Uint64,
 }
@@ -208,8 +209,8 @@ impl BucketStat {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ForwardSummary {
-    count: i64,
+pub(super) struct ForwardSummary {
+    pub(super) count: i64,
     min_ns: i64,
     max_ns: i64,
     sum_ns: i64,
@@ -306,9 +307,9 @@ impl ForwardSummary {
 
 // forwardIntervalSummary holds one summary interval's transit and processing per subscriber.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ForwardIntervalSummary {
-    transit: ForwardSummary,
-    processing_per_subscriber: ForwardSummary,
+pub(super) struct ForwardIntervalSummary {
+    pub(super) transit: ForwardSummary,
+    pub(super) processing_per_subscriber: ForwardSummary,
 }
 
 impl ForwardIntervalSummary {
@@ -323,24 +324,24 @@ impl ForwardIntervalSummary {
 }
 
 pub struct ForwardStats {
-    samples: ForwardSampleBuffer,
+    pub(super) samples: ForwardSampleBuffer,
 
     // ring of per-summary-interval summaries covering the report window.
     // written by the background worker (flush) and read both by the worker
     // (report) and by external callers (GetStats), so it is guarded by lock.
-    lock: Mutex<ForwardStatsInner>,
+    pub(super) lock: Mutex<ForwardStatsInner>,
 
-    summary_interval: Duration,
-    report_interval: Duration,
+    pub(super) summary_interval: Duration,
+    pub(super) report_interval: Duration,
 
-    close_ch: Notify,
+    pub(super) close_ch: Notify,
 }
 
 // What `lock` guards.
-struct ForwardStatsInner {
-    ring: Vec<ForwardIntervalSummary>,
-    ring_head: usize,
-    ring_len: usize,
+pub(super) struct ForwardStatsInner {
+    pub(super) ring: Vec<ForwardIntervalSummary>,
+    pub(super) ring_head: usize,
+    pub(super) ring_len: usize,
 }
 
 impl ForwardStats {
@@ -430,7 +431,7 @@ impl ForwardStats {
     // flush drains the buffered samples, observes each into the Prometheus
     // histograms, and folds the interval summary into the window ring used for the
     // gauges.
-    fn flush(&self) {
+    pub(super) fn flush(&self) {
         let mut summ = ForwardIntervalSummary::default();
         self.samples.drain(|sample| {
             let (transit_ns, processing_per_subscriber_ns) = unpack_forward_sample(sample);

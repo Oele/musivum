@@ -10,10 +10,9 @@
 // `FakeBufferProvider`s with that method stubbed; `TestReceiverRejectsOutOfRangeSpatialLayer`
 // makes its receiver with `new` from a fake track whose RID is "custom", as the first test
 // does. The tests after the ones ported from the original are new for musivum, each marked
-// so: they run a real `Buffer` behind a receiver. Not here yet:
-// `TestReceiverBaseRecordsProcessingPerSubscriber` (livekit/livekit#5065 and #5072) with its
-// helpers, as it reads the processing per write of `ForwardStats`, which `forwardstats.rs`
-// does not have yet; its place is marked.
+// so: they run a real `Buffer` behind a receiver. `burstBuffer` and `writeTestSender` are
+// fakes too, made by `burst_buffer` and `write_test_sender`; the `ForwardStats` without a
+// worker is a struct literal, as in the original.
 
 use std::sync::mpsc;
 use std::time::Duration as StdDuration;
@@ -25,6 +24,9 @@ use crate::go::atomic;
 use crate::go::time::Duration;
 use crate::mediatransportutil::bucket;
 use crate::protocol::logger;
+use crate::protocol::utils::mono;
+use crate::sfu::forwardstats::ForwardStatsInner;
+use crate::sfu::receiver_base::WaitGroup;
 use crate::sfu::streamtracker;
 use crate::sfu::{FakeTrackRemote, FakeTrackSender, StreamTrackerConfig, StreamTrackerType};
 use crate::testutils;
@@ -212,8 +214,100 @@ fn test_receiver_base_set_max_expected_spatial_layer_clamps_out_of_range() {
         .set_max_expected_spatial_layer(buffer::INVALID_LAYER_SPATIAL);
 }
 
-// burstBuffer, writeTestSender and TestReceiverBaseRecordsProcessingPerSubscriber of the
-// original: not here yet, see the header.
+// burstBuffer serves count packets from ReadExtended, then io.EOF.
+fn burst_buffer(count: usize) -> Arc<buffer::FakeBufferProvider> {
+    let b = Arc::new(buffer::FakeBufferProvider::default());
+    let count = Mutex::new(count);
+    b.read_extended_async_returns_with(move || {
+        let mut count = count.lock();
+        if *count == 0 {
+            return Box::pin(async { Err(buffer::Error::Eof) });
+        }
+        *count -= 1;
+        let pkt = buffer::ExtPacket {
+            arrival: mono::unix_nano(),
+            packet: rtp::Packet {
+                header: rtp::Header {
+                    payload_type: 111,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Box::pin(async move { Ok(Some(pkt)) })
+    });
+    b
+}
+
+// writeTestSender of the original
+fn write_test_sender(subscriber_id: &str) -> Arc<FakeTrackSender> {
+    let s = receiver_close_test_sender(subscriber_id, |_| {});
+    s.write_rtp_returns(1);
+    s
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_receiver_base_records_processing_per_subscriber() {
+    let receiver = ReceiverBase::new(
+        ReceiverBaseParams {
+            track_id: "track".into(),
+            stream_id: "stream".to_string(),
+            kind: webrtc::RtpCodecType::Audio,
+            codec: opus_codec(),
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+        &audio_track_info(),
+        ReceiverCodecState::Normal,
+    );
+    // defer receiver.Close("test", false)
+    struct CloseOnDrop(Arc<ReceiverBase>);
+    impl Drop for CloseOnDrop {
+        fn drop(&mut self) {
+            self.0.close("test", false);
+        }
+    }
+    let receiver = CloseOnDrop(receiver);
+
+    // &ForwardStats{ring: make([]forwardIntervalSummary, 1)}: the stats without their worker
+    let fs = Arc::new(ForwardStats {
+        samples: Default::default(),
+        lock: Mutex::new(ForwardStatsInner {
+            ring: vec![Default::default(); 1],
+            ring_head: 0,
+            ring_len: 0,
+        }),
+        summary_interval: Duration::ZERO,
+        report_interval: Duration::ZERO,
+        close_ch: tokio::sync::Notify::new(),
+    });
+    receiver.0.set_forward_stats(Some(fs.clone()));
+    assert_eq!(
+        Ok(()),
+        receiver.0.add_down_track(write_test_sender("subscriber"))
+    );
+
+    let buff = burst_buffer(6);
+
+    let wg = WaitGroup::new();
+    wg.add(1);
+    ReceiverBase::forward_rtp(
+        Arc::downgrade(&receiver.0),
+        logger::get_logger(),
+        0,
+        buff,
+        receiver.0.forwarders_generation.load(),
+        wg,
+    )
+    .await;
+
+    fs.flush();
+    let summ = fs.lock.lock().ring[0];
+    assert_eq!(6i64, summ.transit.count);
+    // every packet written to a subscriber carries its processing per subscriber
+    assert_eq!(6i64, summ.processing_per_subscriber.count);
+}
 
 // BenchmarkWriteRTP, benchmarkNoPool, benchmarkPool, benchmarkGoroutine,
 // benchmarkLoadBalanced, benchmarkLoadBalancedPool and writeRTP of the original are a

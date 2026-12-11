@@ -59,10 +59,6 @@
 // - `debug_info` gives the JSON object of `interfaces.rs`.
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
-// - Not here yet: `forwardRTP` of v1.14.0 records a forwarded packet with
-//   `ForwardStats.UpdateForwarded`, which is also given the time the packet was taken from
-//   the buffer and the number of writes (livekit/livekit#5065 and #5072). `forwardstats.rs`
-//   does not have it yet, so the call here is still v1.13.11's `update`.
 
 use std::sync::{Arc, Weak};
 
@@ -193,7 +189,7 @@ pub(super) struct WaitGroup {
 }
 
 impl WaitGroup {
-    fn new() -> Arc<WaitGroup> {
+    pub(super) fn new() -> Arc<WaitGroup> {
         Arc::new(WaitGroup {
             count: Mutex::new(0),
             cond: Condvar::new(),
@@ -292,7 +288,7 @@ pub struct ReceiverBase {
 
     red_transformer: atomic::Pointer<Arc<dyn RedTransformer>>,
 
-    forwarders_generation: atomic::Uint32,
+    pub(super) forwarders_generation: atomic::Uint32,
 
     is_closed: atomic::Bool,
 
@@ -1206,7 +1202,7 @@ impl ReceiverBase {
         ));
     }
 
-    async fn forward_rtp(
+    pub(super) async fn forward_rtp(
         this: Weak<ReceiverBase>,
         logger: Logger,
         layer: i32,
@@ -1314,8 +1310,12 @@ impl ReceiverBase {
                     && !ext_pkt.is_out_of_order
                     && let Some(forward_stats) = r.forward_stats()
                 {
-                    let (latency, is_high) =
-                        forward_stats.update(ext_pkt.arrival, mono::unix_nano());
+                    let (latency, is_high) = forward_stats.update_forwarded(
+                        ext_pkt.arrival,
+                        dequeued_at,
+                        mono::unix_nano(),
+                        write_count,
+                    );
                     if is_high {
                         debugw!(
                             logger,
