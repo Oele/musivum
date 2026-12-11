@@ -11,7 +11,7 @@
 //
 //	d=$PWD/crates/musivum/src/mediatransportutil/codec/testdata
 //	r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference
-//	o=$r/gomod/github.com/livekit/mediatransportutil@v0.0.0-20261014192331-dd8e31a0adc0/pkg/codec
+//	o=$r/gomod/github.com/livekit/mediatransportutil@v0.0.0-20261116220501-6af81419a977/pkg/codec
 //	t=$PWD/target/codec-reference; rm -rf $t; mkdir -p $t
 //	sed '1s/.*/module codecreference/' $r/livekit/go.mod > $t/go.mod; cp $r/livekit/go.sum $t/
 //	cp $o/vp8.go $o/h26xhelper.go $o/helpers.go $o/keyframe.go $d/reference_output_test.go $t/
