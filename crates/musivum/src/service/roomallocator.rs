@@ -1,11 +1,12 @@
-// Ported from LiveKit, pkg/service/roomallocator.go at v1.13.11.
+// Ported from LiveKit, pkg/service/roomallocator.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node: there is no router and no node selector
 // (`NewRoomAllocator` takes neither, and cannot fail without the selector), and
 // `SelectRoomNode` does what is left of it on one node (see there). Named room
 // configurations are not taken (see `apply_named_room_configuration`). `CreateRoom` returns
 // a copy of the request where the original returns the request itself.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// Not here: what livekit/livekit#5294 changed for auto-egress (`egress.ValidateRoomEgress`,
+// and the stored egress configuration of the other shape cleared), as egress is left out.
 
 use std::sync::Arc;
 

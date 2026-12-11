@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/roomallocator_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/roomallocator_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. There is no router and no local node to make: the
 // allocator takes neither. In "return the request with the room preset applied" only the
@@ -8,7 +8,8 @@
 // with `Test`, so Go never runs it); it needs node statistics, which musivum does not
 // collect, and is not ported. The node of "update a stored room without an internal record"
 // is not made either: the allocator takes no router.
-// Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114).
+// "switching auto-egress shape replaces the stored one" is not ported (egress, see
+// `roomallocator.rs`).
 
 use std::sync::Arc;
 

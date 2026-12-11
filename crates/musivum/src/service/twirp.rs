@@ -1,6 +1,6 @@
-// Ported from LiveKit, pkg/service/twirp.go at v1.13.11; and the server of the room service
+// Ported from LiveKit, pkg/service/twirp.go at v1.14.0; and the server of the room service
 // from LiveKit's protocol, livekit/livekit_room.twirp.go (and the helpers of the package's
-// generated code in cloud_replay.twirp.go) at v1.53.1-0.20261023175527-46332a036e25, which
+// generated code in cloud_replay.twirp.go) at v1.56.1-0.20261208141146-21c02abf2b6c, which
 // twitchtv/twirp's protoc-gen-twirp v8.1.3 generated, with what of Twirp v8.1.3 it uses
 // (errors.go, server_options.go, context.go) and the server options of the protocol's
 // utils/xtwirp.
