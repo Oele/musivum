@@ -6,11 +6,12 @@
 // - `promServer` is `PromServer`. The original copies the deprecated `prometheus_port` into
 //   `conf.Prometheus.Port`; here the configuration is shared and stays as it was read, and
 //   `PromServer::port` is the port that follows from it.
-// - `promhttp.Handler()` is `prom_handler`, written new after what client_golang v1.24.1's
+// - `promhttp.Handler()` is `prom_handler`, written new after what client_golang v1.25.0's
 //   handler does (Apache-2.0): it answers every path and every method with the metrics of
 //   `musivum::telemetry::prometheus`, each with the node's labels (`prometheus.Init` gives
-//   them upstream), in the text format with the content type `expfmt.Negotiate` settles on
-//   (`musivum::telemetry::prometheus::encode_text` and `negotiate_text_format`), keeps only
+//   them upstream), in the text format with the content type `expfmt.NegotiateAccept` settles
+//   on (`musivum::telemetry::prometheus::encode_text` and `negotiate_text_format`), with its
+//   two `Vary` headers (`Accept` and `Accept-Encoding`), keeps only
 //   the families a `name[]` query parameter names when it has any, and counts itself in
 //   promhttp's two collectors (`promhttp_metric_handler_requests_total` by status code and
 //   `promhttp_metric_handler_requests_in_flight`, without the node's labels, as upstream
@@ -25,7 +26,8 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::http::header::{ACCEPT, CONTENT_TYPE};
+use axum::http::HeaderValue;
+use axum::http::header::{ACCEPT, CONTENT_TYPE, VARY};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::from_fn;
 use axum::response::{IntoResponse, Response};
@@ -202,12 +204,19 @@ fn metrics_response(
         .get(ACCEPT)
         .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
         .unwrap_or_default();
-    (
+    let mut res = (
         StatusCode::OK,
         [(CONTENT_TYPE, negotiate_text_format(&accept))],
         encode_text(&families),
     )
-        .into_response()
+        .into_response();
+    // as client_golang v1.25.0's handler: the answer depends on the Accept header, and on
+    // Accept-Encoding since the handler offers compressions (gzip, which is not used here)
+    res.headers_mut()
+        .append(VARY, HeaderValue::from_static("Accept"));
+    res.headers_mut()
+        .append(VARY, HeaderValue::from_static("Accept-Encoding"));
+    res
 }
 
 // The values of `key` in the query, as Go's `URL.Query()` reads it: pairs separated by `&`,

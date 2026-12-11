@@ -111,6 +111,14 @@ async fn test_metrics_endpoint() {
     let res = request(addr, "GET", "/metrics", "").await;
     assert_eq!(200, res.status, "{}", res.head);
     assert_eq!(Some(TEXT), res.header("content-type"));
+    // client_golang v1.25.0's two Vary headers
+    let head = res.head.to_ascii_lowercase();
+    assert!(head.contains("\r\nvary: accept\r\n"), "{}", res.head);
+    assert!(
+        head.contains("\r\nvary: accept-encoding\r\n"),
+        "{}",
+        res.head
+    );
     // every metric of LiveKit's has the node's labels
     let node_labels = format!("{{node_id=\"{node_id}\",node_type=\"SERVER\"}}");
     assert!(
