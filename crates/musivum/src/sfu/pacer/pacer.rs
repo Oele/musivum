@@ -11,9 +11,8 @@
 // with `Packet::new`, which takes the write stream (the one field without a zero value),
 // and its other fields are set after that. `PacerBehavior`, a string type, is an enum whose
 // `Display` and `FromStr` have the texts. The interfaces are traits whose methods take
-// `&self`; a listener that may be nil is an `Option`. The tests at the end are new. Not yet
-// here: the fields `FEC`, `IsKeyFrame` and `FECTransportWideExtID` of `Packet`, which are for
-// downstream FlexFEC (livekit/livekit#5195) and are to be ported with `sfu/flexfec`'s encoder.
+// `&self`; a listener that may be nil is an `Option`, and so is the FEC encoder of a packet,
+// which the packet shares with its down track. The tests at the end are new.
 
 use std::fmt;
 use std::str::FromStr;
@@ -23,6 +22,7 @@ use bytes::Bytes;
 
 use crate::go::time::Duration;
 use crate::sfu::ccutils;
+use crate::sfu::flexfec;
 use crate::sfu::rtpextension::abscapturetime as act;
 use crate::sfu::rtpextension::dependencydescriptor as dd;
 use crate::webrtc;
@@ -89,6 +89,14 @@ pub struct Packet {
     pub abs_send_time_ext_id: u8,
     pub transport_wide_ext_id: u8,
     pub write_stream: Arc<dyn webrtc::TrackLocalWriter>,
+    // FEC is set only on original video media, never padding, RTX or probes.
+    pub fec: Option<Arc<flexfec::Encoder>>,
+    // IsKeyFrame selects the key frame protection factor of FEC.
+    pub is_key_frame: bool,
+    // FECTransportWideExtID is the negotiated transport-wide sequence number
+    // ID, set also when the pacer does not write it, e.g. when a Pion
+    // interceptor does during WriteRTP. FEC protects it as zeros.
+    pub fec_transport_wide_ext_id: u8,
 
     // how many header extensions are held before Enqueue,
     // the Packet is owned by one send until SendPacket returns
@@ -108,6 +116,9 @@ impl Packet {
             abs_send_time_ext_id: 0,
             transport_wide_ext_id: 0,
             write_stream,
+            fec: None,
+            is_key_frame: false,
+            fec_transport_wide_ext_id: 0,
             num_ext_held: 0,
         }
     }

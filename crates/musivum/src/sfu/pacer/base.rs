@@ -7,9 +7,11 @@
 // the packet (so a send allocates for each of them, which the original's does not); the
 // estimator that may be nil is an `Option`; the embedded `ProbeObserver` is a field; what
 // `send_packet` fails with, an error of the header's extensions or of the write, is one
-// `Error` enum; a size is a `usize`. Not yet here: what `SendPacket` does for downstream
-// FlexFEC (livekit/livekit#5195) after the media packet is written, and `zeroHeaderExtension`,
-// which are to be ported with `sfu/flexfec`'s encoder.
+// `Error` enum; a size is a `usize`. A repair packet is sent with a header and a payload of
+// its own, so the size of the repair that the original reads after the send, with the two
+// extensions patched in, is taken before, with the placeholders of the same lengths.
+// `zeroHeaderExtension` sets the extension again as zeros, as the header holds its bytes as
+// `Bytes`, which are not written to.
 
 use std::sync::Arc;
 
@@ -74,7 +76,7 @@ impl Base {
             return Err(err.into());
         }
 
-        let written = match p.write_stream.write_rtp(&p.header, &p.payload) {
+        let mut written = match p.write_stream.write_rtp(&p.header, &p.payload) {
             Ok(written) => written,
             Err(err) => {
                 if err != webrtc::Error::ClosedPipe {
@@ -84,9 +86,75 @@ impl Base {
             }
         };
 
+        if let Some(encoder) = &p.fec
+            && written > 0
+            && !p.is_rtx
+            && !p.is_probe
+        {
+            // libwebrtc generates FEC before the sender fills in abs-send-time and
+            // the transport-wide sequence number, and its FlexFEC receiver zeroes
+            // both in media packets before recovery. Protect them as zeros too, or
+            // recovered packets get wrong bytes there, and in the payload when the
+            // header lengths in a group differ. The media is already written.
+            // A send-side BWE interceptor writes transport-cc in WriteRTP, when
+            // TransportWideExtID is zero, so zero the negotiated ID as well.
+            zero_header_extension(&mut p.header, p.abs_send_time_ext_id);
+            zero_header_extension(&mut p.header, p.transport_wide_ext_id);
+            if p.fec_transport_wide_ext_id != p.transport_wide_ext_id {
+                zero_header_extension(&mut p.header, p.fec_transport_wide_ext_id);
+            }
+            let repair = encoder.encode(&p.header, &p.payload, p.is_key_frame);
+            let (mut sent, mut payload_bytes, mut rtp_bytes) = (0, 0, 0);
+            for packet in repair {
+                let mut fec = Packet::new(p.write_stream.clone());
+                fec.header = packet.header;
+                fec.payload = packet.payload;
+                fec.abs_send_time_ext_id = p.abs_send_time_ext_id;
+                fec.transport_wide_ext_id = p.transport_wide_ext_id;
+                fec.probe_cluster_id = p.probe_cluster_id;
+                // Include extension space in BWE/probe accounting before patching.
+                if fec.abs_send_time_ext_id != 0 {
+                    let _ = fec
+                        .header
+                        .set_extension(fec.abs_send_time_ext_id, Bytes::from_static(&[0, 0, 0]));
+                }
+                if fec.transport_wide_ext_id != 0 {
+                    let _ = fec
+                        .header
+                        .set_extension(fec.transport_wide_ext_id, Bytes::from_static(&[0, 0]));
+                }
+                fec.header_size = fec.header.marshal_size();
+                // what the original reads of the repair after the send: see the header
+                let (repair_payload_bytes, repair_rtp_bytes) =
+                    (fec.payload.len(), fec.header_size + fec.payload.len());
+                // Charge repair bytes to this send's pacer budget. Repairs immediately
+                // follow their media group even when there is a long media queue.
+                let fec_result = self.send_packet(fec);
+                let n = *fec_result.as_ref().unwrap_or(&0);
+                written += n;
+                if fec_result.is_ok() && n > 0 {
+                    sent += 1;
+                    payload_bytes += repair_payload_bytes;
+                    rtp_bytes += repair_rtp_bytes;
+                }
+            }
+            encoder.record_sent(sent, payload_bytes, rtp_bytes);
+        }
         Ok(written)
     }
+}
 
+fn zero_header_extension(header: &mut rtp::Header, id: u8) {
+    // clear(header.GetExtension(id)): see the header; an extension is at most 255 bytes long
+    static ZEROS: [u8; 256] = [0; 256];
+    if id != 0
+        && let Some(ext) = header.get_extension(id)
+    {
+        let _ = header.set_extension(id, Bytes::from_static(&ZEROS[..ext.len()]));
+    }
+}
+
+impl Base {
     // patch just abs-send-time and transport-cc extensions if applicable
     fn patch_rtp_header_extensions(&self, p: &mut Packet) -> Result<(), rtp::Error> {
         let sending_at = mono::now();
@@ -139,3 +207,7 @@ impl Base {
 #[cfg(test)]
 #[path = "base_test.rs"]
 pub(super) mod base_test;
+
+#[cfg(test)]
+#[path = "base_fec_test.rs"]
+mod base_fec_test;
