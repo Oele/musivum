@@ -92,9 +92,8 @@
 //   the place of each): `TransportManager.PublisherShutdownICE` in the migration timer
 //   (livekit/livekit#5301), the `learned` argument of the transport manager's ICE config
 //   callback (livekit/livekit#5267), `EnableDTLSPQC` and `DisableNominationFollower` for the
-//   transport manager (livekit/livekit#5310, #5333), `LimitConfig.CheckLKAttributesSize` and its
-//   error (livekit/livekit#5130), and `prometheus.RecordTrackPublishFailures` and
-//   `RecordPubSubOutcome` (livekit/livekit#5311). `SimulateICEFallback` never reports a TCP
+//   transport manager (livekit/livekit#5310, #5333), and `LimitConfig.CheckLKAttributesSize`
+//   and its error (livekit/livekit#5130). `SimulateICEFallback` never reports a TCP
 //   config: there is no ICE/TCP listener (`Config.TCPMuxListener`). The data track's name for
 //   its byte statistics (livekit/livekit#5313) is for LiveKit's observability, left out.
 
@@ -2126,11 +2125,17 @@ impl ParticipantImpl {
                     if pti.track_infos.is_empty() {
                         continue;
                     }
-                    // Not here yet: `prometheus.RecordTrackPublishFailures(...)` of
-                    // livekit/livekit#5311, which telemetry/prometheus does not have yet.
+                    prometheus::record_track_publish_failures(
+                        pti.track_infos[0].r#type().as_str_name(),
+                        pti.track_infos.len(),
+                    );
                     for ti in &pti.track_infos {
-                        // Not here yet: `prometheus.RecordPubSubOutcome("publish", ti.Type,
-                        // false, ...)` of livekit/livekit#5311, the same.
+                        prometheus::record_pub_sub_outcome(
+                            "publish",
+                            ti.r#type(),
+                            false,
+                            time::since(pti.created_at),
+                        );
                         prometheus::record_publish_time(
                             &self.params.country,
                             ti.source(),
@@ -4135,7 +4140,8 @@ impl ParticipantImpl {
             return false;
         }
         // a replacement queued on the cid shares the track id, releasing would drop it too
-        if let Some(pti) = pt.pending_tracks.get(signal_cid)
+        let pti = pt.pending_tracks.get(signal_cid);
+        if let Some(pti) = pti
             && pti.track_infos.len() > 1
         {
             warnw!(
@@ -4156,9 +4162,15 @@ impl ParticipantImpl {
             "mime" => mime_type,
             "trackInfo" => ti,
         );
-        // Not here yet: `prometheus.RecordTrackPublishFailures(ti.Type.String(), 1)` and, for a
-        // pending track, `prometheus.RecordPubSubOutcome("publish", ti.Type, false, ...)` of
-        // livekit/livekit#5311, which telemetry/prometheus does not have yet.
+        prometheus::record_track_publish_failures(ti.r#type().as_str_name(), 1);
+        if let Some(pti) = pti {
+            prometheus::record_pub_sub_outcome(
+                "publish",
+                ti.r#type(),
+                false,
+                time::since(pti.created_at),
+            );
+        }
         // later layers of this webrtc track must not claim another pending track, a new request
         // for the track clears the webrtc track id along with its other cids
         self.release_pending_track_locked(
@@ -4883,8 +4895,7 @@ impl ParticipantImpl {
                     p.client_sdk(),
                     p.kind(),
                 );
-                // Not here yet: `prometheus.RecordPubSubOutcome("publish", mt.Kind(), true,
-                // pubTime)` of livekit/livekit#5311, which telemetry/prometheus does not have yet.
+                prometheus::record_pub_sub_outcome("publish", mt.kind(), true, pub_time);
 
                 p.handle_track_published(mt, is_migrated, false);
             });

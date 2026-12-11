@@ -1437,12 +1437,23 @@ async fn test_subscribe_failure_after_resubscribe() {
 }
 
 // `livekit_pubsub_outcome_ms`, which the original reads with `promSum` for the case of a
-// bind during the subscribe, is not here yet (see the header). In its place the test waits
-// for the success of the new attempt to reach telemetry, and checks that the request of the
-// new attempt was counted by then: that is what makes the original's metric count the
-// success.
+// bind during the subscribe, is shared by every test of the crate, which run at the same
+// time: its count is compared with "at least", as in participant_internal_test.rs. So that
+// the check can still fail, the test waits for the success of the new attempt to reach
+// telemetry, which happens after the metric, and checks that the request of the new attempt
+// was counted by then: that is what makes the metric count the success.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_subscribe_after_user_error_starts_new_attempt() {
+    // `promSum(t, "livekit_pubsub_outcome_ms", successLabels)`
+    let success_samples = || -> u64 {
+        prometheus::PROM_PUB_SUB_OUTCOME
+            .children()
+            .iter()
+            .filter(|(labels, _)| labels[0] == "subscribe" && labels[2] == "success")
+            .map(|(_, h)| h.snapshot().count)
+            .sum()
+    };
+
     for bind_during_subscribe in [false, true] {
         let name = format!("bindDuringSubscribe={bind_during_subscribe}");
         let sm = new_test_subscription_manager_with_params(TestSubscriptionParams {
@@ -1505,7 +1516,8 @@ async fn test_subscribe_after_user_error_starts_new_attempt() {
                 true
             });
         }
-        let successes = tl.on_track_subscribed_call_count();
+        let successes = success_samples();
+        let subscribed = tl.on_track_subscribed_call_count();
         // the count of requests when a success reaches telemetry; the stub holds the
         // listener weakly, as the fake keeps its stubs
         let requested_at_success = Arc::new(Mutex::new(Vec::new()));
@@ -1528,11 +1540,12 @@ async fn test_subscribe_after_user_error_starts_new_attempt() {
         if bind_during_subscribe {
             // the new attempt records its success, after it counts the request
             eventually_async(
-                || tl.on_track_subscribed_call_count() == successes + 1,
+                || tl.on_track_subscribed_call_count() == subscribed + 1,
                 SUB_SETTLE_TIMEOUT,
                 SUB_CHECK_INTERVAL,
             )
             .await; // success of the new attempt was not recorded
+            assert!(success_samples() > successes, "{name}");
             assert_eq!(Some(&3), requested_at_success.lock().last(), "{name}");
             assert_eq!(3, tl.on_track_subscribe_requested_call_count(), "{name}");
             assert_eq!(1, tl.on_track_subscribe_failed_call_count(), "{name}");

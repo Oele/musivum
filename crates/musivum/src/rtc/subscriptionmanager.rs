@@ -60,11 +60,7 @@
 //   prost keeps no unknown fields.
 // - Not here yet: downstream FlexFEC (livekit/livekit#5195), which is ported across the
 //   package in a step of its own: in `mediaTrackSubscription.setSettings`, the merge of new
-//   settings with the earlier ones (`mergeSubscriberSettings`). And the four calls of
-//   `prometheus.RecordPubSubOutcome` (livekit/livekit#5311), whose function
-//   `telemetry/prometheus/rooms.rs` gets with this release: in `maybeRecordError`,
-//   `maybeRecordSuccess` and `recordStreamStartLatency` a comment stands at their place.
-//   The rest of #5311 (when an attempt starts and ends) is here.
+//   settings with the earlier ones (`mergeSubscriberSettings`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -2218,9 +2214,18 @@ impl MediaTrackSubscription {
         tl.on_track_subscribe_failed(&self.subscriber_id, &self.track_id, err, is_user_error);
 
         // shortcut: an attempt that binds after its not-bound failure also records a stream start success; gate it if that shows up
-        // Not here yet, see the header: for a failure that is not the user's, of a subscription
-        // whose kind is known, `prometheus.RecordPubSubOutcome` of "subscribe" and of
-        // "subscribe-stream-start", failed, after `subscriptionTimeout`.
+        if !is_user_error {
+            let (kind, ok) = self.get_kind();
+            if ok {
+                prometheus::record_pub_sub_outcome("subscribe", kind, false, SUBSCRIPTION_TIMEOUT);
+                prometheus::record_pub_sub_outcome(
+                    "subscribe-stream-start",
+                    kind,
+                    false,
+                    SUBSCRIPTION_TIMEOUT,
+                );
+            }
+        }
     }
 
     fn maybe_record_success(&self, tl: Arc<dyn ParticipantTelemetryListener>) {
@@ -2247,8 +2252,7 @@ impl MediaTrackSubscription {
             self.succ_record_counter.inc() as i64,
         );
         if !self.outcome_recorded.swap(true) {
-            // Not here yet, see the header: `prometheus.RecordPubSubOutcome("subscribe",
-            // mediaTrack.Kind(), true, d)`.
+            prometheus::record_pub_sub_outcome("subscribe", media_track.kind(), true, d);
         }
 
         let event_sent = self.event_sent.swap(true);
@@ -2287,8 +2291,12 @@ impl MediaTrackSubscription {
                 .unwrap_or_default(),
             subscriber.kind(),
         );
-        // Not here yet, see the header: `prometheus.RecordPubSubOutcome("subscribe-stream-start",
-        // mediaTrack.Kind(), true, elapsed)`.
+        prometheus::record_pub_sub_outcome(
+            "subscribe-stream-start",
+            media_track.kind(),
+            true,
+            elapsed,
+        );
     }
 
     fn is_canceled(&self) -> bool {

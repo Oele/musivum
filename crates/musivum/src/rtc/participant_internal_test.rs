@@ -50,17 +50,16 @@
 // - `require.Same` on the disconnect timer compares the timer's number (see the header of
 //   participant.rs); `disconnectExpiry(p)` is a function that is given the participant.
 // - The metrics are shared by every test of the crate, which run at the same time:
-//   TestCloseRecordsUnfinishedPublishesAndSessionStart asserts what the close adds with "at
-//   least".
+//   TestCloseRecordsUnfinishedPublishesAndSessionStart and
+//   TestReleasePendingTrackOnUnknownCodec assert what is added with "at least". `promSum` is a
+//   function per metric and labels that they read.
 // - Not here yet, as what they test is not in this port yet (a comment stands at the place of
 //   each): TestCheckMetadataLimitsLKAttributes and the `lk.` parts of
 //   TestUpdateMetadataChecksMergedAttributes (`MaxLKAttributesSize`, livekit/livekit#5130,
 //   config.rs), TestICEConfigChangedReportsOnlyLearned (the `learned` argument of
 //   livekit/livekit#5267, transportmanager.rs, and an ICE/TCP listener),
 //   TestMigrationTimerShutsDownPublisherICE (`PublisherShutdownICE`, livekit/livekit#5301,
-//   transportmanager.rs), the failure counter and `livekit_pubsub_outcome_ms` in
-//   TestReleasePendingTrackOnUnknownCodec and TestCloseRecordsUnfinishedPublishesAndSessionStart
-//   (livekit/livekit#5311, telemetry/prometheus).
+//   transportmanager.rs).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -2917,8 +2916,10 @@ async fn test_release_pending_track_on_unknown_codec() {
 
         // a codec the track does not list releases it, counts a failed publish and tells the client
         //
-        // Not here yet: the failure counter and `livekit_pubsub_outcome_ms` of
-        // livekit/livekit#5311, which telemetry/prometheus does not have yet (see the header).
+        // The metrics are shared by every test of the crate: compared with "at least", as in
+        // test_close_records_unfinished_publishes_and_session_start.
+        let failures = publish_failures("VIDEO");
+        let failure_samples = publish_failure_samples("VIDEO");
         let written = sink.write_message_call_count();
         assert!(p.release_pending_track_on_unknown_codec_locked(
             &mut pt,
@@ -2927,6 +2928,8 @@ async fn test_release_pending_track_on_unknown_codec() {
             "webrtc-camera",
             &mime::MimeType::H265.to_string(),
         ));
+        assert!(publish_failures("VIDEO") > failures);
+        assert!(publish_failure_samples("VIDEO") > failure_samples);
         assert!(!pt.pending_tracks.contains_key("camera"));
         assert_eq!(written + 1, sink.write_message_call_count());
         let res = signal_response(sink.write_message_args_for_call(written));
@@ -4253,9 +4256,8 @@ async fn test_close_records_unfinished_publishes_and_session_start() {
     use crate::telemetry::prometheus::{PROM_PUB_SUB_TIME, PROM_SESSION_START_TIME};
 
     let p = new_participant_for_test("close-unfinished");
-    // Not here yet: `livekit_track_publish_counter` with state "failure" and
-    // `livekit_pubsub_outcome_ms` of livekit/livekit#5311, which telemetry/prometheus does not
-    // have yet (see the header of participant.rs).
+    let failures = publish_failures("VIDEO");
+    let failure_samples = publish_failure_samples("VIDEO");
     // `promSum(t, "livekit_session_start_time_ms", nil)`
     let start_samples = || -> u64 {
         PROM_SESSION_START_TIME
@@ -4306,8 +4308,35 @@ async fn test_close_records_unfinished_publishes_and_session_start() {
     );
 
     // each pending request is one failure and one sample, and the session start is recorded once
+    assert!(publish_failures("VIDEO") >= failures + 3);
+    assert!(publish_failure_samples("VIDEO") >= failure_samples + 3);
     assert!(start_samples() > start);
     assert!(legacy_samples() >= legacy + 3);
+}
+
+// promSum adds the values of the counters, or the sample counts of the histograms, named name
+// whose labels include labels.
+//
+// Here one function per metric and labels that the tests read: `promSum(t,
+// "livekit_track_publish_counter", {"kind": kind, "state": "failure"})`,
+fn publish_failures(kind: &str) -> u64 {
+    prometheus::PROM_TRACK_PUBLISH_COUNTER
+        .children()
+        .iter()
+        .filter(|(labels, _)| labels[0] == kind && labels[1] == "failure")
+        .map(|(_, c)| c.get())
+        .sum()
+}
+
+// and `promSum(t, "livekit_pubsub_outcome_ms", {"direction": "publish", "type": kind,
+// "outcome": "failure"})`.
+fn publish_failure_samples(kind: &str) -> u64 {
+    prometheus::PROM_PUB_SUB_OUTCOME
+        .children()
+        .iter()
+        .filter(|(labels, _)| labels[0] == "publish" && labels[1] == kind && labels[2] == "failure")
+        .map(|(_, h)| h.snapshot().count)
+        .sum()
 }
 
 // Upstream's tests of a failed media bind, from mediatrack_test.go (see the header).
