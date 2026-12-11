@@ -1,4 +1,4 @@
-// Ported from pion/rtp, packet.go at v1.10.5.
+// Ported from pion/rtp, packet.go at v1.10.6.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The payload and the payloads of the extensions are
 // `Bytes`: `unmarshal` takes the buffer as `&Bytes` and keeps slices of it, as the original
@@ -612,6 +612,9 @@ fn marshal_payload_and_padding_to(
     }
 
     let m = copy(&mut buf[offset..], payload);
+    // Padding is part of the serialized packet and must not expose stale data
+    // when the caller reuses a buffer.
+    buf[offset + m..offset + m + padding_size as usize].fill(0);
 
     if header.padding {
         buf[offset + m + padding_size.wrapping_sub(1) as usize] = padding_size;

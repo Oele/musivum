@@ -1,8 +1,8 @@
-// Ported from pion/rtp, packet_test.go at v1.10.5.
+// Ported from pion/rtp, packet_test.go at v1.10.6.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The two tests of `Clone` change the original packet by
 // replacing its bytes, since `Bytes` cannot be written into as the original's slices are. The
-// four benchmarks are left out. The tests after `test_marshal_to_panic` are new and say so.
+// four benchmarks are left out. The tests after `test_marshal_to_initializes_padding` are new and say so.
 
 use super::*;
 
@@ -1842,6 +1842,47 @@ fn test_marshal_to_panic() {
     let mut buf = vec![0u8; 16];
     let n = hdr.marshal_to(&mut buf);
     assert_eq!(Ok(16), n);
+}
+
+#[test]
+fn test_marshal_to_initializes_padding() {
+    for padding_size in [0u8, 1, 4, 255] {
+        for api in ["Packet", "MarshalPacketTo", "DeprecatedPaddingSize"] {
+            let name = format!("{api}/padding={padding_size}");
+            let mut packet = Packet {
+                header: Header {
+                    version: 2,
+                    padding: padding_size > 0,
+                    padding_size,
+                    ..Default::default()
+                },
+                payload: Bytes::from_static(&[1, 2, 3]),
+                ..Default::default()
+            };
+            if api == "DeprecatedPaddingSize" {
+                packet.header.padding_size = 0;
+                packet.padding_size = padding_size;
+            }
+
+            // A fresh allocation provides the expected wire encoding.
+            // reusing buffer exposed media data for FlexFEC users.
+            let expected = packet.marshal().unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut buf = vec![0xa5u8; expected.len() + 16];
+            let n = if api == "MarshalPacketTo" {
+                marshal_packet_to(&mut buf, &packet.header, &packet.payload)
+            } else {
+                packet.marshal_to(&mut buf)
+            }
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(expected.len(), n, "{name}");
+            assert_eq!(expected, buf[..n], "{name}");
+            assert_eq!(
+                vec![0xa5u8; 16],
+                buf[n..],
+                "{name}: bytes beyond the packet must be untouched"
+            );
+        }
+    }
 }
 
 // New for musivum: the texts of the errors, which the original does not test. They are what
