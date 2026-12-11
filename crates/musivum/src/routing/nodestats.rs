@@ -1,11 +1,12 @@
-// Ported from LiveKit, pkg/routing/nodestats.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/nodestats.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The configuration is pkg/config's `NodeStatsConfig`
 // with its `DefaultNodeStatsConfig`, both here because musivum's configuration does not read
 // `node_stats` (it is for the nodes of a cluster). The statistics come from
 // `telemetry::prometheus::get_node_stats`, and their history is a
-// ring of `Option`s, `None` where the original has nil. A configuration whose intervals give
-// a history of no length panics on the first update, as the original does.
+// ring of `Option`s, `None` where the original has nil. The configuration's `host_cpu`
+// (livekit/livekit#5095), which only `cmd/server` reads, is not here: the node's statistics
+// are those of its container.
 
 use parking_lot::RwLock;
 
@@ -82,9 +83,15 @@ impl NodeStats {
                 max_interval = rate_interval;
             }
         }
-        let len =
-            (max_interval.0 + conf.stats_update_interval.0 - 1) / conf.stats_update_interval.0;
-        inner.stats_history = vec![None; len as usize];
+        // keep at least one slot so an empty interval list or a zero update interval
+        // does not divide by zero here or take the write pointer modulo zero later
+        let mut history_len: i64 = 1;
+        if conf.stats_update_interval > Duration::ZERO {
+            history_len = history_len.max(
+                (max_interval.0 + conf.stats_update_interval.0 - 1) / conf.stats_update_interval.0,
+            );
+        }
+        inner.stats_history = vec![None; history_len as usize];
         inner.stats_history_write_ptr = 0;
     }
 
@@ -121,3 +128,7 @@ impl NodeStats {
         inner.stats_history[latest_ptr].clone()
     }
 }
+
+#[cfg(test)]
+#[path = "nodestats_test.rs"]
+mod nodestats_test;
