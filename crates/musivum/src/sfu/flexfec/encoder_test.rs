@@ -149,6 +149,7 @@ fn test_encoder_state() {
 }
 
 #[test]
+#[allow(clippy::needless_range_loop)] // the loop of the original
 fn test_encoder_recovery_with_reused_memory() {
     for base in [100u16, 65533] {
         let mut media = make_encoder_frame(base, 5);

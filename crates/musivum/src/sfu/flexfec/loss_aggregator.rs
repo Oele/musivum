@@ -43,6 +43,7 @@ impl LossAggregator {
         }
 
         let expected = highest_seq.wrapping_sub(self.highest_seq) as i32 as i64;
+        #[allow(clippy::manual_range_contains)]
         if expected < 0 || expected > MAX_LOSS_SAMPLE_SEQUENCE_JUMP {
             self.reset(highest_seq, total_lost);
             return None;

@@ -488,6 +488,7 @@ impl Encoder {
     // and payload bytes for the upstream-compatible telemetry callback. Refresh the
     // estimate on the first repair and at most once per second thereafter.
     // Callbacks run outside the encoder lock.
+    #[allow(clippy::manual_div_ceil)] // the rounding as the original has it
     pub fn record_sent(&self, packets: usize, payload_bytes: usize, rtp_bytes: usize) {
         if packets == 0 {
             return;

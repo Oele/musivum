@@ -511,6 +511,7 @@ fn test_loss_filter_keeps_window_closing_sample() {
 }
 
 #[test]
+#[allow(clippy::manual_div_ceil)] // the rounding as the original has it
 fn test_encoder_key_only_overhead_uses_all_media() {
     let e = Encoder::new(TEST_FEC_PT, TEST_FEC_SSRC, None);
     let start = time::HOUR.0;

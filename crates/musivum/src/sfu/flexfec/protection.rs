@@ -51,6 +51,7 @@ pub struct Protection {
 }
 
 impl Protection {
+    #[cfg_attr(not(test), allow(dead_code))] // only the tests call it, as upstream
     pub(super) fn uses_adaptive(&self) -> bool {
         self.mode == PROTECTION_ADAPTIVE || self.mode == PROTECTION_MINIMUM
     }
@@ -142,6 +143,7 @@ pub(super) fn adaptive_protection_factors(p: AdaptiveParams) -> (u8, u8) {
 
 // protectionFactor ports VCMFecMethod::ProtectionFactor. The factors are
 // relative to the total number of source and repair packets.
+#[allow(clippy::manual_clamp)] // the max and min of the original
 fn protection_factor(p: &AdaptiveParams) -> (u8, u8) {
     let mut packet_loss = p.loss as i64;
     if packet_loss == 0 {
@@ -231,6 +233,7 @@ fn protection_factor(p: &AdaptiveParams) -> (u8, u8) {
 }
 
 // boostCodeRateKey ports VCMFecMethod::BoostCodeRateKey.
+#[allow(clippy::manual_checked_ops)] // the check and the division as the original has them
 fn boost_code_rate_key(packet_frame_delta: u8, packet_frame_key: u8) -> i64 {
     const BOOST_RATE_KEY: i64 = 2;
     // Default: ratio scales the FEC protection up for I frames.
