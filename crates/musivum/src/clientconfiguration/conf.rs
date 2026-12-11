@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/clientconfiguration/conf.go at v1.13.11.
+// Ported from LiveKit, pkg/clientconfiguration/conf.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the expression of a rule, which the original hands to
 // its script compiler as a string, is here the same text as Rust code behind `|c|`
@@ -35,9 +35,9 @@ pub static STATIC_CONFIGURATIONS: LazyLock<Vec<ConfigurationItem>> = LazyLock::n
             merge: true,
         },
         ConfigurationItem {
-            r#match: Arc::new(script_match!(
-                |c| c.browser == "safari" && c.browser_version > "18.3"
-            )),
+            r#match: Arc::new(script_match!(|c| c.browser == "safari"
+                && c.browser_version > "18.3"
+                && c.version < "2.13.1")),
             configuration: Some(livekit::ClientConfiguration {
                 disabled_codecs: Some(livekit::DisabledCodecs {
                     publish: vec![livekit::Codec {
