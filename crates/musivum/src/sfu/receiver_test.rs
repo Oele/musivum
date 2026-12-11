@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/receiver_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/receiver_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `TestWebRTCReceiver_OnCloseHandler` makes an empty
 // `&WebRTCReceiver{}`; a receiver cannot be made empty here, so the test makes one with `new`
@@ -10,9 +10,10 @@
 // `FakeBufferProvider`s with that method stubbed; `TestReceiverRejectsOutOfRangeSpatialLayer`
 // makes its receiver with `new` from a fake track whose RID is "custom", as the first test
 // does. The tests after the ones ported from the original are new for musivum, each marked
-// so: they run a real `Buffer` behind a receiver. Has upstream's fixes after v1.13.11:
-// 2f7337b75 (livekit/livekit#5087), 1d0bae0f7 (livekit/livekit#5213), 042900449
-// (livekit/livekit#5335).
+// so: they run a real `Buffer` behind a receiver. Not here yet:
+// `TestReceiverBaseRecordsProcessingPerSubscriber` (livekit/livekit#5065 and #5072) with its
+// helpers, as it reads the processing per write of `ForwardStats`, which `forwardstats.rs`
+// does not have yet; its place is marked.
 
 use std::sync::mpsc;
 use std::time::Duration as StdDuration;
@@ -210,6 +211,9 @@ fn test_receiver_base_set_max_expected_spatial_layer_clamps_out_of_range() {
         .0
         .set_max_expected_spatial_layer(buffer::INVALID_LAYER_SPATIAL);
 }
+
+// burstBuffer, writeTestSender and TestReceiverBaseRecordsProcessingPerSubscriber of the
+// original: not here yet, see the header.
 
 // BenchmarkWriteRTP, benchmarkNoPool, benchmarkPool, benchmarkGoroutine,
 // benchmarkLoadBalanced, benchmarkLoadBalancedPool and writeRTP of the original are a

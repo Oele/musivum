@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/receiver_base.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/receiver_base.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The receiver is made as an `Arc` and keeps a `Weak` of itself (`this`): it is what it
@@ -59,9 +59,10 @@
 // - `debug_info` gives the JSON object of `interfaces.rs`.
 // - `close_track_senders`: a goroutine per sender is a scoped thread per sender, and the end
 //   of the scope is the wait that the `sync.WaitGroup` is.
-// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), e0e34aba8
-//   (livekit/livekit#5092), 13b23fa72 (livekit/livekit#5121), 1d0bae0f7 (livekit/livekit#5213),
-//   042900449 (livekit/livekit#5335).
+// - Not here yet: `forwardRTP` of v1.14.0 records a forwarded packet with
+//   `ForwardStats.UpdateForwarded`, which is also given the time the packet was taken from
+//   the buffer and the number of writes (livekit/livekit#5065 and #5072). `forwardstats.rs`
+//   does not have it yet, so the call here is still v1.13.11's `update`.
 
 use std::sync::{Arc, Weak};
 
