@@ -9,8 +9,8 @@
 // over a method of itself when it makes the decoder). The subtests are blocks and loops that
 // carry their names in the assertion messages; `require.ErrorIs` is a match on the variant of
 // the error. The two tests of memory reuse cannot write into the bytes that the decoder has
-// seen, as the original does: see there. What reference_test.rs uses of this file is visible
-// to it. `decoder_benchmark_test.go` is benchmarks and is left out; the tests use nothing of
+// seen, as the original does: see there. What reference_test.rs and the encoder's tests use of
+// this file is visible to them. `decoder_benchmark_test.go` is benchmarks and is left out; the tests use nothing of
 // it.
 
 use std::collections::HashMap;
@@ -22,16 +22,16 @@ use crate::webrtc::interceptor::flexfec as pionflexfec;
 
 use super::*;
 
-pub(super) const TEST_FEC_SSRC: u32 = 1234;
-pub(super) const TEST_MEDIA_SSRC: u32 = 5678;
-pub(super) const TEST_FEC_PT: u8 = 115;
-pub(super) const TEST_MEDIA_PT: u8 = 96;
+pub(in crate::sfu::flexfec) const TEST_FEC_SSRC: u32 = 1234;
+pub(in crate::sfu::flexfec) const TEST_MEDIA_SSRC: u32 = 5678;
+pub(in crate::sfu::flexfec) const TEST_FEC_PT: u8 = 115;
+pub(in crate::sfu::flexfec) const TEST_MEDIA_PT: u8 = 96;
 
 const ERR_TEST_MEDIA_PACKET_NOT_FOUND: &str = "test media packet not found";
 
-pub(super) struct TestDecoder {
-    pub(super) decoder: Decoder,
-    pub(super) media_packets: HashMap<u16, Vec<u8>>,
+pub(in crate::sfu::flexfec) struct TestDecoder {
+    pub(in crate::sfu::flexfec) decoder: Decoder,
+    pub(in crate::sfu::flexfec) media_packets: HashMap<u16, Vec<u8>>,
 }
 
 // The original embeds the decoder.
@@ -48,7 +48,7 @@ impl DerefMut for TestDecoder {
     }
 }
 
-pub(super) fn new_test_decoder(
+pub(in crate::sfu::flexfec) fn new_test_decoder(
     fec_ssrc: u32,
     protected_ssrc: u32,
     lgr: logger::Logger,
@@ -63,7 +63,7 @@ pub(super) fn new_test_decoder(
 impl TestDecoder {
     // A method of the test decoder in the original; here it is handed the map, since the
     // decoder that calls it is borrowed from the test decoder at that time.
-    pub(super) fn get_media_packet(
+    pub(in crate::sfu::flexfec) fn get_media_packet(
         media_packets: &HashMap<u16, Vec<u8>>,
         sequence_number: u16,
         dst: &mut [u8],
@@ -78,7 +78,7 @@ impl TestDecoder {
         Ok(copy(dst, packet))
     }
 
-    pub(super) fn decode_fec(&mut self, packet: &rtp::Packet) -> Vec<rtp::Packet> {
+    pub(in crate::sfu::flexfec) fn decode_fec(&mut self, packet: &rtp::Packet) -> Vec<rtp::Packet> {
         if packet.ssrc == self.protected_ssrc {
             let raw = packet.marshal().unwrap();
             self.media_packets.insert(packet.sequence_number, raw);
@@ -102,14 +102,14 @@ impl TestDecoder {
 
 /// What the original uses of Go's `rand.New(rand.NewSource(seed))`: numbers that follow from
 /// the seed. The generator is SplitMix64, not Go's, so the numbers are not Go's.
-pub(super) struct Rng(u64);
+pub(in crate::sfu::flexfec) struct Rng(u64);
 
 impl Rng {
-    pub(super) fn new(seed: i64) -> Self {
+    pub(in crate::sfu::flexfec) fn new(seed: i64) -> Self {
         Self(seed as u64)
     }
 
-    pub(super) fn uint64(&mut self) -> u64 {
+    pub(in crate::sfu::flexfec) fn uint64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -118,12 +118,12 @@ impl Rng {
     }
 
     /// `Intn`: a number from 0 up to, not including, `n`.
-    pub(super) fn intn(&mut self, n: usize) -> usize {
+    pub(in crate::sfu::flexfec) fn intn(&mut self, n: usize) -> usize {
         (self.uint64() % n as u64) as usize
     }
 
     /// `Read`: fills `p` with random bytes.
-    pub(super) fn read(&mut self, p: &mut [u8]) {
+    pub(in crate::sfu::flexfec) fn read(&mut self, p: &mut [u8]) {
         for b in p {
             *b = self.uint64() as u8;
         }
@@ -140,7 +140,7 @@ fn rand_intn(n: usize) -> usize {
         % n as u64) as usize
 }
 
-fn make_media_packets(base_sn: u16, count: usize) -> Vec<rtp::Packet> {
+pub(in crate::sfu::flexfec) fn make_media_packets(base_sn: u16, count: usize) -> Vec<rtp::Packet> {
     let mut rng = Rng::new(base_sn as i64);
     let mut packets = Vec::with_capacity(count);
     for i in 0..count {
@@ -172,7 +172,7 @@ fn encode_fec(media_packets: &[rtp::Packet], num_fec: u32) -> Vec<rtp::Packet> {
 }
 
 #[track_caller]
-fn require_packet_equal(expected: &rtp::Packet, actual: &rtp::Packet) {
+pub(in crate::sfu::flexfec) fn require_packet_equal(expected: &rtp::Packet, actual: &rtp::Packet) {
     assert_eq!(expected.sequence_number, actual.sequence_number);
     assert_eq!(expected.timestamp, actual.timestamp);
     assert_eq!(expected.payload_type, actual.payload_type);

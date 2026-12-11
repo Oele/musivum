@@ -129,6 +129,10 @@ was checked:
 - **pires/go-proxyproto v0.15.0** (Apache-2.0): read for how LiveKit's TURN listener treats
   the PROXY protocol; `service/proxyproto.rs` is written new from **HAProxy's PROXY protocol
   specification** (v1 and v2).
+- **libwebrtc** (BSD-3-Clause, The WebRTC project authors): its `kFecRateTable`, which LiveKit
+  carries in `pkg/sfu/flexfec/fec_rate_table.go` with its attribution, is in
+  `sfu/flexfec/fec_rate_table.rs`, ported from LiveKit's file; libwebrtc's source was not
+  opened. Its notice is in `NOTICE`.
 - **Go's standard library** (BSD-3-Clause) was read for what the originals call
   (`math/rand/v2`, `sort.Search`). Nothing of it is in the repository: a draft that had
   translated its ChaCha8 generator was removed, and identifiers take their random numbers

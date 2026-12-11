@@ -1,6 +1,7 @@
-//! The Go package `github.com/pion/interceptor/pkg/flexfec`, as far as the tests of LiveKit's
-//! FlexFEC decoder (`sfu::flexfec`) and of its buffer use it: the FlexFEC-03 encoder and what
-//! it stands on. It is compiled for tests only. Not ported: the interceptor around the
+//! The Go package `github.com/pion/interceptor/pkg/flexfec`, as far as LiveKit uses it: the
+//! FlexFEC-03 encoder, which LiveKit's downstream encoder (`sfu::flexfec::Encoder`) wraps and
+//! the tests of its decoder and of its buffer make FEC packets with, and what it stands on.
+//! Not ported: the interceptor around the
 //! encoder (`encoder_interceptor.go`, `option.go`), the FlexFEC-20 encoder, and pion's own
 //! decoder (`flexfec_decoder_03.go`), in whose place LiveKit has `pkg/sfu/flexfec`.
 //!

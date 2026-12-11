@@ -22,16 +22,12 @@
 // is written to. The sequence numbers that a FEC packet protects are appended to a list made
 // with room for all of them, where the original appends to an array on its stack.
 // `sort_search` is Go's `sort.Search`.
-//
-// The package comment below is v1.13.11's. v1.14.0 rewords it to speak of the downstream
-// repair packets as well, which the FlexFEC encoder of livekit/livekit#5195 generates; that is
-// not ported yet, and the comment changes with it.
 
-// Package flexfec implements a FlexFEC-03 decoder used to recover RTP packets
-// lost on the publisher leg before they are forwarded downstream.
+// Package flexfec recovers lost upstream RTP packets and generates downstream
+// repair packets using FlexFEC-03.
 // https://datatracker.ietf.org/doc/html/draft-ietf-payload-flexible-fec-scheme-03
 //
-// The recovery logic is ported from pion/interceptor pkg/flexfec
+// The decoder's recovery logic is ported from pion/interceptor pkg/flexfec
 // (https://github.com/pion/interceptor, MIT License, Copyright The Pion
 // community), which is itself modeled on libwebrtc's ForwardErrorCorrection
 // receiver. Deviations from the pion implementation:
@@ -85,7 +81,7 @@ const MAX_FEC_PACKETS: usize = 100;
 // maximum number of sequence numbers represented by the three packet masks
 const MAX_PROTECTED_PACKETS: usize = (FEC_MASK0_BITS + FEC_MASK1_BITS + FEC_MASK2_BITS) as usize;
 // matches the maximum packet size of the primary RTP packet bucket
-const MAX_MEDIA_PACKET_SIZE: usize = 1500;
+pub(super) const MAX_MEDIA_PACKET_SIZE: usize = 1500;
 
 // FlexFEC-03 header bit fields.
 // https://datatracker.ietf.org/doc/html/draft-ietf-payload-flexible-fec-scheme-03#section-6.1
@@ -697,7 +693,7 @@ fn sort_search(n: usize, f: impl Fn(usize) -> bool) -> usize {
 
 #[cfg(test)]
 #[path = "decoder_test.rs"]
-mod decoder_test;
+pub(super) mod decoder_test;
 
 #[cfg(test)]
 #[path = "reference_test.rs"]
