@@ -1,5 +1,5 @@
 // Ported from LiveKit's mediatransportutil, pkg/nack/nack.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the methods of `NackQueueInterface` that change the
 // queue take `&mut self`, as the queue without a lock needs; `NewNACKQueue` and
@@ -9,8 +9,6 @@
 // queue's own slice; `NackQueueSafe` has its methods on `&self` under its lock and the trait's
 // on top of those; the queue is full at `params.max_nacks`, which is what the capacity of the
 // original's slice is throughout; a nack shares the queue's `NackParams` through an `Arc`.
-// Has mediatransportutil's `PushRange`, from v0.0.0-20261116220501-6af81419a977, the version
-// LiveKit's main uses after v1.13.11 (livekit/livekit#5335 calls it).
 
 use std::sync::Arc;
 
