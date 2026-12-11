@@ -1,9 +1,10 @@
 // Ported from LiveKit's protocol, webhook/consts.go at v1.53.1-0.20261023175527-46332a036e25.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The errors of the package are one enum, here: the
-// exported ones of this file, the unexported ones of `resource_url_notifier.go` and
-// `resource_queue.go`, the errors the original makes with `fmt.Errorf`, and what it passes on
-// from the token library, the JSON encoder and the HTTP client.
+// exported ones of this file and of `dial_guard.go`, the unexported ones of
+// `resource_url_notifier.go` and `resource_queue.go`, the errors the original makes with
+// `fmt.Errorf`, and what it passes on from the token library, the JSON encoder and the HTTP
+// client.
 
 use crate::protocol::auth;
 
@@ -36,6 +37,13 @@ pub enum Error {
     // fmt.Errorf of the notifiers' QueueNotify
     #[error("more than 1 extra webhook url unexpected")]
     MoreThanOneExtraWebhook,
+    // ErrBlockedAddress of dial_guard.go, alone or with the address it is wrapped with
+    // (`fmt.Errorf("%w: %s", ErrBlockedAddress, addr)`)
+    #[error("blocked destination address{}", .0.as_ref().map(|a| format!(": {a}")).unwrap_or_default())]
+    BlockedAddress(Option<String>),
+    // fmt.Errorf of NewDialControl: the key, the entry and what is wrong with it
+    #[error("invalid webhook {0} entry {1:?}: {2}")]
+    InvalidCidr(&'static str, String, String),
     /// What the token library says of a token it cannot make or does not take.
     #[error(transparent)]
     Auth(#[from] auth::Error),
