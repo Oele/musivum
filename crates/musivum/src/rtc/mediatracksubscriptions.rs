@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/mediatracksubscriptions.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/mediatracksubscriptions.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewMediaTrackSubscriptions` is `MediaTrackSubscriptions::new` and gives an `Arc`; the
@@ -31,7 +31,6 @@
 //   guards that do their work when they go (`AddingSubscriber`, `CloseDownTrackUnlessAdded`).
 //   The map of subscribed tracks is visible to the package, for a test of mediatrack_test.rs
 //   that puts a subscribed track in it, as the original's does.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};

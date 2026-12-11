@@ -1,10 +1,10 @@
-// Ported from LiveKit, pkg/rtc/testutils.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/testutils.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; compiled for tests only. The stubs that tell the
 // listener hold the fake weakly: the fake keeps its stubs, and a stub that held the fake
 // would keep it alive. `GetReporterReturns` is left out with the reporter (the trait has no
-// `GetReporter` here).
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// `GetReporter` here). Not here yet: `CanReceiveDataPacketReturns(true)` (livekit/livekit#5285),
+// as `types::LocalParticipant` has no `can_receive_data_packet` yet.
 
 use std::sync::Arc;
 
@@ -29,6 +29,7 @@ pub fn new_mock_participant(
     p.state_returns(livekit::participant_info::State::Joined);
     p.protocol_version_returns(protocol);
     p.can_subscribe_returns(true);
+    // Not here yet: p.CanReceiveDataPacketReturns(true), see the header.
     p.get_next_subscribed_data_track_handle_returns(1);
     p.can_publish_source_returns(!hidden);
     p.can_publish_data_returns(!hidden);

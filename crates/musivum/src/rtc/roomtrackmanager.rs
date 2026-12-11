@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/roomtrackmanager.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/roomtrackmanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. What `lock` guards is in an inner struct. A
 // `TrackInfo` and a `DataTrackInfo` are kept and handed out by value (`get_track_info` gives
@@ -6,9 +6,9 @@
 // `get_track_info` does not check for it), and two tracks are the same one when they are the
 // same allocation. The loops that take a track out of its list in place are `Vec::retain`.
 // The notifiers are `Arc`s, as `utils::ChangeNotifierManager` hands them out. The tests are
-// new: the original has none; of 042900449, upstream's test of `AddTrack` is in room_test.rs.
+// new: the original has none; upstream's test of `AddTrack` is in room_test.rs.
 // The notifiers of changes are visible to the package, for a test of room_test.rs, as they
-// are upstream. Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// are upstream.
 // Who holds whom: the manager holds the tracks that were added until they are removed, and
 // its notifiers; a notifier holds its observers, which is whoever waits for the track.
 
