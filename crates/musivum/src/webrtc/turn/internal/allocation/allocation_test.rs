@@ -1,9 +1,12 @@
-// Ported from pion/turn, internal/allocation/allocation_test.go at v5.0.13.
+// Ported from pion/turn, internal/allocation/allocation_test.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. Not ported, with what they test (RFC 6062's TCP
 // relays, which are not ported): TestTCPRelay_E2E and the six TestAllocationConnHandler_*
 // tests, with their mocks. Go's comparison of permissions and channel bindings by value is a
-// comparison of the same `Arc`.
+// comparison of the same `Arc`. `TestAddPermissionPublishesInitializedTimer` adds on a thread of
+// its own, with channels of std, and also asks, new, whether `Close` stopped the permission's
+// timer (`Stop` again finds it stopped), which is what goes wrong here without the fix: `Close`
+// skips a timer that is not there yet, and the permission's timer starts after it.
 
 use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::sync::Arc;
@@ -98,6 +101,42 @@ async fn test_add_permission() {
 
     let found_permission = alloc.get_permission(p.addr).unwrap();
     assert!(Arc::ptr_eq(&p, &found_permission));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_add_permission_publishes_initialized_timer() {
+    let (callback_started_tx, callback_started) = std::sync::mpsc::channel::<()>();
+    let (release_callback, release_callback_rx) = std::sync::mpsc::channel::<()>();
+    let release_callback_rx = parking_lot::Mutex::new(release_callback_rx);
+    let mut alloc = Allocation::new(
+        None,
+        Some(FiveTuple::default()),
+        EventHandler {
+            on_permission_created: Some(Arc::new(move |_, _, _, _, _, _, _| {
+                let _ = callback_started_tx.send(());
+                let _ = release_callback_rx.lock().recv();
+            })),
+            ..Default::default()
+        },
+        logger::get_logger(),
+    );
+    alloc.lifetime_timer = Some(time::after_func(time::HOUR, || {}));
+    let alloc = Arc::new(alloc);
+
+    let p = Permission::new(udp("192.0.2.1:3478"), logger::get_logger(), time::HOUR);
+    let add_done = std::thread::spawn({
+        let (alloc, p) = (alloc.clone(), p.clone());
+        move || alloc.add_permission(p)
+    });
+
+    callback_started.recv().unwrap();
+    assert!(alloc.close().is_ok());
+    drop(release_callback);
+    add_done.join().unwrap();
+
+    // new: the timer Close stopped is the permission's
+    let timer = p.lifetime_timer.lock().clone();
+    assert!(timer.is_some_and(|t| !t.stop()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/allocation/allocation.go at v5.0.13.
+// Ported from pion/turn, internal/allocation/allocation.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust, on tokio.
 // - `NewAllocation` gives the allocation by value; whoever made it sets what the original sets
@@ -105,16 +105,18 @@ impl Allocation {
     pub fn add_permission(self: &Arc<Self>, perms: Arc<Permission>) {
         let fingerprint = ipnet::fingerprint_addr(perms.addr);
 
-        let existed_permission = self.permissions.read().get(&fingerprint).cloned();
-
-        if let Some(existed_permission) = existed_permission {
+        let mut permissions = self.permissions.write();
+        if let Some(existed_permission) = permissions.get(&fingerprint) {
             existed_permission.refresh(perms.timeout);
+            drop(permissions);
 
             return;
         }
 
         *perms.allocation.lock() = Arc::downgrade(self);
-        self.permissions.write().insert(fingerprint, perms.clone());
+        perms.start(perms.timeout);
+        permissions.insert(fingerprint, perms.clone());
+        drop(permissions);
 
         if let Some(on_permission_created) = &self.event_handler.on_permission_created
             && let Addr::Udp(u) = perms.addr
@@ -130,8 +132,6 @@ impl Allocation {
                 u.ip(),
             );
         }
-
-        perms.start(perms.timeout);
     }
 
     // RemovePermission removes the net.Addr's fingerprint from the allocation's permissions.
