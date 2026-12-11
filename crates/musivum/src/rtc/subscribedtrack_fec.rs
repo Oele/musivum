@@ -20,7 +20,7 @@ pub(in crate::rtc) fn merge_subscriber_settings(
     if settings.fec.is_none()
         && let Some(fec) = previous.and_then(|previous| previous.fec.as_ref())
     {
-        settings.fec = Some(fec.clone());
+        settings.fec = Some(*fec);
     }
     settings
 }

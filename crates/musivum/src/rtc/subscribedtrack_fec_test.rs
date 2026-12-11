@@ -100,7 +100,7 @@ fn test_subscriber_fec_settings() {
             fec: Some(requested),
             ..Default::default()
         };
-        let original = requested.fec.clone();
+        let original = requested.fec;
         let cached = merge_subscriber_settings(None, &requested);
         assert!(cached.fec.is_some());
         assert_eq!(
@@ -274,7 +274,7 @@ async fn test_subscriber_fec_settings_superseded_during_apply() {
             .lock()
             .settings
             .as_ref()
-            .and_then(|s| s.fec.clone())
+            .and_then(|s| s.fec)
     );
     // pending()
     sub.update_video_layer();
