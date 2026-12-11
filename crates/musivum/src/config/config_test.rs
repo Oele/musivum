@@ -546,7 +546,7 @@ fn assert_equals_the_original(conf: Config, original: &str) -> usize {
 fn test_default_config_equals_the_original() {
     let conf = Config::new("", true).unwrap();
     let compared = assert_equals_the_original(conf, include_str!("testdata/go-default.txt"));
-    assert_eq!(322, compared);
+    assert_eq!(326, compared);
 }
 
 // New for musivum: LiveKit's sample file with the options it has as comments set
@@ -588,7 +588,7 @@ fn test_sample_config_equals_the_original() {
     assert_eq!(5, log.lines().count(), "{log}");
 
     let compared = assert_equals_the_original(conf, include_str!("testdata/go-sample.txt"));
-    assert_eq!(327, compared);
+    assert_eq!(331, compared);
 }
 
 // New for musivum: a configuration that writes its values in the less common ways YAML has
@@ -599,7 +599,7 @@ fn test_sample_config_equals_the_original() {
 fn test_edge_config_equals_the_original() {
     let conf = Config::new(include_str!("testdata/config-edge.yaml"), true).unwrap();
     let compared = assert_equals_the_original(conf, include_str!("testdata/go-edge.txt"));
-    assert_eq!(360, compared);
+    assert_eq!(364, compared);
 }
 
 // New for musivum: what is wrong in a configuration is said in the original's words, all

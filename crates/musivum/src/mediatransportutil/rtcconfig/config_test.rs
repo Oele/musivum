@@ -26,6 +26,10 @@ fn test_defaults() {
         use_external_ip: false,
         require_ipv4: false,
         skip_external_ip_validation: false,
+        external_ip_retries: 0,
+        external_ip_retry_interval: Duration::ZERO,
+        external_ip_stun_timeout: Duration::ZERO,
+        external_ip_validation_timeout: Duration::ZERO,
         advertise_internal_ip: false,
         use_ice_lite: false,
         interfaces: InterfacesConfig {
@@ -387,6 +391,12 @@ fn test_deserialize() {
         "use_external_ip": true,
         "require_ipv4": true,
         "skip_external_ip_validation": true,
+        // The four options of v1.14.0's module version (not in the run the other values
+        // come from): a number and three durations, as the options around them.
+        "external_ip_retries": 7,
+        "external_ip_retry_interval": "250ms",
+        "external_ip_stun_timeout": "2s",
+        "external_ip_validation_timeout": "1m30s",
         "advertise_internal_ip": true,
         "use_ice_lite": true,
         "interfaces": {"includes": ["eth0"], "excludes": ["docker0"]},
@@ -426,6 +436,10 @@ fn test_deserialize() {
             use_external_ip: true,
             require_ipv4: true,
             skip_external_ip_validation: true,
+            external_ip_retries: 7,
+            external_ip_retry_interval: Duration::from_millis(250),
+            external_ip_stun_timeout: Duration::from_secs(2),
+            external_ip_validation_timeout: Duration::from_secs(90),
             advertise_internal_ip: true,
             use_ice_lite: true,
             interfaces: InterfacesConfig {

@@ -1,5 +1,5 @@
 // Ported from LiveKit's mediatransportutil, pkg/rtcconfig/config.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the `yaml` tags are doc comments on the fields and
 // their names for serde, with `Deserialize` derived where the original lets yaml.v3 decode
@@ -69,6 +69,20 @@ pub struct RtcConfig {
     pub require_ipv4: bool,
     /// `skip_external_ip_validation` in YAML.
     pub skip_external_ip_validation: bool,
+    // External-IP (STUN) discovery tuning. Zero keeps the defaults: 3 tries, a
+    // 500ms wait between tries, 5s per STUN lookup, 5s per validation. Widen these
+    // when a node may boot before it has network egress to the STUN servers.
+    /// `external_ip_retries` in YAML.
+    pub external_ip_retries: i64,
+    /// `external_ip_retry_interval` in YAML.
+    #[serde(deserialize_with = "deserialize_duration")]
+    pub external_ip_retry_interval: Duration,
+    /// `external_ip_stun_timeout` in YAML.
+    #[serde(deserialize_with = "deserialize_duration")]
+    pub external_ip_stun_timeout: Duration,
+    /// `external_ip_validation_timeout` in YAML.
+    #[serde(deserialize_with = "deserialize_duration")]
+    pub external_ip_validation_timeout: Duration,
     /// `advertise_internal_ip` in YAML.
     pub advertise_internal_ip: bool,
     /// `use_ice_lite` in YAML.
