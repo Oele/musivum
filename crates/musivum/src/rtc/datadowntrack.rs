@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/datadowntrack.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/datadowntrack.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The down track is made as an `Arc`, which it hands to
 // the data track as its sender. The fields `lock` guards are in the lock; the callback of
@@ -7,7 +7,8 @@
 // `Option`, `id` and `name` are empty once the track is gone, `new` fails with
 // `Error::ReceiverClosed` for a track that is gone as it does for one that is closed, and
 // `close` leaves out what it would tell the track. The `BytesTrackStats` of the params, a
-// pointer that may be nil, is an `Option`.
+// pointer that may be nil, is an `Option`; `write_packet` counts no frames (`AddFrame`, for
+// LiveKit's observability: see signalanddatastats.rs).
 // Who holds whom: the published data track holds its down tracks strongly (as subscriptions
 // and in its spreader), so a down track holds the data track weakly. It holds the
 // subscriber's transport strongly, and the callback of `on_close` until it is replaced. It
@@ -161,6 +162,7 @@ impl DataDownTrack {
         }
         if let Some(bytes_track_stats) = &self.params.bytes_track_stats {
             bytes_track_stats.add_bytes(buf.len() as u64, true);
+            // Not here: AddFrame for the packet that ends a frame (see the header).
         }
     }
 

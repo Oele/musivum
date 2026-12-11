@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/datatrack.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/datatrack.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The track is made as an `Arc` and keeps a `Weak` of
 // itself, which it gives to the down tracks it makes. `lock` guards the subscriptions, so
@@ -8,19 +8,23 @@
 // lines after the track say that a data track sender is a sender of `sfu/utils`.
 // `errAlreadySubscribed` and `errReceiverClosed` are `Error::AlreadySubscribed` and
 // `Error::ReceiverClosed`, and the error `add_subscriber` makes when the subscriber has no
-// handle left is `Error::DataTrackSubscriberHandlesExhausted`. The `BytesTrackStats` of the params, a pointer that may be nil,
-// is an `Option`; the one `add_subscriber` makes for a down track is made without the
-// subscriber's `Kind()`, `KindDetails()` and reporter (see signalanddatastats.rs), and with a
-// function that asks the subscriber for its telemetry listener through a `Weak` (the stats
-// would otherwise hold the subscriber, which holds its down tracks); once the subscriber is
-// gone it gives a listener that does nothing.
+// handle left is `Error::DataTrackSubscriberHandlesExhausted`. The `BytesTrackStats` of the
+// params, a pointer that may be nil, is an `Option`; the one `add_subscriber` makes for a
+// down track is made without the track's name and the subscriber's `Kind()`, `KindDetails()`
+// and reporter, and `handle_packet` counts no frames (`AddFrame`): those are for LiveKit's
+// observability (see signalanddatastats.rs). The stats are made with a function that asks
+// the subscriber for its telemetry listener through a `Weak` (the stats would otherwise hold
+// the subscriber, which holds its down tracks); once the subscriber is gone it gives a
+// listener that does nothing. `revoke_disallowed_subscribers` looks each identity up in the
+// list: `buildAllowedSubscriberSet` and `isSubscriberAllowed` (livekit/livekit#5272), which
+// it calls upstream to look them up in a set for a long list, are room.go's and wait for
+// room.rs; until then it does what `isSubscriberAllowed` does without a set.
 // Who holds whom: the track holds its subscribers (the participants) and their down tracks
 // strongly, the down tracks a second time in the spreader, until `remove_subscriber` or a
 // down track's `close` takes them out; `close` of the track itself takes nothing out, as
 // upstream. A down track holds the track weakly. The callback `participant_id` of the
 // params is held for as long as the track: the publisher hands in one that does not hold
 // the publisher strongly. The byte statistics of a down track hold its subscriber weakly.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -205,26 +209,37 @@ impl DataTrack {
         &self,
         allowed_subscriber_identities: &[livekit::ParticipantIdentity],
     ) -> Vec<livekit::ParticipantIdentity> {
-        let mut revoked_subscriber_identities = Vec::new();
-
-        let mut disallowed = HashMap::new();
-        {
-            let subscribed_tracks = self.subscribed_tracks.lock();
-            for (sub_id, subscribed_track) in subscribed_tracks.iter() {
-                if is_participant_exempt_from_track_permissions_restrictions(
-                    subscribed_track.subscriber.as_ref(),
-                ) {
-                    continue;
-                }
-
-                if !allowed_subscriber_identities.contains(&subscribed_track.subscriber.identity())
-                {
-                    disallowed.insert(sub_id.clone(), subscribed_track.subscriber.identity());
-                }
-            }
+        let subscribed_tracks = self.subscribed_tracks.lock();
+        if subscribed_tracks.is_empty() {
+            drop(subscribed_tracks);
+            return Vec::new();
         }
 
-        for (sub_id, sub_identity) in disallowed {
+        // `allowedSet := buildAllowedSubscriberSet(len(d.subscribedTracks),
+        // allowedSubscriberIdentities)`: see the header
+
+        let mut disallowed: Option<HashMap<livekit::ParticipantId, livekit::ParticipantIdentity>> =
+            None;
+        for (sub_id, subscribed_track) in subscribed_tracks.iter() {
+            if is_participant_exempt_from_track_permissions_restrictions(
+                subscribed_track.subscriber.as_ref(),
+            ) {
+                continue;
+            }
+
+            let sub_identity = subscribed_track.subscriber.identity();
+            // `isSubscriberAllowed(allowedSubscriberIdentities, allowedSet, subIdentity)`: see
+            // the header
+            if !allowed_subscriber_identities.contains(&sub_identity) {
+                disallowed
+                    .get_or_insert_with(HashMap::new)
+                    .insert(sub_id.clone(), sub_identity);
+            }
+        }
+        drop(subscribed_tracks);
+
+        let mut revoked_subscriber_identities = Vec::new();
+        for (sub_id, sub_identity) in disallowed.into_iter().flatten() {
             infow!(
                 self.logger,
                 "revoking data track subscription",
@@ -268,6 +283,7 @@ impl DataTrack {
         self.stats.update(packet, arrival_time, data.len());
         if let Some(bytes_track_stats) = &self.params.bytes_track_stats {
             bytes_track_stats.add_bytes(data.len() as u64, false);
+            // Not here: AddFrame for the packet that ends a frame (see the header).
         }
 
         self.down_track_spreader.broadcast(|dts| {

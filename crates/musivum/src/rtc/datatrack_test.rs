@@ -1,15 +1,14 @@
-// Ported from LiveKit, pkg/rtc/datatrack_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/datatrack_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The subscriber of the tests is given a transport for
 // data tracks: the fake has none to return by itself, where counterfeiter's returns nil.
-// `GetReporterReturns` is left out with the reporter. The tests after the first are new:
-// upstream's one test does not reach the down tracks. What they expect is the original's:
-// it is what a Go test laid over `pkg/rtc` at v1.13.11 printed for the same calls. The
-// counts of the byte statistics follow from the sizes of the packets. The tests that upstream
-// added after v1.13.11 come last; their data track manager is given its participant weakly,
-// as the participant gives it, and the test holds the participant. Their goroutines are
-// threads.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// `GetReporterReturns` is left out with the reporter. A `defer dt.Close()` is a call at the
+// end of its block. The data track manager of the tests is given its participant weakly, as
+// the participant gives it, and the test holds the participant. Goroutines are threads. The
+// benchmark is left out. The tests after upstream's ("New for musivum") are new: upstream's
+// do not reach the down tracks. What they expect is the original's: it is what a Go test
+// laid over `pkg/rtc` at v1.13.11 printed for the same calls; v1.14.0 changes none of it.
+// The counts of the byte statistics follow from the sizes of the packets.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -88,6 +87,346 @@ fn test_data_track_revoke_disallowed_subscribers() {
     assert!(dt.is_subscriber(&recorder.id()));
 
     dt.close();
+}
+
+fn new_test_revoke_data_track(sid: &str, name: &str) -> Arc<DataTrack> {
+    DataTrack::new(
+        DataTrackParams {
+            logger: logger::get_logger(),
+            participant_id: Box::new(|| "pubID".into()),
+            participant_identity: "pub".into(),
+            bytes_track_stats: None,
+        },
+        &livekit::DataTrackInfo {
+            pub_handle: 1,
+            sid: sid.into(),
+            name: name.into(),
+            ..Default::default()
+        },
+    )
+}
+
+fn new_test_data_track_allowed_identities(n: usize) -> Vec<livekit::ParticipantIdentity> {
+    (0..n)
+        .map(|i| livekit::ParticipantIdentity::from(format!("sub_{i:04}")))
+        .collect()
+}
+
+fn add_test_data_track_subscribers(dt: &DataTrack, n: usize, include_recorder: bool) {
+    for i in 0..n {
+        let id = format!("PA_{i:04}");
+        let identity = format!("sub_{i:04}");
+        let res = dt.add_subscriber(new_test_data_track_subscriber(&id, &identity, false));
+        assert_eq!(None, res.err());
+    }
+    if include_recorder {
+        let res = dt.add_subscriber(new_test_data_track_subscriber("PA_rec", "rec", true));
+        assert_eq!(None, res.err());
+    }
+}
+
+// `require.ElementsMatch`: the same identities, in any order.
+#[track_caller]
+fn assert_elements_match(expected: &[&str], actual: Vec<livekit::ParticipantIdentity>, name: &str) {
+    let mut expected: Vec<livekit::ParticipantIdentity> =
+        expected.iter().map(|&e| e.into()).collect();
+    let mut actual = actual;
+    expected.sort();
+    actual.sort();
+    assert_eq!(expected, actual, "{name}");
+}
+
+// `allowedSubscribersMapThreshold` of room.go, which room.rs does not have yet (see the
+// header of datatrack.rs).
+const ALLOWED_SUBSCRIBERS_MAP_THRESHOLD: usize = 8;
+
+#[test]
+fn test_data_track_revoke_disallowed_subscribers_large_allowlist() {
+    {
+        let name = "empty subscribers";
+        let dt = new_test_revoke_data_track("DTR_empty", "empty");
+        assert!(
+            dt.revoke_disallowed_subscribers(&["sub_0000".into()])
+                .is_empty(),
+            "{name}"
+        );
+        dt.close();
+    }
+
+    {
+        let name = "single subscriber with large allowlist";
+        let dt = new_test_revoke_data_track("DTR_single", "single");
+        add_test_data_track_subscribers(&dt, 1, false);
+
+        let allowed = new_test_data_track_allowed_identities(15);
+        assert!(
+            dt.revoke_disallowed_subscribers(&allowed).is_empty(),
+            "{name}"
+        );
+        assert!(dt.is_subscriber(&"PA_0000".into()), "{name}");
+
+        let revoked = dt.revoke_disallowed_subscribers(&allowed[1..]);
+        assert_eq!(
+            vec![livekit::ParticipantIdentity::from("sub_0000")],
+            revoked,
+            "{name}"
+        );
+        assert!(!dt.is_subscriber(&"PA_0000".into()), "{name}");
+        dt.close();
+    }
+
+    {
+        let name = "non-nil empty allowlist revokes all non-exempt";
+        let dt = new_test_revoke_data_track("DTR_empty_allow", "empty_allow");
+        add_test_data_track_subscribers(&dt, 3, true);
+
+        let revoked = dt.revoke_disallowed_subscribers(&[]);
+        assert_elements_match(&["sub_0000", "sub_0001", "sub_0002"], revoked, name);
+        assert!(dt.is_subscriber(&"PA_rec".into()), "{name}");
+        assert!(dt.revoke_disallowed_subscribers(&[]).is_empty(), "{name}");
+        dt.close();
+    }
+
+    {
+        let name = "threshold boundary and large allowlist";
+        let dt = new_test_revoke_data_track("DTR_test", "test");
+        add_test_data_track_subscribers(&dt, 20, true);
+
+        let revoked = dt.revoke_disallowed_subscribers(&new_test_data_track_allowed_identities(15));
+        let expected = ["sub_0015", "sub_0016", "sub_0017", "sub_0018", "sub_0019"];
+        assert_elements_match(&expected, revoked, name);
+        assert!(
+            dt.revoke_disallowed_subscribers(&new_test_data_track_allowed_identities(15))
+                .is_empty(),
+            "{name}"
+        );
+
+        let revoked_boundary = dt.revoke_disallowed_subscribers(
+            &new_test_data_track_allowed_identities(ALLOWED_SUBSCRIBERS_MAP_THRESHOLD),
+        );
+        assert_eq!(
+            15 - ALLOWED_SUBSCRIBERS_MAP_THRESHOLD,
+            revoked_boundary.len(),
+            "{name}"
+        );
+
+        for i in 0..ALLOWED_SUBSCRIBERS_MAP_THRESHOLD {
+            assert!(dt.is_subscriber(&format!("PA_{i:04}").into()), "{name}");
+        }
+        for i in ALLOWED_SUBSCRIBERS_MAP_THRESHOLD..20 {
+            assert!(!dt.is_subscriber(&format!("PA_{i:04}").into()), "{name}");
+        }
+        assert!(dt.is_subscriber(&"PA_rec".into()), "{name}");
+        dt.close();
+    }
+}
+
+#[test]
+fn test_data_track_revoke_disallowed_subscribers_concurrent() {
+    let dt = new_test_revoke_data_track("DTR_conc", "conc");
+
+    let res = dt.add_subscriber(new_test_data_track_subscriber("PA_rec", "rec", true));
+    assert_eq!(None, res.err());
+
+    let allowlists = [
+        new_test_data_track_allowed_identities(20),
+        new_test_data_track_allowed_identities(ALLOWED_SUBSCRIBERS_MAP_THRESHOLD),
+        Vec::new(),
+    ];
+
+    std::thread::scope(|scope| {
+        for worker in 0..4 {
+            let dt = &dt;
+            scope.spawn(move || {
+                for i in 0..30 {
+                    let idx = (worker * 7 + i) % 24;
+                    let id = format!("PA_{idx:04}");
+                    let identity = format!("sub_{idx:04}");
+                    let _ =
+                        dt.add_subscriber(new_test_data_track_subscriber(&id, &identity, false));
+                    if i % 3 == 0 {
+                        dt.remove_subscriber(&id.as_str().into());
+                    }
+                }
+            });
+        }
+
+        for worker in 0..4 {
+            let dt = &dt;
+            let allowlists = &allowlists;
+            scope.spawn(move || {
+                for i in 0..40 {
+                    let _ = dt.revoke_disallowed_subscribers(
+                        &allowlists[(worker + i) % allowlists.len()],
+                    );
+                }
+            });
+        }
+    });
+
+    assert!(dt.is_subscriber(&"PA_rec".into()));
+    dt.close();
+}
+
+// `BenchmarkDataTrackRevokeDisallowedSubscribers` and its `benchDataTrackParticipant` are left
+// out, as benchmarks are.
+
+// `ParticipantImpl{nextSubscribedDataTrackHandle: 65534}`: a participant of the tests whose
+// counter is set so; the participant needs the runtime.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_track_handle_exhaustion() {
+    let p = new_participant_for_test("test");
+    p.lock.write().next_subscribed_data_track_handle = 65534;
+    assert_eq!(65535, p.get_next_subscribed_data_track_handle());
+    assert_eq!(0, p.get_next_subscribed_data_track_handle());
+    assert_eq!(0, p.get_next_subscribed_data_track_handle());
+    let dt = DataTrack::new(
+        DataTrackParams {
+            logger: logger::get_logger(),
+            participant_id: Box::new(|| "pub".into()),
+            participant_identity: Default::default(),
+            bytes_track_stats: None,
+        },
+        &livekit::DataTrackInfo {
+            sid: "DTR_test".into(),
+            ..Default::default()
+        },
+    );
+    let sub = Arc::new(FakeLocalParticipant::default());
+    sub.id_returns("sub".into());
+    let err = dt.add_subscriber(sub).err();
+    assert_eq!(Some(Error::DataTrackSubscriberHandlesExhausted), err);
+    assert!(err.unwrap().to_string().contains("handles exhausted"));
+    assert!(!dt.is_subscriber(&"sub".into()));
+    dt.close();
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+fn new_up_data_track_manager_with_listener(
+    limit_config: config::LimitConfig,
+) -> (
+    UpDataTrackManager,
+    Arc<dyn types::Participant>,
+    Arc<FakeLocalParticipantListener>,
+) {
+    let listener = Arc::new(FakeLocalParticipantListener::default());
+    let p = Arc::new(FakeParticipant::default());
+    p.get_participant_listener_returns(listener.clone());
+    // the manager holds it weakly: the test holds it
+    let participant: Arc<dyn types::Participant> = p;
+    let manager = UpDataTrackManager::new(UpDataTrackManagerParams {
+        logger: logger::get_logger(),
+        participant: Arc::downgrade(&participant),
+        limit_config,
+    });
+    (manager, participant, listener)
+}
+
+fn fake_data_track(handle: u16, name: &str) -> Arc<FakeDataTrack> {
+    let dt = Arc::new(FakeDataTrack::default());
+    dt.pub_handle_returns(handle);
+    dt.name_returns(name.to_string());
+    dt
+}
+
+#[test]
+fn test_data_track_manager_admission_and_close() {
+    let limit_config = config::DEFAULT_CONFIG.limit.clone();
+    let (manager, _participant, _listener) =
+        new_up_data_track_manager_with_listener(limit_config.clone());
+    let track = fake_data_track;
+    let first = track(1, "first");
+    assert_eq!(Reason::Ok, manager.add_published_data_track(first));
+    let duplicate = track(1, "duplicate");
+    assert_eq!(
+        Reason::DuplicateHandle,
+        manager.add_published_data_track(duplicate.clone())
+    );
+    assert_eq!(1, duplicate.close_call_count());
+    for i in 2..=limit_config.max_data_tracks_per_participant {
+        assert_eq!(
+            Reason::Ok,
+            manager.add_published_data_track(track(i as u16, &i.to_string()))
+        );
+    }
+    let overflow = track(30, "overflow");
+    assert_eq!(
+        Reason::LimitExceeded,
+        manager.add_published_data_track(overflow.clone())
+    );
+    assert_eq!(1, overflow.close_call_count());
+    manager.close();
+    assert!(manager.get_published_data_tracks().is_empty());
+    let late = track(31, "late");
+    assert_eq!(
+        Reason::NotAllowed,
+        manager.add_published_data_track(late.clone())
+    );
+    assert_eq!(1, late.close_call_count());
+}
+
+#[test]
+fn test_data_track_manager_concurrent_duplicate() {
+    let (manager, _participant, _listener) =
+        new_up_data_track_manager_with_listener(Default::default());
+    let results: Vec<Reason> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..16)
+            .map(|_| s.spawn(|| manager.add_published_data_track(fake_data_track(1, "same"))))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let accepted = results.iter().filter(|&&r| r == Reason::Ok).count();
+    assert_eq!(1, accepted);
+    assert_eq!(1, manager.get_published_data_tracks().len());
+    manager.close();
+}
+
+#[test]
+fn test_data_track_publication_notification_races_close() {
+    let (manager, _participant, listener) =
+        new_up_data_track_manager_with_listener(Default::default());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let last_event = Arc::new(parking_lot::Mutex::new(""));
+    {
+        let last_event = last_event.clone();
+        let entered_tx = parking_lot::Mutex::new(entered_tx);
+        let release_rx = parking_lot::Mutex::new(release_rx);
+        listener.on_data_track_published_calls(move |_, _| {
+            let _ = entered_tx.lock().send(());
+            let _ = release_rx.lock().recv();
+            *last_event.lock() = "published";
+        });
+    }
+    {
+        let last_event = last_event.clone();
+        listener.on_data_track_unpublished_calls(move |_, _| {
+            *last_event.lock() = "unpublished";
+        });
+    }
+    let dt = fake_data_track(1, "test");
+    std::thread::scope(|s| {
+        let done = s.spawn(|| manager.add_published_data_track(dt));
+        entered_rx.recv().unwrap();
+        manager.close();
+        release_tx.send(()).unwrap();
+        done.join().unwrap();
+    });
+    assert!(manager.get_published_data_tracks().is_empty());
+    assert_eq!("unpublished", *last_event.lock());
+}
+
+#[test]
+fn test_data_track_close_notifies_unpublish() {
+    let (manager, _participant, listener) =
+        new_up_data_track_manager_with_listener(Default::default());
+    let dt = fake_data_track(1, "track");
+    manager.add_published_data_track(dt.clone());
+    manager.close();
+    manager.close();
+    assert_eq!(1, dt.close_call_count());
+    assert_eq!(1, listener.on_data_track_unpublished_call_count());
+    assert!(manager.get_published_data_tracks().is_empty());
 }
 
 // ------------------------------------------------
@@ -400,164 +739,4 @@ fn a_down_track_does_not_keep_its_data_track() {
         bytes_track_stats: None,
     });
     assert_eq!(Some(Error::ReceiverClosed), res.err());
-}
-
-// Upstream's tests from here on came with 042900449 (livekit/livekit#5335), after v1.13.11.
-
-// `ParticipantImpl{nextSubscribedDataTrackHandle: 65534}`: a participant of the tests whose
-// counter is set so; the participant needs the runtime.
-#[tokio::test(flavor = "multi_thread")]
-async fn test_data_track_handle_exhaustion() {
-    let p = new_participant_for_test("test");
-    p.lock.write().next_subscribed_data_track_handle = 65534;
-    assert_eq!(65535, p.get_next_subscribed_data_track_handle());
-    assert_eq!(0, p.get_next_subscribed_data_track_handle());
-    assert_eq!(0, p.get_next_subscribed_data_track_handle());
-    let dt = DataTrack::new(
-        DataTrackParams {
-            logger: logger::get_logger(),
-            participant_id: Box::new(|| "pub".into()),
-            participant_identity: Default::default(),
-            bytes_track_stats: None,
-        },
-        &livekit::DataTrackInfo {
-            sid: "DTR_test".into(),
-            ..Default::default()
-        },
-    );
-    let sub = Arc::new(FakeLocalParticipant::default());
-    sub.id_returns("sub".into());
-    let err = dt.add_subscriber(sub).err();
-    assert_eq!(Some(Error::DataTrackSubscriberHandlesExhausted), err);
-    assert!(err.unwrap().to_string().contains("handles exhausted"));
-    assert!(!dt.is_subscriber(&"sub".into()));
-    dt.close();
-    let _ = p.close(false, types::ParticipantCloseReason::None, false);
-}
-
-fn new_up_data_track_manager_with_listener(
-    limit_config: config::LimitConfig,
-) -> (
-    UpDataTrackManager,
-    Arc<dyn types::Participant>,
-    Arc<FakeLocalParticipantListener>,
-) {
-    let listener = Arc::new(FakeLocalParticipantListener::default());
-    let p = Arc::new(FakeParticipant::default());
-    p.get_participant_listener_returns(listener.clone());
-    // the manager holds it weakly: the test holds it
-    let participant: Arc<dyn types::Participant> = p;
-    let manager = UpDataTrackManager::new(UpDataTrackManagerParams {
-        logger: logger::get_logger(),
-        participant: Arc::downgrade(&participant),
-        limit_config,
-    });
-    (manager, participant, listener)
-}
-
-fn fake_data_track(handle: u16, name: &str) -> Arc<FakeDataTrack> {
-    let dt = Arc::new(FakeDataTrack::default());
-    dt.pub_handle_returns(handle);
-    dt.name_returns(name.to_string());
-    dt
-}
-
-#[test]
-fn test_data_track_manager_admission_and_close() {
-    let limit_config = config::DEFAULT_CONFIG.limit.clone();
-    let (manager, _participant, _listener) =
-        new_up_data_track_manager_with_listener(limit_config.clone());
-    let track = fake_data_track;
-    let first = track(1, "first");
-    assert_eq!(Reason::Ok, manager.add_published_data_track(first));
-    let duplicate = track(1, "duplicate");
-    assert_eq!(
-        Reason::DuplicateHandle,
-        manager.add_published_data_track(duplicate.clone())
-    );
-    assert_eq!(1, duplicate.close_call_count());
-    for i in 2..=limit_config.max_data_tracks_per_participant {
-        assert_eq!(
-            Reason::Ok,
-            manager.add_published_data_track(track(i as u16, &i.to_string()))
-        );
-    }
-    let overflow = track(30, "overflow");
-    assert_eq!(
-        Reason::LimitExceeded,
-        manager.add_published_data_track(overflow.clone())
-    );
-    assert_eq!(1, overflow.close_call_count());
-    manager.close();
-    assert!(manager.get_published_data_tracks().is_empty());
-    let late = track(31, "late");
-    assert_eq!(
-        Reason::NotAllowed,
-        manager.add_published_data_track(late.clone())
-    );
-    assert_eq!(1, late.close_call_count());
-}
-
-#[test]
-fn test_data_track_manager_concurrent_duplicate() {
-    let (manager, _participant, _listener) =
-        new_up_data_track_manager_with_listener(Default::default());
-    let results: Vec<Reason> = std::thread::scope(|s| {
-        let handles: Vec<_> = (0..16)
-            .map(|_| s.spawn(|| manager.add_published_data_track(fake_data_track(1, "same"))))
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    let accepted = results.iter().filter(|&&r| r == Reason::Ok).count();
-    assert_eq!(1, accepted);
-    assert_eq!(1, manager.get_published_data_tracks().len());
-    manager.close();
-}
-
-#[test]
-fn test_data_track_publication_notification_races_close() {
-    let (manager, _participant, listener) =
-        new_up_data_track_manager_with_listener(Default::default());
-    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
-    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-    let last_event = Arc::new(parking_lot::Mutex::new(""));
-    {
-        let last_event = last_event.clone();
-        let entered_tx = parking_lot::Mutex::new(entered_tx);
-        let release_rx = parking_lot::Mutex::new(release_rx);
-        listener.on_data_track_published_calls(move |_, _| {
-            let _ = entered_tx.lock().send(());
-            let _ = release_rx.lock().recv();
-            *last_event.lock() = "published";
-        });
-    }
-    {
-        let last_event = last_event.clone();
-        listener.on_data_track_unpublished_calls(move |_, _| {
-            *last_event.lock() = "unpublished";
-        });
-    }
-    let dt = fake_data_track(1, "test");
-    std::thread::scope(|s| {
-        let done = s.spawn(|| manager.add_published_data_track(dt));
-        entered_rx.recv().unwrap();
-        manager.close();
-        release_tx.send(()).unwrap();
-        done.join().unwrap();
-    });
-    assert!(manager.get_published_data_tracks().is_empty());
-    assert_eq!("unpublished", *last_event.lock());
-}
-
-#[test]
-fn test_data_track_close_notifies_unpublish() {
-    let (manager, _participant, listener) =
-        new_up_data_track_manager_with_listener(Default::default());
-    let dt = fake_data_track(1, "track");
-    manager.add_published_data_track(dt.clone());
-    manager.close();
-    manager.close();
-    assert_eq!(1, dt.close_call_count());
-    assert_eq!(1, listener.on_data_track_unpublished_call_count());
-    assert!(manager.get_published_data_tracks().is_empty());
 }
