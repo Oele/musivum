@@ -49,22 +49,22 @@ struct FecTrackContext {
 }
 
 // The original embeds `webrtc.TrackLocalContext`, which is nil: only the SSRC of the
-// repairs is there.
+// repairs is there, which is all `bindFEC` reads. The rest answers nothing.
 impl webrtc::TrackLocalContext for FecTrackContext {
     fn codec_parameters(&self) -> Vec<webrtc::RtpCodecParameters> {
-        unimplemented!()
+        Vec::new()
     }
 
     fn header_extensions(&self) -> Vec<webrtc::RtpHeaderExtensionParameter> {
-        unimplemented!()
+        Vec::new()
     }
 
     fn ssrc(&self) -> webrtc::Ssrc {
-        unimplemented!()
+        0
     }
 
     fn ssrc_retransmission(&self) -> webrtc::Ssrc {
-        unimplemented!()
+        0
     }
 
     fn ssrc_forward_error_correction(&self) -> webrtc::Ssrc {
@@ -72,7 +72,15 @@ impl webrtc::TrackLocalContext for FecTrackContext {
     }
 
     fn write_stream(&self) -> Arc<dyn webrtc::TrackLocalWriter> {
-        unimplemented!()
+        Arc::new(DiscardWriter)
+    }
+}
+
+struct DiscardWriter;
+
+impl webrtc::TrackLocalWriter for DiscardWriter {
+    fn write_rtp(&self, _header: &rtp::Header, _payload: &[u8]) -> Result<usize, webrtc::Error> {
+        Ok(0)
     }
 }
 
