@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/utils/iceconfigcache.go at v1.13.11.
+// Ported from LiveKit, pkg/utils/iceconfigcache.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0. (The original
 // has no copyright line of its own; this is the notice of its repository.)
 // Changes: translated from Go to Rust; the cache library of the original
@@ -7,8 +7,6 @@
 // set when the item is put and not prolonged by reading it, an item that has expired not
 // given, and `DeleteExpired`. An ICE config is kept by value (the message is two numbers), so
 // there is no nil config to put or to get.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), with which the cache
-// has no worker: expired items are removed by `Put`, and `Stop` does nothing.
 
 use std::collections::HashMap;
 use std::hash::Hash;

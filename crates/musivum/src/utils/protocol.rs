@@ -1,9 +1,8 @@
-// Ported from LiveKit, pkg/utils/protocol.go at v1.13.11.
+// Ported from LiveKit, pkg/utils/protocol.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the pointer that may be nil is an `Option`. `EnumBound`
 // takes the names of the enum's values (`livekit::enum_value_names` gives those of an enum of
 // the protocol) and returns the bound as the `i32` that the messages carry an enum in.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashMap;
 

@@ -1,10 +1,9 @@
-// Ported from LiveKit, pkg/utils/iceconfigcache_test.go at v1.13.11.
+// Ported from LiveKit, pkg/utils/iceconfigcache_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0. (The original
 // has no copyright line of its own; this is the notice of its repository.)
 // Changes: translated from Go to Rust. The original's `OnEviction` hook, which sees the
 // expired entry go, is a look at the cache's items after the `Put`. The tests that say so are
 // new.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use super::*;
 use crate::go::time::{MILLISECOND, NANOSECOND, SECOND};

@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/utils/protobudget_test.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/utils/protobudget_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The JSON is pbjson's (serde_json), whose form is
 // protojson's default one; the other forms protojson writes (`UseProtoNames`,
 // `UseEnumNumbers`, `EmitUnpopulated`) are written out for two of the messages. prost keeps no
 // unknown fields and musivum's JSON decoder refuses them: `TestDecodeBudgetKeepsUnknownFields`
 // checks that the budget lets them pass, and that the binary message decodes.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use super::*;
 use crate::protocol::livekit::{self, signal_request};

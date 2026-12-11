@@ -1,10 +1,9 @@
-// Ported from LiveKit, pkg/utils/protobudget.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/utils/protobudget.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A message is decoded with prost, which takes no
 // descriptor: `unmarshal_proto_bounded` is given the message's (`livekit::message_descriptor`)
 // and returns the decoded message. prost does not keep unknown fields, where Go's
 // `proto.Unmarshal` does.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use musivum_protocol::Message;
 use prost_reflect::MessageDescriptor;
