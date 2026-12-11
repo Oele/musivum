@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `StreamStatus` is an enum and its `String()` is
 // `Display`, without the text for a value that is neither of the two; the tracker is made as
@@ -11,8 +11,7 @@
 // use, as the original does on the nil interface; the two callbacks, fields that the
 // original writes without the lock, have a lock of their own; `bitrate_temporal_cumulative`
 // returns a `Vec`. The tests at the end are new: the original tests this file only through
-// `streamtracker_packet_test.go`. Has upstream's fixes after v1.13.11: 7352c1d67
-// (livekit/livekit#5191).
+// `streamtracker_packet_test.go`.
 
 use std::fmt;
 use std::sync::{Arc, Weak};

@@ -1,9 +1,8 @@
-// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker_packet_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker_packet_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks of the one test, which runs
 // on the runtime as the trackers start worker tasks; `setStatusLocked`, which the original
-// calls without the lock, is called with it. Has upstream's fixes after v1.13.11: 7352c1d67
-// (livekit/livekit#5191).
+// calls without the lock, is called with it.
 
 use std::sync::Arc;
 
