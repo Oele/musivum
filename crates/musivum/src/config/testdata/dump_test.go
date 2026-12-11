@@ -13,17 +13,6 @@
 // and the same for the other two. A configuration the original does not take is written down
 // as its error.
 //
-// Until the pin moves to LiveKit v1.14.0, what v1.14.0 changed or added is written into
-// go-default.txt, go-sample.txt and go-edge.txt by hand: turn.per_user_relay_allocation_limit
-// (now 24), turn.per_allocation_permission_limit, limit.max_data_tracks_per_participant,
-// limit.max_agent_dispatches_per_room, limit.max_lk_attributes_size,
-// prometheus.room_exclude_regex, token_revocation and rtc.flexfec.downstream_enabled, the
-// four options of rtcconfig's version of v1.14.0 (rtc.external_ip_retries,
-// rtc.external_ip_retry_interval, rtc.external_ip_stun_timeout and
-// rtc.external_ip_validation_timeout) and the three of protocol's webhook.WebHookConfig
-// (webhook.block_private_addresses, webhook.blocked_cidrs and webhook.allowed_cidrs), which
-// none of the files sets: zero. config-sample-uncommented.yaml is made from v1.14.0's sample.
-//
 // The parts of the configuration that musivum takes from a file and does not read are left
 // out. So are the addresses of the node when the original finds them itself: they are
 // those of the machine the test runs on.
