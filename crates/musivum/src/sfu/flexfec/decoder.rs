@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/flexfec/decoder.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/flexfec/decoder.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The errors are one enum; those that the original wraps
 // with details (`fmt.Errorf("%w: ...")`) carry as text what follows the `%w` there, and the
@@ -22,6 +22,10 @@
 // is written to. The sequence numbers that a FEC packet protects are appended to a list made
 // with room for all of them, where the original appends to an array on its stack.
 // `sort_search` is Go's `sort.Search`.
+//
+// The package comment below is v1.13.11's. v1.14.0 rewords it to speak of the downstream
+// repair packets as well, which the FlexFEC encoder of livekit/livekit#5195 generates; that is
+// not ported yet, and the comment changes with it.
 
 // Package flexfec implements a FlexFEC-03 decoder used to recover RTP packets
 // lost on the publisher leg before they are forwarded downstream.
