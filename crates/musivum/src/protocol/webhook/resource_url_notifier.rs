@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, webhook/resource_url_notifier.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `context.Context` of `QueueNotify`, of `Process`
 // and of the processed hook is dropped. The errors `errClosed` and `errNoKey` are variants of
@@ -15,6 +15,12 @@
 // where the original reads them without. `Process` and `send` are futures, the HTTP client
 // is `retryablehttp.rs`. The sweeper is a task with a ticker that skips the ticks it misses;
 // it reads the timeout it was started with. The closed fuse is a `CancellationToken`.
+// `newHTTPClient` sets the client's transport as `retryablehttp.rs` has it: its header says what
+// of Go's transport is not there (`maxResponseHeaderBytes`). The error handler drops the
+// response, which closes its body, where the original reads up to 4 KiB of it first.
+// `utils.RedactUrlQueryValues` (utils/redact.go of the protocol, which musivum does not have
+// otherwise) is here. `Stop` waits for the queues to drain on the caller's thread, which
+// `block_in_place` lets the runtime's other tasks run beside.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -33,7 +39,7 @@ use super::notifier::{
     ProcessedHook, QueuedNotifier, event_key, log_fields, log_kvs, webhook_info,
 };
 use super::resource_queue::{ResourceQueue, ResourceQueueParams, new_resource_queue};
-use super::retryablehttp::{self, Response};
+use super::retryablehttp::{self, Response, UrlError, status_text};
 use super::stats::{
     inc_dispatch_drop, inc_dispatch_failure, inc_dispatch_success, record_queue_length,
 };
@@ -47,6 +53,11 @@ use crate::protocol::logger::Logger;
 use crate::protocol::utils::{TimeoutQueue, TimeoutQueueItem};
 
 const DEFAULT_TIMEOUT: Duration = Duration(5 * MINUTE.0);
+
+// an endpoint that accepts and never answers must not hold a queue worker forever
+const DEFAULT_CLIENT_TIMEOUT: Duration = Duration(10 * SECOND.0);
+// only the status code of a response is used
+// (maxResponseHeaderBytes = 64 << 10: see the header)
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ResourceUrlNotifierConfig {
@@ -138,23 +149,7 @@ impl ResourceUrlNotifier {
             params.http_client_params.user_agent = DEFAULT_USER_AGENT.to_string();
         }
 
-        let mut rhc = retryablehttp::new_client();
-        if params.http_client_params.retry_wait_min > Duration::ZERO {
-            rhc.retry_wait_min = params.http_client_params.retry_wait_min;
-        }
-        if params.http_client_params.retry_wait_max > Duration::ZERO {
-            rhc.retry_wait_max = params.http_client_params.retry_wait_max;
-        }
-        if params.http_client_params.max_retries > 0 {
-            rhc.retry_max = params.http_client_params.max_retries;
-        }
-        if params.http_client_params.client_timeout > Duration::ZERO {
-            rhc.http_client.timeout = params.http_client_params.client_timeout;
-        }
-        // rhc.Logger = &logAdapter{}: see the header of notifier.rs
-        if params.http_client_params.force_ipv4 {
-            rhc.http_client.force_ipv4 = true;
-        }
+        let client = new_http_client(&params.http_client_params);
         let timeout = params.timeout;
         let filter = new_filter(params.filter_params.clone());
         let r = Arc::new_cyclic(|weak_self| ResourceUrlNotifier {
@@ -164,7 +159,7 @@ impl ResourceUrlNotifier {
                 resource_queues: HashMap::new(),
                 filter,
             }),
-            client: rhc,
+            client,
             resource_queue_timeout_queue: TimeoutQueue::default(),
             closed: CancellationToken::new(),
             timeout,
@@ -176,6 +171,120 @@ impl ResourceUrlNotifier {
         r
     }
 
+    // For the tests: the client.
+    #[cfg(test)]
+    pub(super) fn client(&self) -> &retryablehttp::Client {
+        &self.client
+    }
+}
+
+pub(super) fn new_http_client(params: &HttpClientParams) -> retryablehttp::Client {
+    let mut rhc = retryablehttp::new_client();
+    if params.retry_wait_min > Duration::ZERO {
+        rhc.retry_wait_min = params.retry_wait_min;
+    }
+    if params.retry_wait_max > Duration::ZERO {
+        rhc.retry_wait_max = params.retry_wait_max;
+    }
+    if params.max_retries > 0 {
+        rhc.retry_max = params.max_retries;
+    }
+    rhc.http_client.timeout = DEFAULT_CLIENT_TIMEOUT;
+    if params.client_timeout > Duration::ZERO {
+        rhc.http_client.timeout = params.client_timeout;
+    }
+    rhc.backoff = capped_backoff;
+    rhc.error_handler = Some(redacted_error_handler);
+    // rhc.Logger = &logAdapter{}: see the header of notifier.rs
+
+    if params.force_ipv4 || params.dial_control.is_some() {
+        rhc.http_client.force_ipv4 = params.force_ipv4;
+        rhc.http_client.dial_control = params.dial_control.clone();
+    }
+    if params.dial_control.is_some() {
+        rhc.http_client.no_proxy = true;
+        // A redirect is reported as the receiver's answer, not followed.
+        rhc.http_client.no_redirects = true;
+    }
+    // tr.MaxResponseHeaderBytes = maxResponseHeaderBytes: see the header
+    rhc
+}
+
+// the webhook receiver sets Retry-After, so cap the wait at RetryWaitMax
+fn capped_backoff(
+    wait_min: Duration,
+    wait_max: Duration,
+    attempt_num: i64,
+    resp: Option<&reqwest::Response>,
+) -> Duration {
+    retryablehttp::default_backoff(wait_min, wait_max, attempt_num, resp).min(wait_max)
+}
+
+// the default handler repeats the request URL, which may carry the receiver's credentials
+fn redacted_error_handler(
+    resp: Option<reqwest::Response>,
+    err: Option<UrlError>,
+    attempts: i64,
+) -> Result<Response, Error> {
+    // the body is closed with the response: see the header
+    drop(resp);
+    match err {
+        None => Err(Error::Http(format!(
+            "giving up after {attempts} attempt(s)"
+        ))),
+        Some(err) => Err(Error::Http(format!(
+            "giving up after {attempts} attempt(s): {}",
+            redact_url_error(Error::Url(err))
+        ))),
+    }
+}
+
+pub(super) fn redact_url_error(err: Error) -> Error {
+    if let Error::Url(ue) = err {
+        return Error::Url(UrlError {
+            op: ue.op,
+            url: redact_url(&ue.url),
+            err: ue.err,
+        });
+    }
+    err
+}
+
+// masks userinfo and query values; works on the raw string so an unparsable URL is masked too
+pub(super) fn redact_url(raw_url: &str) -> String {
+    let mut raw_url = raw_url.to_string();
+    if let Some((scheme, rest)) = raw_url.split_once("://") {
+        let authority = match rest.find(['/', '?', '#']) {
+            Some(end) => &rest[..end],
+            None => rest,
+        };
+        if let Some(at) = authority.rfind('@') {
+            raw_url = format!("{scheme}://{{...}}{}", &rest[at..]);
+        }
+    }
+    redact_url_query_values(&raw_url)
+}
+
+// utils.RedactUrlQueryValues: see the header.
+fn redact_url_query_values(raw_url: &str) -> String {
+    let Some((base, query)) = raw_url.split_once('?') else {
+        return raw_url.to_string();
+    };
+    if query.is_empty() {
+        return raw_url.to_string();
+    }
+
+    let params: Vec<String> = query
+        .split('&')
+        .map(|p| match p.split_once('=') {
+            Some((k, v)) if !v.is_empty() => format!("{k}={{...}}"),
+            _ => p.to_string(),
+        })
+        .collect();
+    format!("{base}?{}", params.join("&"))
+}
+
+impl ResourceUrlNotifier {
     pub fn is_allowed(&self, event: &str) -> bool {
         self.mu.read().filter.is_allowed(event)
     }
@@ -209,7 +318,8 @@ impl ResourceUrlNotifier {
             .set_sha256(&b64);
         let token = at.to_jwt()?;
         // an error here is returned, "ignore and continue" upstream
-        let mut req = retryablehttp::new_request("POST", &params.url, Bytes::from(encoded))?;
+        let mut req = retryablehttp::new_request("POST", &params.url, Bytes::from(encoded))
+            .map_err(redact_url_error)?;
         req.header_set(AUTH_HEADER, &token)?;
         req.header_set(CONTENT_TYPE_HEADER, CONTENT_TYPE)?;
         req.header_set(USER_AGENT_HEADER, &params.http_client_params.user_agent)?;
@@ -379,6 +489,14 @@ impl QueuedNotifier for ResourceUrlNotifier {
         for rq in resource_queues.values() {
             rq.value.resource_queue.stop(force);
         }
+        if !force {
+            // wait for the queued events to be sent, as URLNotifier does when draining
+            crate::go::core::block_in_place(|| {
+                for rq in resource_queues.values() {
+                    rq.value.resource_queue.wait_done();
+                }
+            });
+        }
     }
 }
 
@@ -427,7 +545,7 @@ impl Poster for ResourceUrlNotifier {
             let send_duration = time::since(send_start);
             fields.push(("sendDuration", Box::new(send_duration)));
             if let Ok(res) = &res {
-                fields.push(("status", Box::new(res.status.clone())));
+                fields.push(("status", Box::new(status_text(res.status_code))));
                 fields.push(("statusCode", Box::new(res.status_code)));
             }
             match &res {

@@ -6,6 +6,7 @@
 // `fmt.Errorf`, and what it passes on from the token library, the JSON encoder and the HTTP
 // client.
 
+use super::retryablehttp::UrlError;
 use crate::protocol::auth;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -54,6 +55,9 @@ pub enum Error {
     /// its retries.
     #[error("{0}")]
     Http(String),
+    /// Go's `*url.Error`: a URL that cannot be parsed.
+    #[error("{0}")]
+    Url(UrlError),
 }
 
 pub(super) const AUTH_HEADER: &str = "Authorization";

@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, webhook/notifier.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, webhook/notifier.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `context.Context` of `QueueNotify` and of the
 // processed hook is dropped, as everywhere in musivum. A `NotifyOption` is a boxed closure and
@@ -11,15 +11,17 @@
 // client here (`retryablehttp`) logs nothing. `logFields` gives the keys and values as a vector
 // that `log_kvs` hands to the logger. `webhookInfo` makes the zero time the Unix epoch, where
 // the original's `timestamppb.New(time.Time{})` is the year 1 (it is in what the processed hook
-// gets for a dropped event, never in a webhook).
+// gets for a dropped event, never in a webhook). `DialControl` of the client's parameters is a
+// `dial_guard::DialControl`.
 
 use std::fmt;
 use std::sync::Arc;
 
 use super::Error;
+use super::dial_guard::{DialControl, new_dial_control};
 use super::resource_url_notifier::{
     DEFAULT_RESOURCE_URL_NOTIFIER_CONFIG, ResourceUrlNotifier, ResourceUrlNotifierConfig,
-    ResourceUrlNotifierParams,
+    ResourceUrlNotifierParams, redact_url,
 };
 use super::url_notifier::{DEFAULT_URL_NOTIFIER_CONFIG, UrlNotifierConfig};
 use crate::go::time::{Duration, Time, timestamppb_new};
@@ -40,6 +42,12 @@ pub struct WebHookConfig {
     pub resource_url_notifier: ResourceUrlNotifierConfig,
     /// `filter_params` in YAML.
     pub filter_params: FilterParams,
+    /// `block_private_addresses` in YAML.
+    pub block_private_addresses: bool,
+    /// `blocked_cidrs` in YAML.
+    pub blocked_cidrs: Vec<String>,
+    /// `allowed_cidrs` in YAML.
+    pub allowed_cidrs: Vec<String>,
 }
 
 pub const DEFAULT_WEB_HOOK_CONFIG: WebHookConfig = WebHookConfig {
@@ -51,6 +59,9 @@ pub const DEFAULT_WEB_HOOK_CONFIG: WebHookConfig = WebHookConfig {
         include_events: Vec::new(),
         exclude_events: Vec::new(),
     },
+    block_private_addresses: false,
+    blocked_cidrs: Vec::new(),
+    allowed_cidrs: Vec::new(),
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,6 +120,16 @@ pub fn new_default_notifier(
         return Err(Error::UnknownApiKey);
     }
 
+    let mut http_params = HttpClientParams::default();
+    if config.block_private_addresses || !config.blocked_cidrs.is_empty() {
+        let control = new_dial_control(
+            config.block_private_addresses,
+            &config.blocked_cidrs,
+            &config.allowed_cidrs,
+        )?;
+        http_params.dial_control = Some(control);
+    }
+
     let mut notifiers: Vec<Arc<dyn QueuedNotifier>> = Vec::new();
     for url in &config.urls {
         let u = ResourceUrlNotifier::new(ResourceUrlNotifierParams {
@@ -117,6 +138,7 @@ pub fn new_default_notifier(
             api_key: config.api_key.clone(),
             api_secret: api_secret.clone(),
             config: config.resource_url_notifier,
+            http_client_params: http_params.clone(),
             filter_params: config.filter_params.clone(),
             ..Default::default()
         });
@@ -128,6 +150,7 @@ pub fn new_default_notifier(
         api_key: config.api_key.clone(),
         api_secret,
         config: config.resource_url_notifier,
+        http_client_params: http_params,
         ..Default::default()
     });
 
@@ -217,6 +240,7 @@ pub struct HttpClientParams {
     pub max_retries: i64,
     pub client_timeout: Duration,
     pub force_ipv4: bool,
+    pub dial_control: Option<DialControl>,
     // receivers pin WAF rules to this, so it must stay stable across releases
     // defaults to DefaultUserAgent
     pub user_agent: String,
@@ -272,7 +296,7 @@ pub(super) fn log_fields(event: &livekit::WebhookEvent, url: &str) -> LogFields 
     fields.push(("event", Box::new(event.event.clone())));
     fields.push(("id", Box::new(event.id.clone())));
     fields.push(("webhookTime", Box::new(event.created_at)));
-    fields.push(("url", Box::new(url.to_string())));
+    fields.push(("url", Box::new(redact_url(url))));
 
     if let Some(room) = &event.room {
         fields.push(("room", Box::new(room.name.clone())));

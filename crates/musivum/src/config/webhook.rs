@@ -22,6 +22,11 @@ yaml_struct!(WebHookConfig, "webhook.WebHookConfig", {
     url_notifier: "url_notifier",
     resource_url_notifier: "resource_url_notifier",
     filter_params: "filter_params",
+    // new at LiveKit v1.14.0, not read here yet: block_private_addresses, blocked_cidrs,
+    // allowed_cidrs
+    block_private_addresses: skip,
+    blocked_cidrs: skip,
+    allowed_cidrs: skip,
 });
 yaml_struct!(FilterParams, "webhook.FilterParams", {
     include_events: "include_events",

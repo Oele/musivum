@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, webhook/url_notifier.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `context.Context` of `QueueNotify` and of the
 // processed hook is dropped. `NewURLNotifier` returns an `Arc`: a job, a future that the pool
@@ -23,7 +23,8 @@ use super::notifier::{
     EventKeyFn, FieldsHook, FilterParams, HttpClientParams, NotifyOption, NotifyParams,
     ProcessedHook, QueuedNotifier, event_key, log_fields, log_kvs, webhook_info,
 };
-use super::retryablehttp::{self, Response};
+use super::resource_url_notifier::{new_http_client, redact_url_error};
+use super::retryablehttp::{self, Response, status_text};
 use super::stats::{inc_dispatch_drop, inc_dispatch_failure, inc_dispatch_success};
 use super::{
     AUTH_HEADER, CONTENT_TYPE, CONTENT_TYPE_HEADER, DEFAULT_USER_AGENT, Error, USER_AGENT_HEADER,
@@ -91,24 +92,8 @@ impl UrlNotifier {
             params.http_client_params.user_agent = DEFAULT_USER_AGENT.to_string();
         }
 
-        let mut rhc = retryablehttp::new_client();
-        if params.http_client_params.retry_wait_min > Duration::ZERO {
-            rhc.retry_wait_min = params.http_client_params.retry_wait_min;
-        }
-        if params.http_client_params.retry_wait_max > Duration::ZERO {
-            rhc.retry_wait_max = params.http_client_params.retry_wait_max;
-        }
-        if params.http_client_params.max_retries > 0 {
-            rhc.retry_max = params.http_client_params.max_retries;
-        }
-        if params.http_client_params.client_timeout > Duration::ZERO {
-            rhc.http_client.timeout = params.http_client_params.client_timeout;
-        }
-        if params.http_client_params.force_ipv4 {
-            rhc.http_client.force_ipv4 = true;
-        }
+        let client = new_http_client(&params.http_client_params);
         let filter = new_filter(params.filter_params.clone());
-        // n.client.Logger = &logAdapter{}: see the header of notifier.rs
 
         let pool = new_queue_pool(
             params.config.num_workers,
@@ -123,7 +108,7 @@ impl UrlNotifier {
                 processed_hook: None,
                 filter,
             }),
-            client: rhc,
+            client,
             dropped: atomic::Int32::default(),
             pool,
             weak_self: weak_self.clone(),
@@ -145,6 +130,12 @@ impl UrlNotifier {
         &self.mu
     }
 
+    // For the tests: the client.
+    #[cfg(test)]
+    pub(super) fn client(&self) -> &retryablehttp::Client {
+        &self.client
+    }
+
     pub(super) async fn send(
         &self,
         event: &mut livekit::WebhookEvent,
@@ -162,7 +153,8 @@ impl UrlNotifier {
             .set_sha256(&b64);
         let token = at.to_jwt()?;
         // an error here is returned, "ignore and continue" upstream
-        let mut r = retryablehttp::new_request("POST", &params.url, Bytes::from(encoded))?;
+        let mut r = retryablehttp::new_request("POST", &params.url, Bytes::from(encoded))
+            .map_err(redact_url_error)?;
         r.header_set(AUTH_HEADER, &token)?;
         r.header_set(CONTENT_TYPE_HEADER, CONTENT_TYPE)?;
         r.header_set(USER_AGENT_HEADER, &params.http_client_params.user_agent)?;
@@ -251,7 +243,7 @@ impl QueuedNotifier for UrlNotifier {
             let send_duration = time::since(send_start);
             fields.push(("sendDuration", Box::new(send_duration)));
             if let Ok(res) = &res {
-                fields.push(("status", Box::new(res.status.clone())));
+                fields.push(("status", Box::new(status_text(res.status_code))));
                 fields.push(("statusCode", Box::new(res.status_code)));
             }
             match &res {

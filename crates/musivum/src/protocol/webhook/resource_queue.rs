@@ -1,17 +1,19 @@
 // Ported from LiveKit's protocol, webhook/resource_queue.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The worker is a task, and `Process` of the poster,
 // which sends, a future it awaits; the condition variable is a `tokio::sync::Notify` that the
 // worker registers with before it looks at the queue. The `context.Context` of an item is
 // dropped. An item has the event itself and the parameters in an `Arc`, which the notifier
 // shares. `Enqueue` and `EnqueueAt` return the length of the queue in the `Ok` (the original
-// returns it with the error too, where nothing reads it).
+// returns it with the error too, where nothing reads it). The `done` channel is a flag with a
+// condition variable, set when the worker's future ends or is dropped; `Done()`, which gives
+// the channel to receive from, is `wait_done`, which blocks until it is set.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use tokio::sync::Notify;
 
 use super::Error;
@@ -36,6 +38,9 @@ pub(super) struct ResourceQueue {
 
     mu: Mutex<ResourceQueueInner>,
     cond: Notify,
+
+    done: Mutex<bool>,
+    done_cond: Condvar,
 }
 
 struct ResourceQueueInner {
@@ -55,6 +60,8 @@ pub(super) fn new_resource_queue(params: ResourceQueueParams) -> Arc<ResourceQue
             drain: false,
         }),
         cond: Notify::new(),
+        done: Mutex::new(false),
+        done_cond: Condvar::new(),
     });
 
     let worker = r.clone();
@@ -71,6 +78,14 @@ impl ResourceQueue {
             r.drain = !force;
 
             self.cond.notify_waiters();
+        }
+    }
+
+    // Done is closed when the worker exits, i.e. after Stop once the queue is drained (or immediately when forced)
+    pub(super) fn wait_done(&self) {
+        let mut done = self.done.lock();
+        while !*done {
+            self.done_cond.wait(&mut done);
         }
     }
 
@@ -108,6 +123,8 @@ impl ResourceQueue {
     }
 
     async fn worker(&self) {
+        let _done = CloseDone(self);
+
         loop {
             let (item, q_len) = loop {
                 let notified = self.cond.notified();
@@ -132,5 +149,15 @@ impl ResourceQueue {
                 .process(item.queued_at, item.event, item.params, q_len)
                 .await;
         }
+    }
+}
+
+// `defer close(r.done)` of the worker.
+struct CloseDone<'a>(&'a ResourceQueue);
+
+impl Drop for CloseDone<'_> {
+    fn drop(&mut self) {
+        *self.0.done.lock() = true;
+        self.0.done_cond.notify_all();
     }
 }

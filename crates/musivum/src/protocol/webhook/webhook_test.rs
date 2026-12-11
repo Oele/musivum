@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, webhook/webhook_test.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, webhook/webhook_test.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Each test has a server of its own on 127.0.0.1 and an
 // ephemeral port, where the original's tests take turns on port 8765 of every interface and
@@ -10,7 +10,12 @@
 // looks at), since a panic in the server's task would not fail the test. A handler cannot
 // tell whether the client gave up (`r.Context().Err()`): the two that ask count either way,
 // and nothing reads their count. `InitWebhookStats` has no counterpart (see `stats.rs`).
-// `send` is given the notifier's parameters as they are under its lock.
+// `send` is given the notifier's parameters as they are under its lock. A handler that sets
+// the answer's headers and status gives the whole answer (`responding_handler`). What the
+// original's `logger.NewTestLogger` records is what `testutils::LogCapture` sees on the test's
+// thread (`TestDeliveryLogs`, which waits for the processed hook where the original stops the
+// notifier without force). The endpoint that answers with a long status text listens on a port
+// in 39700-39799, where the original takes an ephemeral one.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -23,12 +28,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
+use super::resource_url_notifier::redact_url;
 use super::*;
 use crate::go::atomic;
 use crate::go::time::{self, Duration, MILLISECOND, MINUTE, SECOND};
 use crate::protocol::auth::SimpleKeyProvider;
 use crate::protocol::livekit;
-use crate::testutils::eventually_async;
+use crate::testutils::{LogCapture, eventually_async};
 
 const TEST_API_KEY: &str = "mykey";
 const TEST_API_SECRET: &str = "mysecret";
@@ -228,6 +234,43 @@ async fn test_url_notifier_lifecycle() {
         url_notifier.stop(true);
         time::sleep(SECOND).await;
         assert!(20 > num_called.load(), "force stop: {}", num_called.load());
+    }
+
+    // bounds each attempt by default
+    {
+        let n = UrlNotifier::new(UrlNotifierParams {
+            url: s.url(),
+            ..Default::default()
+        });
+        assert_ne!(Duration::ZERO, n.client().http_client.timeout);
+        n.stop(true);
+    }
+
+    // bounds Retry-After by RetryWaitMax
+    {
+        let n = UrlNotifier::new(UrlNotifierParams {
+            url: s.url(),
+            api_key: TEST_API_KEY.to_string(),
+            api_secret: TEST_API_SECRET.to_string(),
+            http_client_params: HttpClientParams {
+                retry_wait_max: MILLISECOND,
+                max_retries: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+
+        s.responding_handler(|_r| retry_after_answer());
+
+        let params = n.inner().read().params.clone();
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            n.send(&mut ev(EVENT_ROOM_STARTED), &params),
+        )
+        .await
+        .expect("delivery still waiting on Retry-After");
+        assert!(res.is_err(), "{res:?}");
+        n.stop(true);
     }
 
     // times out after accepting connection
@@ -665,15 +708,35 @@ async fn test_resource_url_notifier_lifecycle() {
 
     // stop allowing to drain
     {
-        let resource_url_notifier =
-            new_test_resource_notifier(&s.url(), MINUTE, 200 * MILLISECOND, 50);
-        let num_called = s.counting_handler();
-        for _ in 0..10 {
+        let resource_url_notifier = new_test_resource_notifier(&s.url(), MINUTE, MINUTE, 50);
+        let num_called = Arc::new(atomic::Int32::default());
+        let n = num_called.clone();
+        s.async_handler(move |_r| {
+            let n = n.clone();
+            async move {
+                time::sleep(10 * MILLISECOND).await;
+                n.inc();
+            }
+        });
+        // half the events in one resource queue, half spread over others
+        for _ in 0..5 {
             let _ = resource_url_notifier.queue_notify(&ev(EVENT_ROOM_STARTED), &[]);
             let _ = resource_url_notifier.queue_notify(&ev(EVENT_ROOM_FINISHED), &[]);
         }
+        for i in 0..5 {
+            let room_name = format!("room{i}");
+            let _ =
+                resource_url_notifier.queue_notify(&room_ev(EVENT_ROOM_STARTED, &room_name), &[]);
+            let _ =
+                resource_url_notifier.queue_notify(&room_ev(EVENT_ROOM_FINISHED, &room_name), &[]);
+        }
+        assert_eq!(
+            6,
+            resource_url_notifier.inner().read().resource_queues.len()
+        );
+        // returns once the queued events in every resource queue have been sent
         resource_url_notifier.stop(false);
-        wait(|| num_called.load() == 20, 5 * SECOND).await;
+        assert_eq!(20, num_called.load());
     }
 
     // force stop
@@ -688,6 +751,43 @@ async fn test_resource_url_notifier_lifecycle() {
         resource_url_notifier.stop(true);
         time::sleep(SECOND).await;
         assert!(20 > num_called.load(), "force stop: {}", num_called.load());
+    }
+
+    // bounds each attempt by default
+    {
+        let n = ResourceUrlNotifier::new(ResourceUrlNotifierParams {
+            url: s.url(),
+            ..Default::default()
+        });
+        assert_ne!(Duration::ZERO, n.client().http_client.timeout);
+        n.stop(true);
+    }
+
+    // bounds Retry-After by RetryWaitMax
+    {
+        let n = ResourceUrlNotifier::new(ResourceUrlNotifierParams {
+            url: s.url(),
+            api_key: TEST_API_KEY.to_string(),
+            api_secret: TEST_API_SECRET.to_string(),
+            http_client_params: HttpClientParams {
+                retry_wait_max: MILLISECOND,
+                max_retries: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+
+        s.responding_handler(|_r| retry_after_answer());
+
+        let params = n.inner().read().params.clone();
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            n.send(&ev(EVENT_ROOM_STARTED), &params),
+        )
+        .await
+        .expect("delivery still waiting on Retry-After");
+        assert!(res.is_err(), "{res:?}");
+        n.stop(true);
     }
 
     // times out after accepting connection
@@ -902,8 +1002,12 @@ fn new_test_resource_notifier(
 
 // ---------------------------------------
 
-type Handler =
-    Arc<dyn Fn(http::Request<Bytes>) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+// A handler gives the whole answer, or `None` for "200 OK".
+type Handler = Arc<
+    dyn Fn(http::Request<Bytes>) -> Pin<Box<dyn Future<Output = Option<Vec<u8>>> + Send>>
+        + Send
+        + Sync,
+>;
 
 pub(crate) struct TestServer {
     addr: SocketAddr,
@@ -946,7 +1050,19 @@ impl TestServer {
         let f = Arc::new(f);
         *self.handler.write() = Some(Arc::new(move |r| {
             f(r);
-            Box::pin(async {})
+            Box::pin(async { None })
+        }));
+    }
+
+    /// A handler that sets the answer's status and headers: it gives the whole answer.
+    pub(crate) fn responding_handler(
+        &self,
+        f: impl Fn(http::Request<Bytes>) -> Vec<u8> + Send + Sync + 'static,
+    ) {
+        let f = Arc::new(f);
+        *self.handler.write() = Some(Arc::new(move |r| {
+            let answer = f(r);
+            Box::pin(async move { Some(answer) })
         }));
     }
 
@@ -956,7 +1072,13 @@ impl TestServer {
         F: Fn(http::Request<Bytes>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        *self.handler.write() = Some(Arc::new(move |r| Box::pin(f(r))));
+        *self.handler.write() = Some(Arc::new(move |r| {
+            let fut = f(r);
+            Box::pin(async move {
+                fut.await;
+                None
+            })
+        }));
     }
 
     /// The handler that counts the requests, as most tests have it.
@@ -999,14 +1121,13 @@ async fn serve_conn(
         };
         let Some(req) = req else { return };
         let h = handler.read().clone();
+        let mut answer = None;
         if let Some(h) = h {
-            h(req).await;
+            answer = h(req).await;
         }
-        if conn
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-            .await
-            .is_err()
-        {
+        let answer =
+            answer.unwrap_or_else(|| b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec());
+        if conn.write_all(&answer).await.is_err() {
             return;
         }
     }
@@ -1113,4 +1234,152 @@ fn a_notifier_made_off_any_runtime_sends() {
         "{head}"
     );
     notifier.stop(true);
+}
+
+// The answer of the handlers of "bounds Retry-After by RetryWaitMax".
+fn retry_after_answer() -> Vec<u8> {
+    b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 315360000\r\nContent-Length: 0\r\n\r\n"
+        .to_vec()
+}
+
+#[test]
+fn test_redact_url() {
+    for (input, out) in [
+        ("http://localhost:8765", "http://localhost:8765"),
+        (
+            "https://example.com/hook?code=SECRET&x=",
+            "https://example.com/hook?code={...}&x=",
+        ),
+        (
+            "https://lk:PASSWORD@example.com/hook?k=S",
+            "https://{...}@example.com/hook?k={...}",
+        ),
+        (
+            "http://TOKEN@example.com:x/hook",
+            "http://{...}@example.com:x/hook",
+        ),
+        (
+            "https://example.com/users/a@b?token=S",
+            "https://example.com/users/a@b?token={...}",
+        ),
+    ] {
+        assert_eq!(out, redact_url(input), "{input}");
+    }
+}
+
+// rawStatusEndpoint answers every request with a status text of statusLen bytes, which net/http servers cannot send
+async fn raw_status_endpoint(status_len: usize) -> (String, CancellationToken) {
+    let mut listener = None;
+    for port in 39700..=39799 {
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", port)).await {
+            listener = Some(l);
+            break;
+        }
+    }
+    let listener = listener.expect("a free port in 39700-39799");
+    let addr = listener.local_addr().unwrap().to_string();
+    let stop = CancellationToken::new();
+    let cleanup = stop.clone();
+    tokio::spawn(async move {
+        loop {
+            let conn = tokio::select! {
+                _ = stop.cancelled() => return,
+                conn = listener.accept() => conn,
+            };
+            let Ok((mut conn, _)) = conn else { return };
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let _ = read_request(&mut conn, &mut buf).await;
+                let mut answer = b"HTTP/1.1 200 ".to_vec();
+                answer.resize(answer.len() + status_len, b'x');
+                answer.extend_from_slice(b"\r\nContent-Length: 0\r\n\r\n");
+                let _ = conn.write_all(&answer).await;
+            });
+        }
+    });
+    (addr, cleanup)
+}
+
+// delivery logs must not carry receiver credentials from the URL or text chosen by the endpoint
+#[test]
+fn test_delivery_logs() {
+    // InitWebhookStats(prometheus.Labels{}): see the header
+
+    // what is logged is seen on the thread that captures it: the notifiers, their client and
+    // the endpoint run on it, on a runtime of one thread, where a stop that waits for the
+    // delivery would wait forever, so the test waits for the processed hook instead
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let client_params = HttpClientParams {
+        max_retries: 1,
+        retry_wait_min: MILLISECOND,
+        retry_wait_max: MILLISECOND,
+        ..Default::default()
+    };
+    let event = room_ev(EVENT_ROOM_STARTED, "room");
+    let processed = || {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let hook: ProcessedHook = Arc::new(move |_whi: &livekit::WebhookInfo| {
+            let _ = tx.send(());
+        });
+        (hook, rx)
+    };
+
+    // under the response head limit the delivery succeeds, over it the delivery fails
+    for (msg, status_len) in [
+        ("sent webhook", 32 << 10),
+        ("failed to send webhook", 1 << 20),
+    ] {
+        rt.block_on(async {
+            let (addr, endpoint) = raw_status_endpoint(status_len).await;
+            let url = format!("http://lk:PASSWORD@{addr}/hook?code=SECRET");
+            let check = |name: &str, log: String| {
+                assert!(log.contains(msg), "{name}: {log}");
+                assert!(!log.contains("PASSWORD"), "{name}: {log}");
+                assert!(!log.contains("SECRET"), "{name}: {log}");
+                assert!(log.len() < 10_000, "{name}: {} bytes", log.len());
+            };
+
+            // URLNotifier
+            {
+                let log = LogCapture::start(tracing::Level::DEBUG);
+                let n = UrlNotifier::new(UrlNotifierParams {
+                    http_client_params: client_params.clone(),
+                    url: url.clone(),
+                    api_key: TEST_API_KEY.to_string(),
+                    api_secret: TEST_API_SECRET.to_string(),
+                    ..Default::default()
+                });
+                let (hook, mut done) = processed();
+                n.register_processed_hook(hook);
+                n.queue_notify(&event, &[]).unwrap();
+                done.recv().await.unwrap();
+                n.stop(true);
+                check(&format!("{msg}/URLNotifier"), log.text());
+            }
+
+            // ResourceURLNotifier
+            {
+                let log = LogCapture::start(tracing::Level::DEBUG);
+                let n = ResourceUrlNotifier::new(ResourceUrlNotifierParams {
+                    http_client_params: client_params.clone(),
+                    url: url.clone(),
+                    api_key: TEST_API_KEY.to_string(),
+                    api_secret: TEST_API_SECRET.to_string(),
+                    ..Default::default()
+                });
+                let (hook, mut done) = processed();
+                n.register_processed_hook(hook);
+                n.queue_notify(&event, &[]).unwrap();
+                done.recv().await.unwrap();
+                n.stop(true);
+                check(&format!("{msg}/ResourceURLNotifier"), log.text());
+            }
+
+            endpoint.cancel();
+        });
+    }
 }
