@@ -24,8 +24,9 @@
 // test, as the original runs its sub-tests, and takes as long as the original (about a
 // minute): it waits on real timers. `testing.Short()` has no counterpart: it always runs.
 //
-// What `downtrack_restart_test.rs` and `downtrack_blankframes_integration_test.rs` take
-// from here is visible to the module of the down track.
+// What `downtrack_restart_test.rs`, `downtrack_blankframes_integration_test.rs` and
+// `downtrack_fec_integration_test.rs` take from here is visible to the module of the down
+// track. `MediaEngineConfig.flex_fec` is new, for the last of them.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -74,9 +75,9 @@ use crate::webrtc::rtcp::transport_feedbacks::transport_layer_nack::{
 use crate::webrtc::rtp;
 use crate::webrtc::sdp;
 
-const TICK: StdDuration = StdDuration::from_millis(20);
+pub(super) const TICK: StdDuration = StdDuration::from_millis(20);
 
-fn secs(n: u64) -> StdDuration {
+pub(super) fn secs(n: u64) -> StdDuration {
     StdDuration::from_secs(n)
 }
 
@@ -257,6 +258,9 @@ const OPUS_PAYLOAD_TYPE: u8 = 111;
 // What pion picks at random for a sender in the original.
 const TEST_SSRC: u32 = 0x0d0d_0001;
 const TEST_SSRC_RTX: u32 = 0x0d0d_0002;
+const TEST_SSRC_FEC: u32 = 0x0d0d_0003;
+// What downtrack_fec_integration_test.go registers for FlexFEC on its media engines.
+const FLEX_FEC_PAYLOAD_TYPE: u8 = 118;
 
 fn video_rtcp_feedback() -> Vec<webrtc::RtcpFeedback> {
     let feedback = |r#type: &str, parameter: &str| webrtc::RtcpFeedback {
@@ -300,6 +304,9 @@ pub(in crate::sfu) fn vp8_codec_params() -> webrtc::RtpCodecParameters {
 pub(in crate::sfu) struct MediaEngineConfig {
     pub(in crate::sfu) video: bool, // VP8 and its RTX codec; otherwise opus
     pub(in crate::sfu) header_extensions: bool, // abs-send-time + transport-cc
+    // New: FlexFEC-03 on both sides, which downtrack_fec_integration_test.go registers on
+    // its media engines itself; with it a repair stream is negotiated
+    pub(in crate::sfu) flex_fec: bool,
 }
 
 // What the two peer connections of the original negotiate for a media engine made by
@@ -326,6 +333,17 @@ fn negotiate(
             payload_type: RTX_PAYLOAD_TYPE,
         });
         ssrc_rtx = TEST_SSRC_RTX;
+        if cfg.flex_fec {
+            codecs.push(webrtc::RtpCodecParameters {
+                rtp_codec_capability: webrtc::RtpCodecCapability {
+                    mime_type: webrtc::MIME_TYPE_FLEX_FEC03.to_string(),
+                    clock_rate: 90000,
+                    sdp_fmtp_line: "repair-window=10000000".to_string(),
+                    ..Default::default()
+                },
+                payload_type: FLEX_FEC_PAYLOAD_TYPE,
+            });
+        }
     } else {
         codecs.push(opus_codec_params());
     }
@@ -350,6 +368,7 @@ struct TestContext {
     header_extensions: Vec<webrtc::RtpHeaderExtensionParameter>,
     ssrc: u32,
     ssrc_rtx: u32,
+    ssrc_fec: u32,
     write_stream: Arc<FarSide>,
 }
 
@@ -368,6 +387,10 @@ impl webrtc::TrackLocalContext for TestContext {
 
     fn ssrc_retransmission(&self) -> webrtc::Ssrc {
         self.ssrc_rtx
+    }
+
+    fn ssrc_forward_error_correction(&self) -> webrtc::Ssrc {
+        self.ssrc_fec
     }
 
     fn write_stream(&self) -> Arc<dyn webrtc::TrackLocalWriter> {
@@ -517,6 +540,8 @@ fn new_down_track(
         disable_blank_video_frames: false,
         enable_start_at_desired_quality: false,
         rtx_budget,
+        enable_flex_fec: false,
+        on_fec_sent: None,
         listener: weak_listener,
     })
     .expect("the down track is made")
@@ -562,6 +587,11 @@ fn new_context_with_ssrcs(
         } else {
             ssrc_rtx
         },
+        ssrc_fec: if me_cfg.video && me_cfg.flex_fec {
+            TEST_SSRC_FEC
+        } else {
+            0
+        },
         write_stream: Arc::new(FarSide {
             capture: capture.clone(),
         }),
@@ -574,7 +604,7 @@ pub(in crate::sfu) fn new_buffer_factory() -> Arc<buffer::Factory> {
 
 // distinctivePayload builds a per-packet payload with recognizable bytes so payload
 // fidelity can be asserted end-to-end.
-fn distinctive_payload(seed: u8, n: usize) -> Vec<u8> {
+pub(super) fn distinctive_payload(seed: u8, n: usize) -> Vec<u8> {
     (0..n).map(|j| seed.wrapping_add(j as u8)).collect()
 }
 
@@ -1742,6 +1772,7 @@ async fn test_down_track_sends_probe_packets() {
             MediaEngineConfig {
                 video: true,
                 header_extensions: true,
+                ..Default::default()
             },
             None,
             |_| {},
@@ -1953,6 +1984,7 @@ async fn probe_packets_go_out_on_the_rtx_stream_as_padding() {
             MediaEngineConfig {
                 video: true,
                 header_extensions: true,
+                ..Default::default()
             },
             None,
             |_| {},
@@ -2362,6 +2394,7 @@ async fn test_resume_after_bandwidth_pause(allow_pause: bool) {
         MediaEngineConfig {
             video: true,
             header_extensions: true,
+            ..Default::default()
         },
         None,
         |r| {

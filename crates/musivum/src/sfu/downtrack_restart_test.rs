@@ -62,6 +62,7 @@ async fn test_down_track_repair_across_receiver_restart(probe: bool) {
             MediaEngineConfig {
                 video: true,
                 header_extensions: probe,
+                ..Default::default()
             },
             None,
             |_| {},

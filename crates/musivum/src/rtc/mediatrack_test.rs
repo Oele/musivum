@@ -627,6 +627,8 @@ async fn test_clear_all_receivers_closes_primary_red_subscribers() {
         disable_blank_video_frames: false,
         enable_start_at_desired_quality: false,
         rtx_budget: Default::default(),
+        enable_flex_fec: false,
+        on_fec_sent: None,
         listener: Arc::downgrade(&listener),
     })
     .unwrap();

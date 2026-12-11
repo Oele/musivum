@@ -10,8 +10,8 @@
 // connection (`webrtc::peerconnection` has the real ones). `RTPSender.ReplaceTrack` and
 // `RTPTransceiver.Stop`, which `pkg/rtc` calls to use a transceiver again, have a body here
 // that refuses, so that a stand-in need not have them. Left out because nothing calls
-// them: `TrackLocalWriter.Write`, `TrackLocalContext.ID`, `.RTCPReader` and
-// `.SSRCForwardErrorCorrection`, `StreamInfo.ID` and `.Attributes`. Of the errors only those
+// them: `TrackLocalWriter.Write`, `TrackLocalContext.ID` and `.RTCPReader`, `StreamInfo.ID`
+// and `.Attributes`. Of the errors only those
 // that LiveKit's code names are here (one of them, `ErrStreamClosed`, is pion/sctp's, from
 // stream.go at v1.12.0), and `Other` for what the library underneath says.
 // RFC 9335 header encryption (Cryptex), new in v4.2.25-warp.5 (`RTPTransceiver.
@@ -105,6 +105,11 @@ pub trait TrackLocalContext: Send + Sync {
     ///
     /// 0 when no retransmission stream was negotiated.
     fn ssrc_retransmission(&self) -> Ssrc;
+
+    /// SSRCForwardErrorCorrection returns the negotiated SSRC to send forward error correction for this track
+    ///
+    /// 0 when no forward error correction stream was negotiated.
+    fn ssrc_forward_error_correction(&self) -> Ssrc;
 
     /// WriteStream returns the WriteStream for this TrackLocal. The implementer writes the outbound
     /// media packets to it

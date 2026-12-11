@@ -71,6 +71,8 @@ async fn test_down_track_blank_video_frames_on_close() {
             disable_blank_video_frames: disabled,
             enable_start_at_desired_quality: false,
             rtx_budget: RtxBudgetConfig::default(),
+            enable_flex_fec: false,
+            on_fec_sent: None,
             listener: weak_listener,
         })
         .unwrap_or_else(|err| panic!("{name}: {err}"));

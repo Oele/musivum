@@ -262,6 +262,7 @@ impl Env {
             MediaEngineConfig {
                 video: true,
                 header_extensions: true,
+                ..Default::default()
             },
             None,
             (0x0a0a_0001 + 0x100 * n, 0x0a0a_0002 + 0x100 * n),
@@ -1168,6 +1169,7 @@ async fn an_allocator_handles_events_from_its_start_to_its_stop() {
         MediaEngineConfig {
             video: true,
             header_extensions: true,
+            ..Default::default()
         },
         None,
         (0x0a0a_0001, 0x0a0a_0002),

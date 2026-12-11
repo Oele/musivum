@@ -704,6 +704,10 @@ impl TrackLocalContext for SenderContext {
         self.ssrc_retransmission
     }
 
+    fn ssrc_forward_error_correction(&self) -> Ssrc {
+        self.ssrc_forward_error_correction
+    }
+
     fn write_stream(&self) -> Arc<dyn TrackLocalWriter> {
         self.writer.clone()
     }

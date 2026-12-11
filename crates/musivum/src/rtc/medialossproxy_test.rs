@@ -71,6 +71,8 @@ fn new_down_track() -> TestDownTrack {
         disable_blank_video_frames: false,
         enable_start_at_desired_quality: false,
         rtx_budget: sfu::RtxBudgetConfig::default(),
+        enable_flex_fec: false,
+        on_fec_sent: None,
         listener: weak_listener,
     })
     .expect("the down track is made");

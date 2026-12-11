@@ -352,6 +352,10 @@ impl webrtc::TrackLocalContext for TestContext {
         0
     }
 
+    fn ssrc_forward_error_correction(&self) -> webrtc::Ssrc {
+        0
+    }
+
     fn write_stream(&self) -> Arc<dyn webrtc::TrackLocalWriter> {
         Arc::new(TestWriter)
     }

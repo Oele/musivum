@@ -40,6 +40,8 @@ async fn test_down_track_set_receiver() {
             buffer_factory: buffer::FactoryOfBufferFactory::new(500, 500).create_buffer_factory(),
             pacer: pacer::PassThrough::new(logger::get_logger(), new_null_bwe()),
             logger: logger::get_logger(),
+            enable_flex_fec: false,
+            on_fec_sent: None,
             listener: weak_listener,
             stream_id: "fake-stream".to_string(),
             sub_id: "fake-sub".into(),

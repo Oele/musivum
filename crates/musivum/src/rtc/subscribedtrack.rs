@@ -261,6 +261,8 @@ impl SubscribedTrack {
             supports_codec_change: params.subscriber.supports_codec_change(),
             enable_start_at_desired_quality: params.enable_start_at_desired_quality,
             rtx_budget: params.subscriber_config.rtx_budget,
+            enable_flex_fec: false,
+            on_fec_sent: None,
             listener,
         })?;
 

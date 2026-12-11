@@ -75,15 +75,10 @@
 //   time as it is (zero when there is none, as in the original).
 // - The buffer factory gives an RTCP reader as one variant of an enum
 //   (`into_rtcp_reader`), which stands for the original's checked type assertion.
-// - Not yet here: downstream FlexFEC (livekit/livekit#5195), which is to be ported with
-//   `sfu/flexfec`'s encoder and the pacer's part of it. Its places in the original: the
-//   `FECState` of `DownTrackState` (with `GetState`, `SeedState` and `MarshalLogObject`),
-//   `EnableFlexFEC` and `OnFECSent` of `DownTrackParams`, the `fec...` fields of `DownTrack`
-//   and `fecTransportWideExtID` (set in `setRTPHeaderExtensions`), `bindFEC` in `Bind`,
-//   `closeFEC` in `Unbind`, `CloseWithFlush` and `StopWriteAndGetState`, the FEC encoder, key
-//   frame flag and transport-cc id of the pacer packet and `setFECMeasurementLayer` in
-//   `WriteRTP`, `getLayeredBitrateWithFEC` where the allocation functions ask the receiver
-//   for its layered bitrate, and the loss samples of receiver reports in `handleRTCP`.
+// - Downstream FlexFEC (downtrack_fec.rs, a module of this one): what `fecLock` guards (the
+//   protection and the saved encoder state) is `DownTrackFec`; `fecNotifiedOverhead` is
+//   behind a lock of its own as upstream, and `fecLoss`, which only the RTCP handler
+//   touches, is behind one too. `OnFECSent` of the parameters is an `Option`.
 
 use std::fmt;
 use std::sync::mpsc::RecvTimeoutError;
@@ -113,6 +108,7 @@ use crate::sfu::buffer;
 use crate::sfu::bwe;
 use crate::sfu::ccutils;
 use crate::sfu::connectionquality;
+use crate::sfu::flexfec;
 use crate::sfu::pacer;
 use crate::sfu::packettrailer;
 use crate::sfu::rtpextension::abscapturetime as act;
@@ -238,6 +234,7 @@ pub struct DownTrackState {
     pub delta_stats_rtx_sender_snapshot_id: u32,
     pub forwarder_state: Option<livekit::RtpForwarderState>,
     pub playout_delay_controller_state: PlayoutDelayControllerState,
+    pub fec_state: flexfec::EncoderState,
 }
 
 impl fmt::Debug for DownTrackState {
@@ -258,6 +255,7 @@ impl fmt::Debug for DownTrackState {
                 "PlayoutDelayControllerState",
                 &self.playout_delay_controller_state,
             )
+            .field("FECState", &self.fec_state)
             .finish()
     }
 }
@@ -302,6 +300,7 @@ pub type ReceiverReportListener = Arc<dyn Fn(&DownTrack, &ReceiverReport) + Send
 type OnBinding = Arc<dyn Fn(Result<(), webrtc::Error>) + Send + Sync>;
 type OnStatsUpdate = Arc<dyn Fn(&DownTrack, &livekit::AnalyticsStat) + Send + Sync>;
 type RtcpWriter = Box<dyn Fn(&[Box<dyn rtcp::Packet>]) -> Result<(), webrtc::Error> + Send + Sync>;
+pub type OnFecSent = Arc<dyn Fn(usize, usize) + Send + Sync>; // func(packets int, bytes int)
 
 pub struct DownTrackParams {
     pub codecs: Vec<webrtc::RtpCodecParameters>,
@@ -324,6 +323,8 @@ pub struct DownTrackParams {
     pub disable_blank_video_frames: bool, // subscriber needs no blank key frames to flush its video decoder on close
     pub enable_start_at_desired_quality: bool,
     pub rtx_budget: RtxBudgetConfig,
+    pub enable_flex_fec: bool,
+    pub on_fec_sent: Option<OnFecSent>,
     pub listener: Weak<dyn DownTrackListener>,
 }
 
@@ -342,6 +343,12 @@ struct DownTrackBind {
     on_binding: Option<OnBinding>,
     bind_on_receiver_ready: Option<DoBind>,
     is_receiver_ready: bool,
+}
+
+// What `fecLock` guards (see downtrack_fec.rs).
+struct DownTrackFec {
+    fec_protection: flexfec::Protection,
+    fec_state: flexfec::EncoderState,
 }
 
 // What `writeBlankFrameRTP` returns: the original's channel that is closed when the writer
@@ -390,6 +397,15 @@ pub struct DownTrack {
     rtx_sequence_number: atomic::Uint64,
     rtx_budget: Option<RtxBudget>,
 
+    // fecLock and what it guards
+    fec_lock: Mutex<DownTrackFec>,
+    fec_encoder: atomic::Pointer<flexfec::Encoder>,
+    // overhead the stream allocator last reallocated for, see maybeNotifyFECOverhead
+    // (fecNotifyLock and what it guards)
+    fec_notified_overhead: Mutex<flexfec::OverheadEstimate>,
+    // loss samples for adaptive protection, accessed only from the RTCP handler
+    fec_loss: Mutex<flexfec::LossAggregator>,
+
     // receiverLock and what it guards
     receiver: RwLock<Arc<dyn TrackReceiver>>,
 
@@ -406,6 +422,10 @@ pub struct DownTrack {
 
     abs_send_time_ext_id: atomic::Int32,
     transport_wide_ext_id: atomic::Int32,
+    // negotiated transport-cc ID, which an interceptor can write even when
+    // transportWideExtID is zero; FEC protects it as zeros. Atomic because
+    // extensions can be set again while media is forwarded.
+    fec_transport_wide_ext_id: atomic::Uint32,
     dependency_descriptor_ext_id: atomic::Int32,
     playout_delay_ext_id: atomic::Int32,
     abs_capture_time_ext_id: atomic::Int32,
@@ -600,8 +620,16 @@ impl DownTrack {
                 is_red: atomic::Bool::new(false),
                 upstream_primary_pt: atomic::Uint32::new(0),
                 primary_pt: atomic::Uint32::new(0),
+                fec_lock: Mutex::new(DownTrackFec {
+                    fec_protection: flexfec::Protection::default(),
+                    fec_state: flexfec::EncoderState::default(),
+                }),
+                fec_encoder: atomic::Pointer::new(None),
+                fec_notified_overhead: Mutex::new(flexfec::OverheadEstimate::default()),
+                fec_loss: Mutex::new(flexfec::LossAggregator::default()),
                 abs_send_time_ext_id: atomic::Int32::new(0),
                 transport_wide_ext_id: atomic::Int32::new(0),
+                fec_transport_wide_ext_id: atomic::Uint32::new(0),
                 dependency_descriptor_ext_id: atomic::Int32::new(0),
                 playout_delay_ext_id: atomic::Int32::new(0),
                 abs_capture_time_ext_id: atomic::Int32::new(0),
@@ -831,6 +859,7 @@ impl DownTrack {
             );
         }
 
+        self.bind_fec(&*t, &b.negotiated_codec_parameters);
         self.write_stream.store(t.write_stream());
         if let Some(rr) = self
             .params
@@ -1021,6 +1050,7 @@ impl DownTrack {
     pub fn unbind(&self, _t: Arc<dyn webrtc::TrackLocalContext>) -> Result<(), Error> {
         let mut b = self.bind_lock.lock();
         self.set_bind_state_locked(&mut b, BindState::Unbound);
+        self.close_fec();
         Ok(())
     }
 
@@ -1163,6 +1193,7 @@ impl DownTrack {
         }
 
         let _b = self.bind_lock.lock();
+        let mut fec_transport_wide_ext_id = 0;
         for ext in &extensions {
             match ext.uri.as_str() {
                 sdp::ABS_SEND_TIME_URI => {
@@ -1199,6 +1230,7 @@ impl DownTrack {
                 }
 
                 sdp::TRANSPORT_CC_URI => {
+                    fec_transport_wide_ext_id = ext.id;
                     if sal.is_some() {
                         let current = self.transport_wide_ext_id.load();
                         if is_bwe_enabled && bwe_type == bwe::BweType::SendSide {
@@ -1226,6 +1258,8 @@ impl DownTrack {
                 _ => {}
             }
         }
+        self.fec_transport_wide_ext_id
+            .store(fec_transport_wide_ext_id as u32);
         debugw!(
             self.params.logger,
             "negotiated extension ids",
@@ -1466,6 +1500,9 @@ impl DownTrack {
         };
 
         let mut pacer_packet = pacer::Packet::new(self.write_stream());
+        pacer_packet.fec = self.get_active_fec_encoder();
+        pacer_packet.is_key_frame = ext_pkt.is_key_frame;
+        pacer_packet.fec_transport_wide_ext_id = self.fec_transport_wide_ext_id.load() as u8;
         pacer_packet.probe_cluster_id = ccutils::ProbeClusterId(self.probe_cluster_id.load());
         pacer_packet.abs_send_time_ext_id = self.abs_send_time_ext_id.load() as u8;
         pacer_packet.transport_wide_ext_id = self.transport_wide_ext_id.load() as u8;
@@ -1590,6 +1627,10 @@ impl DownTrack {
                 "rtpsn" => tp.rtp.ext_sequence_number,
                 "rtpts" => tp.rtp.ext_timestamp,
             );
+        }
+
+        if tp.is_switching || tp.is_starting || tp.is_resuming {
+            self.set_fec_measurement_layer();
         }
 
         if tp.is_switching {
@@ -1933,6 +1974,7 @@ impl DownTrack {
 
         self.set_bind_state_locked(&mut b, BindState::Unbound);
         self.receiver().delete_down_track(&self.subscriber_id());
+        self.close_fec();
 
         if let Some(rtcp_reader) = &b.rtcp_reader
             && is_ending
@@ -2011,6 +2053,7 @@ impl DownTrack {
             rtp_stats_rtx: Some(self.rtp_stats_rtx.clone()),
             delta_stats_rtx_sender_snapshot_id: self.delta_stats_rtx_sender_snapshot_id.load(),
             forwarder_state: self.forwarder.get_state(),
+            fec_state: self.get_fec_state(),
             ..Default::default()
         };
 
@@ -2045,6 +2088,7 @@ impl DownTrack {
                 .store(self.rtp_stats_rtx.ext_highest_sequence_number());
         }
         self.forwarder.seed_state(state.forwarder_state.as_ref());
+        self.seed_fec_state(state.fec_state);
     }
 
     pub fn stop_write_and_get_state(&self) -> DownTrackState {
@@ -2053,6 +2097,7 @@ impl DownTrack {
             let _b = self.bind_lock.lock();
             self.writable.store(false);
             self.write_stopped.store(true);
+            self.close_fec();
         }
 
         self.get_state()
@@ -2133,17 +2178,17 @@ impl DownTrack {
     }
 
     pub fn bandwidth_requested(&self) -> i64 {
-        let (_, brs) = self.receiver().get_layered_bitrate();
+        let (_, brs) = self.get_layered_bitrate_with_fec();
         self.forwarder.bandwidth_requested(brs)
     }
 
     pub fn distance_to_desired(&self) -> f64 {
-        let (al, brs) = self.receiver().get_layered_bitrate();
+        let (al, brs) = self.get_layered_bitrate_with_fec();
         self.forwarder.distance_to_desired(&al, brs)
     }
 
     pub fn allocate_optimal(&self, allow_overshoot: bool, hold: bool) -> VideoAllocation {
-        let (al, brs) = self.receiver().get_layered_bitrate();
+        let (al, brs) = self.get_layered_bitrate_with_fec();
         let allocation = self
             .forwarder
             .allocate_optimal(&al, brs, allow_overshoot, hold);
@@ -2157,7 +2202,7 @@ impl DownTrack {
     }
 
     pub fn provisional_allocate_prepare(&self) {
-        let (al, brs) = self.receiver().get_layered_bitrate();
+        let (al, brs) = self.get_layered_bitrate_with_fec();
         self.forwarder.provisional_allocate_prepare(&al, brs);
     }
 
@@ -2227,7 +2272,7 @@ impl DownTrack {
         available_channel_capacity: i64,
         allow_overshoot: bool,
     ) -> (VideoAllocation, bool) {
-        let (al, brs) = self.receiver().get_layered_bitrate();
+        let (al, brs) = self.get_layered_bitrate_with_fec();
         let (allocation, available) = self.forwarder.allocate_next_higher(
             available_channel_capacity,
             &al,
@@ -2244,7 +2289,7 @@ impl DownTrack {
     }
 
     pub fn get_next_higher_transition(&self, allow_overshoot: bool) -> (VideoTransition, bool) {
-        let (available_layers, brs) = self.receiver().get_layered_bitrate();
+        let (available_layers, brs) = self.get_layered_bitrate_with_fec();
         let (transition, available) = self
             .forwarder
             .get_next_higher_transition(brs, allow_overshoot);
@@ -2260,7 +2305,7 @@ impl DownTrack {
     }
 
     pub fn pause(&self) -> VideoAllocation {
-        let (al, brs) = self.receiver().get_layered_bitrate();
+        let (al, brs) = self.get_layered_bitrate_with_fec();
         let allocation = self.forwarder.pause(&al, brs);
         self.maybe_add_transition(
             allocation.bandwidth_needed,
@@ -2622,6 +2667,13 @@ impl DownTrack {
                     let (rtt, is_rtt_changed) = self.rtp_stats.update_from_receiver_report(r);
                     if is_rtt_changed {
                         rtt_to_report = rtt;
+                    }
+                    let fec_loss = self
+                        .fec_loss
+                        .lock()
+                        .update(r.last_sequence_number, r.total_lost);
+                    if let Some(fraction_lost) = fec_loss {
+                        self.on_fec_receiver_report(fraction_lost, self.rtp_stats.get_rtt());
                     }
 
                     if let Some(playout_delay) = &self.playout_delay {
@@ -3678,6 +3730,9 @@ impl connectionquality::ConnectionStatsSenderProvider for DownTrack {
     }
 }
 
+#[path = "downtrack_fec.rs"]
+mod downtrack_fec;
+
 #[cfg(test)]
 #[path = "export_test.rs"]
 mod export_test;
@@ -3697,3 +3752,7 @@ mod downtrack_restart_test;
 #[cfg(test)]
 #[path = "downtrack_blankframes_integration_test.rs"]
 mod downtrack_blankframes_integration_test;
+
+#[cfg(test)]
+#[path = "downtrack_fec_integration_test.rs"]
+mod downtrack_fec_integration_test;
