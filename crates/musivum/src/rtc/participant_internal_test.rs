@@ -3612,6 +3612,7 @@ async fn test_unlabeled_participant_messages_do_not_fill_server_join_queue() {
     // room.rs does not have yet: the case of a local source is `broadcast_data_message_for_room`
     // with a source of that ID and identity; the two relayed ones, which have no local source,
     // are not here yet.
+    #[allow(clippy::single_element_loop)]
     for (name, source_id, identity) in [("local", "publisher", "alice")] {
         let p = new_participant_for_test("joining");
         let room = Arc::new(FakeRoom::default());

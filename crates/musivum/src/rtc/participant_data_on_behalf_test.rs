@@ -11,6 +11,7 @@ use super::*;
 use crate::rtc::types::FakeLocalParticipantListener;
 use crate::testutils::fakes;
 
+#[derive(Default)]
 struct TestCase {
     name: &'static str,
     agent: bool,
@@ -20,21 +21,6 @@ struct TestCase {
     expected_on_behalf_of: &'static str,
     expected_sender: &'static str,
     expected_generated: bool,
-}
-
-impl Default for TestCase {
-    fn default() -> Self {
-        TestCase {
-            name: "",
-            agent: false,
-            hidden: false,
-            packet: livekit::DataPacket::default(),
-            expected_identity: "",
-            expected_on_behalf_of: "",
-            expected_sender: "",
-            expected_generated: false,
-        }
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
