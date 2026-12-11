@@ -1,4 +1,4 @@
-// Ported from LiveKit, cmd/server/main.go at v1.13.11.
+// Ported from LiveKit, cmd/server/main.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node.
 // - The command line is clap's where the original's is urfave/cli's: `Cli` with `Flags` (the
@@ -9,11 +9,12 @@
 // - Left out: the flags of Redis (`--redis-host`, `--redis-password`) and of Go's profiler
 //   (`--cpuprofile`, `--memprofile`), the flags `config.GenerateCLIFlags` makes for every key
 //   of the configuration (not ported in `musivum::config`), Jaeger, `prometheus.Init` (the
-//   counters of `musivum::telemetry::prometheus` need none), `rand.Seed`, and `rtc.Recover`
-//   around `main` (a panic ends the program with Rust's message). Of the subcommands,
-//   `list-nodes` (the nodes of a cluster) and `help-verbose` (the generated flags) have no
-//   counterpart; `generate-keys`, `ports` and the hidden `create-join-token` are in
-//   commands.rs.
+//   counters of `musivum::telemetry::prometheus` need none; with it the option of
+//   `node_stats.host_cpu`, livekit/livekit#5095, which `musivum::config` does not read),
+//   `rand.Seed`, and `rtc.Recover` around `main` (a panic ends the program with Rust's
+//   message). Of the subcommands, `list-nodes` (the nodes of a cluster) and `help-verbose`
+//   (the generated flags) have no counterpart; `generate-keys`, `ports` and the hidden
+//   `create-join-token` are in commands.rs.
 // - The text of `--dev` says what development mode does here: there are no Go profiling
 //   handlers.
 // - `getConfig` takes the function that sets up the log (`config.InitLoggerFromConfig` in the
@@ -22,6 +23,9 @@
 // - `startServer` starts a tokio runtime for the server after the configuration, the node
 //   and the server are made; the signals are tokio's.
 // - `getConfigString` names the file in its error, as Go's `os.ReadFile` does.
+// - Not yet here: `prometheus.InitRoomIncludedStats` (livekit/livekit#5239), with its error
+//   for an invalid `prometheus.room_exclude_regex`; it comes with
+//   `musivum::telemetry::prometheus`'s counters of included rooms.
 
 mod commands;
 

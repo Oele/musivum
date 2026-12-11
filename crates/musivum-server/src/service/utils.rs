@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/utils.go at v1.13.11.
+// Ported from LiveKit, pkg/service/utils.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; only the middleware of Go's net/http, which
 // `musivum::service::utils` leaves to the server (the rest of the file is there). A
