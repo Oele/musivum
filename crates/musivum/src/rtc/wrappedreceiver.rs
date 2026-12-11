@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/wrappedreceiver.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/wrappedreceiver.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The three receivers are made as `Arc`s. Each embeds an `sfu.TrackReceiver` upstream
@@ -27,8 +27,6 @@
 //   by those down tracks through their wrapped receiver. Down tracks that wait in a dummy
 //   receiver are held by it until the upgrade hands them on or they are deleted, as a real
 //   receiver holds its down tracks.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 1d0bae0f7
-// (livekit/livekit#5213), baf98cc56 (livekit/livekit#5218).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};

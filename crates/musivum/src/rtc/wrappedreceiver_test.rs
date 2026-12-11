@@ -1,16 +1,11 @@
-// New for musivum: upstream has no test of wrappedreceiver.go at v1.13.11. The tests from
-// `test_wrapped_receiver_bindable_codecs` on are upstream's own, from the
-// wrappedreceiver_test.go it added after v1.13.11 (copyright 2026 LiveKit, Inc., Apache
-// License 2.0), with 8eb162f10 (livekit/livekit#5117) and baf98cc56 (livekit/livekit#5218).
+// New for musivum, up to the tests that are upstream's own (from
+// `test_wrapped_receiver_bindable_codecs` to the end), whose header is at their place.
 //
-// The steps of these tests were also run against the Go original (a test laid over
-// `pkg/rtc`, with upstream's `typesfakes` and `sfufakes`), which printed a line after each
-// step. Where a test says "the original printed", the expected text is that line. The first
-// part of this file is what the four test files of this port share: the same fakes, set up
-// the same way, and the same lines, as that Go test had.
-//
-// `test_dummy_receiver_read_rtp` at the end is from the wrappedreceiver_test.go that upstream
-// has after v1.13.11, as it is since 1d0bae0f7 (livekit/livekit#5213).
+// The steps of the tests that are new were also run against the Go original (a test laid
+// over `pkg/rtc`, with upstream's `typesfakes` and `sfufakes`), which printed a line after
+// each step. Where a test says "the original printed", the expected text is that line. The
+// first part of this file is what the four test files of this port share: the same fakes, set
+// up the same way, and the same lines, as that Go test had.
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -898,52 +893,10 @@ fn dummy_receiver_and_its_red_receivers_are_freed() {
     assert_eq!(mime::MimeType::Opus, again.mime());
 }
 
-// From upstream's wrappedreceiver_test.go after v1.13.11 (1d0bae0f7, livekit/livekit#5213):
-// `TestDummyReceiverReadRTP`. The dummy receivers are made with `new`, where the original
-// makes an empty `&DummyReceiver{}`. The fake cannot give a count and an error at once
-// (`ReadRTPReturns(7, io.EOF)`): it gives the error, and the buffer it was handed is not
-// recorded.
-#[test]
-fn test_dummy_receiver_read_rtp() {
-    for red in [false, true] {
-        let identity = 42u64;
-        let d = DummyReceiver::new(
-            Arc::new(livekit::TrackInfo::default()),
-            "PA_pub",
-            opus(),
-            &[],
-        );
-        let mut receiver: Arc<dyn sfu::TrackReceiver> = d.clone();
-        let fake = Arc::new(FakeTrackReceiver::default());
-        let mut red_receiver = None;
-        if red {
-            let r = DummyRedReceiver::new(d.clone(), true);
-            receiver = r.clone();
-            red_receiver = Some(r);
-        }
-        assert!(
-            receiver.read_rtp(&mut [], 2, 6000, identity).is_err(),
-            "red {red}"
-        );
-        let fake_receiver: Arc<dyn sfu::TrackReceiver> = fake.clone();
-        if let Some(r) = &red_receiver {
-            r.red_receiver.store(fake_receiver);
-        } else {
-            assert!(d.receiver.set(fake_receiver).is_ok());
-        }
-        fake.read_rtp_returns(Err(sfu::Error::Eof));
-        let mut buf = [0u8; 20];
-        let res = receiver.read_rtp(&mut buf, 2, 6000, identity);
-        assert_eq!(Err(sfu::Error::Eof), res, "red {red}");
-        let (_, layer, esn, generation) = fake.read_rtp_args_for_call(0);
-        assert_eq!(2, layer, "red {red}");
-        assert_eq!(6000, esn, "red {red}");
-        assert_eq!(identity, generation, "red {red}");
-    }
-}
-
-// Upstream's `TestWrappedReceiverBindableCodecs`, from wrappedreceiver_test.go after
-// v1.13.11 (8eb162f10, livekit/livekit#5117), translated from Go to Rust.
+// Ported from LiveKit, pkg/rtc/wrappedreceiver_test.go at v1.14.0: the original's four tests
+// and their helpers, from here to the end of the file.
+// Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Changes: translated from Go to Rust; what differs is said at each test.
 #[test]
 fn test_wrapped_receiver_bindable_codecs() {
     let (red, opus) = (
@@ -1031,9 +984,7 @@ fn down_track_recorder() -> (Arc<FakeTrackReceiver>, DownTracksFn) {
 // Upgrade hands everything the dummy receiver collected to the real receiver, and a
 // second Upgrade changes nothing and leaves the dummy receiver usable.
 //
-// Upstream's `TestDummyReceiverUpgrade`, from wrappedreceiver_test.go after v1.13.11
-// (baf98cc56, livekit/livekit#5218), translated from Go to Rust. The goroutine that must not
-// block is a thread, waited for up to the same five seconds.
+// The goroutine that must not block is a thread, waited for up to the same five seconds.
 #[test]
 fn test_dummy_receiver_upgrade() {
     let vp8 = webrtc::RtpCodecParameters {
@@ -1116,10 +1067,8 @@ fn test_dummy_receiver_upgrade() {
 // A down track deleted while the dummy receiver is upgraded must not end up on the
 // real receiver. The race window is short, so it is run many times.
 //
-// Upstream's `TestDummyReceiverUpgradeRacingDeleteDownTrack`, from wrappedreceiver_test.go
-// after v1.13.11 (baf98cc56, livekit/livekit#5218), translated from Go to Rust. The two
-// goroutines are scoped threads that a barrier starts together with the test's own thread,
-// where the original closes a channel they wait on.
+// The two goroutines are scoped threads that a barrier starts together with the test's own
+// thread, where the original closes a channel they wait on.
 #[test]
 fn test_dummy_receiver_upgrade_racing_delete_down_track() {
     let subscriber_id = livekit::ParticipantId::from("PA_sub");
@@ -1180,4 +1129,47 @@ fn test_dummy_receiver_upgrade_racing_delete_down_track() {
 
     run("receiver", false);
     run("red", true);
+}
+
+// The dummy receivers are made with `new`, where the original makes an empty
+// `&DummyReceiver{}`. The fake cannot give a count and an error at once
+// (`ReadRTPReturns(7, io.EOF)`): it gives the error, and the buffer it was handed is not
+// recorded.
+#[test]
+fn test_dummy_receiver_read_rtp() {
+    for red in [false, true] {
+        let identity = 42u64;
+        let d = DummyReceiver::new(
+            Arc::new(livekit::TrackInfo::default()),
+            "PA_pub",
+            opus(),
+            &[],
+        );
+        let mut receiver: Arc<dyn sfu::TrackReceiver> = d.clone();
+        let fake = Arc::new(FakeTrackReceiver::default());
+        let mut red_receiver = None;
+        if red {
+            let r = DummyRedReceiver::new(d.clone(), true);
+            receiver = r.clone();
+            red_receiver = Some(r);
+        }
+        assert!(
+            receiver.read_rtp(&mut [], 2, 6000, identity).is_err(),
+            "red {red}"
+        );
+        let fake_receiver: Arc<dyn sfu::TrackReceiver> = fake.clone();
+        if let Some(r) = &red_receiver {
+            r.red_receiver.store(fake_receiver);
+        } else {
+            assert!(d.receiver.set(fake_receiver).is_ok());
+        }
+        fake.read_rtp_returns(Err(sfu::Error::Eof));
+        let mut buf = [0u8; 20];
+        let res = receiver.read_rtp(&mut buf, 2, 6000, identity);
+        assert_eq!(Err(sfu::Error::Eof), res, "red {red}");
+        let (_, layer, esn, generation) = fake.read_rtp_args_for_call(0);
+        assert_eq!(2, layer, "red {red}");
+        assert_eq!(6000, esn, "red {red}");
+        assert_eq!(identity, generation, "red {red}");
+    }
 }
