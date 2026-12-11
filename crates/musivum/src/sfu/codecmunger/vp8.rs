@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/codecmunger/vp8.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/codecmunger/vp8.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the ordered maps of the original
 // (github.com/elliotchance/orderedmap/v3) are the `OrderedMap` of `orderedmap.rs`, whose
@@ -6,8 +6,7 @@
 // the type of the other munger through `as_any`; the methods of the interface are in the
 // block that implements the trait; with an error `update_and_get` returns no sizes and no
 // header; the size of a header is unsigned (`codec::Vp8`'s `header_size`), so the size of
-// the munged header is added up signed and converted. Has upstream's fixes after v1.13.11:
-// 042900449 (livekit/livekit#5335).
+// the munged header is added up signed and converted.
 
 use std::any::Any;
 

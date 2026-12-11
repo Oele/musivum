@@ -1,8 +1,7 @@
-// Ported from LiveKit, pkg/sfu/codecmunger/vp8_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/codecmunger/vp8_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; where the original checks that the two sizes are 0
-// next to an error, the error is all there is to check: a `Result` has no sizes then. Has
-// upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// next to an error, the error is all there is to check: a `Result` has no sizes then.
 
 use super::*;
 use crate::protocol::logger;
