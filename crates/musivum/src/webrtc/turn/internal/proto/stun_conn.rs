@@ -60,9 +60,8 @@ pub(crate) fn consume_single_turn_frame(b: &[u8]) -> Result<usize, Error> {
     // uint16 arithmetic and wraps to 0, making ReadFrom report a zero-size
     // frame with a nil error without consuming any buffered data. The caller's
     // read loop then spins forever.
-    let datagram_size: u32;
-    if is_stun_message(b) {
-        datagram_size = u32::from(u16::from_be_bytes([b[2], b[3]])) + STUN_HEADER_SIZE;
+    let datagram_size: u32 = if is_stun_message(b) {
+        u32::from(u16::from_be_bytes([b[2], b[3]])) + STUN_HEADER_SIZE
     } else if ChannelNumber(u16::from_be_bytes([b[0], b[1]])).valid() {
         let data_len = u32::from(u16::from_be_bytes([
             b[CHANNEL_DATA_NUMBER_SIZE],
@@ -70,12 +69,12 @@ pub(crate) fn consume_single_turn_frame(b: &[u8]) -> Result<usize, Error> {
         ]));
         // Round up to the nearest multiple of the 4-byte padding.
         let padded_data_len = (data_len + CHANNEL_DATA_PADDING - 1) & !(CHANNEL_DATA_PADDING - 1);
-        datagram_size = padded_data_len + CHANNEL_DATA_HEADER_SIZE;
+        padded_data_len + CHANNEL_DATA_HEADER_SIZE
     } else if b.len() < STUN_HEADER_SIZE as usize {
         return Err(Error::IncompleteTurnFrame);
     } else {
         return Err(Error::InvalidTurnFrame);
-    }
+    };
 
     if (b.len() as u64) < u64::from(datagram_size) {
         return Err(Error::IncompleteTurnFrame);
