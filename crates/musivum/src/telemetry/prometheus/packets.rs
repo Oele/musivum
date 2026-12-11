@@ -1,9 +1,11 @@
-// Ported from LiveKit, pkg/telemetry/prometheus/packets.go at v1.13.11.
+// Ported from LiveKit, pkg/telemetry/prometheus/packets.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Only the functions that ported code calls are here,
 // more are added as they are needed. The collectors are musivum's own (see the module's
 // description) and are statics, so there is no `initPacketStats` to call first; the constant
-// labels `node_id` and `node_type` are left to whoever serves the metrics.
+// labels `node_id` and `node_type` are left to whoever serves the metrics. Downstream FlexFEC
+// (livekit/livekit#5195) is not taken yet: the FEC counters with fixed labels and
+// `RecordFECDownstream`, with their test in `packets_test.go`, are not here.
 
 use super::{Counter, Gauge, Histogram, MetricFamily, MetricVec};
 use crate::go::atomic;
@@ -28,10 +30,19 @@ impl Direction {
 
 // read by the node's statistics upstream (`node.go`)
 pub(super) static FORWARD_LATENCY: atomic::Uint32 = atomic::Uint32::new(0);
+pub(super) static FORWARD_PROCESSING_PER_WRITE: atomic::Uint32 = atomic::Uint32::new(0);
 
 pub static PROM_KEY_FRAME_TOTAL: MetricVec<Counter, 1> =
     MetricVec::new(["direction"], Counter::new);
 pub static PROM_FORWARD_LATENCY: Gauge = Gauge::new();
+pub static PROM_FORWARD_PROCESSING_PER_WRITE: Gauge = Gauge::new();
+pub static PROM_FORWARD_PROCESSING_PER_WRITE_HIST: Histogram<17> = Histogram::new(
+    // fine below 20us, where this sits, so quantiles resolve to about a microsecond
+    [
+        500.0, 1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 8000.0, 10000.0, 12000.0, 15000.0,
+        20000.0, 30000.0, 50000.0, 100000.0, 250000.0, 1000000.0,
+    ],
+);
 pub static PROM_FORWARD_LATENCY_HIST: Histogram<10> = Histogram::new(
     // 50us, 100us, 250us, 500us, 1ms, 2ms, 3ms, 5ms, 10ms, 20ms
     [
@@ -122,6 +133,16 @@ pub(super) fn collect(families: &mut Vec<MetricFamily>) {
         "livekit_forward_latency",
         "",
         &PROM_FORWARD_LATENCY,
+    ));
+    families.push(MetricFamily::of(
+        "livekit_forward_processing_per_write",
+        "Mean forwarding work per write to a subscriber, in ns: (end of fan-out - dequeue) / writes.",
+        &PROM_FORWARD_PROCESSING_PER_WRITE,
+    ));
+    families.push(MetricFamily::of(
+        "livekit_forward_processing_per_write_ns",
+        "Forwarding work per write to a subscriber of each forwarded packet, in ns: (end of fan-out - dequeue) / writes.",
+        &PROM_FORWARD_PROCESSING_PER_WRITE_HIST,
     ));
     families.push(MetricFamily::of(
         "livekit_forward_latency_ns",
@@ -243,6 +264,15 @@ pub fn record_forward_latency_sample(forward_latency: i64) {
 pub fn record_forward_latency(p90: u32) {
     FORWARD_LATENCY.store(p90);
     PROM_FORWARD_LATENCY.set(p90 as f64);
+}
+
+pub fn record_forward_processing_per_write(mean: u32) {
+    FORWARD_PROCESSING_PER_WRITE.store(mean);
+    PROM_FORWARD_PROCESSING_PER_WRITE.set(mean as f64);
+}
+
+pub fn record_forward_processing_per_write_sample(processing_ns: i64) {
+    PROM_FORWARD_PROCESSING_PER_WRITE_HIST.observe(processing_ns as f64);
 }
 
 pub fn increment_key_frames(direction: Direction) {
@@ -614,6 +644,29 @@ mod tests {
             std::thread::yield_now();
         }
         panic!("the recorded forward latency was never read back");
+    }
+
+    // Upstream's test of packets_test.go at v1.14.0 (livekit/livekit#5072). Other tests record
+    // forwarding of their own meanwhile, so the gauge is tried until this one was the last.
+    #[test]
+    fn test_forward_processing_per_write_metrics() {
+        let before = PROM_FORWARD_PROCESSING_PER_WRITE_HIST.snapshot();
+        record_forward_processing_per_write_sample(3_500);
+        record_forward_processing_per_write_sample(4_500);
+        let after = PROM_FORWARD_PROCESSING_PER_WRITE_HIST.snapshot();
+        assert!(after.count >= before.count + 2);
+        assert!(after.sum >= before.sum + 8_000.0);
+        // 3500 and 4500: above 3000, not above 5000
+        assert!(after.le(5000.0) - after.le(3000.0) >= before.le(5000.0) - before.le(3000.0) + 2);
+
+        for _ in 0..1000 {
+            record_forward_processing_per_write(4_000);
+            if FORWARD_PROCESSING_PER_WRITE.load() == 4_000 {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("the recorded processing per write was never read back");
     }
 
     #[test]

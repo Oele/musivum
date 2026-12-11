@@ -1,5 +1,5 @@
 // Ported from LiveKit, pkg/telemetry/prometheus/node.go, with `getLoadAvg` of
-// node_nonwindows.go and `getTCStats` of node_nonlinux.go, at v1.13.11.
+// node_nonwindows.go and `getTCStats` of node_nonlinux.go, at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Only the functions that ported code calls are here,
 // more are added as they are needed. The collectors are musivum's own (see the module's
@@ -7,7 +7,8 @@
 // labels `node_id` and `node_type` are left to whoever serves the metrics.
 // - `GetNodeStats` reads the counters of `rooms.rs` and `packets.rs`. `cpuStats` and
 //   `memoryStats`, which `Init` makes upstream, are made by its first call, which returns
-//   their error as `Init` does.
+//   their error as `Init` does. The CPU statistics options that `Init` takes since
+//   livekit/livekit#5095 (`node_stats.host_cpu`) are not here, as there is no `Init`.
 // - `getTCStats` gives 0 on every system: on Linux the original asks the kernel's traffic
 //   control over netlink, which needs a dependency (go-tc upstream); so the system's packets
 //   and drops, and the gauge `promSysPacketGauge` of them, are not here.
@@ -144,6 +145,7 @@ pub fn get_node_stats(
         participant_rtc_canceled: packets::PARTICIPANT_RTC_CANCELED.load(),
         participant_rtc_active: packets::PARTICIPANT_RTC_ACTIVE.load(),
         forward_latency: packets::FORWARD_LATENCY.load(),
+        forward_processing_per_write: packets::FORWARD_PROCESSING_PER_WRITE.load(),
         num_cpus: cpu_stats.num_cpu() as u32, // this will round down to the nearest integer
         cpu_load: cpu_stats.get_cpu_load() as f32,
         memory_total: mem_total,

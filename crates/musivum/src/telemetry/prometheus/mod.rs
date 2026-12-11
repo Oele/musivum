@@ -97,6 +97,8 @@ mod tests {
                 "livekit_node_twirp_request_latency_ms",
                 "livekit_keyframe_total",
                 "livekit_forward_latency",
+                "livekit_forward_processing_per_write",
+                "livekit_forward_processing_per_write_ns",
                 "livekit_forward_latency_ns",
                 "livekit_rtx_capped_total",
                 "livekit_fec_total",
@@ -141,7 +143,7 @@ mod tests {
         );
         assert_eq!(families[3].label_names, ["direction"]);
 
-        let histogram = &families[5];
+        let histogram = &families[7];
         assert!(histogram.label_names.is_empty());
         assert_eq!(histogram.samples.len(), 1);
         let Value::Histogram(snapshot) = &histogram.samples[0].value else {
