@@ -1,21 +1,24 @@
-// Ported from LiveKit, pkg/rtc/room.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/room.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - Left out, because musivum has no agents, no egress and not LiveKit's observability:
 //   `AgentStore`, `agentDispatch`, `agentJob`, `ErrJobShutdownTimeout`, the methods
 //   `GetAgentDispatches`, `AddAgentDispatch`, `DeleteAgentDispatch`, `launchRoomAgents`,
 //   `launchTargetAgents`, `handleNewJobs`, `createAgentDispatch`,
-//   `createAgentDispatchFromRoomDispatch` and `createAgentDispatchesFromRoomAgent`, the
-//   fields that serve them (`agentDispatches`, `agentClient`, `agentStore`,
-//   `agentParticpants`, `egressLauncher`, `hasPublished`, `launchedTrackEgresses`) and what
-//   reports to the participant's session reporter (`GetReporter().Tx`, `ReporterType`). A
-//   comment stands at the first place of each kind where the room calls into them. psrpc
-//   and `protocol/rpc` are used by room.go only there: for the agents' errors
-//   (`ErrJobShutdownTimeout`, the "dispatch ID not found" of `DeleteAgentDispatch`) and the
-//   reasons of `TerminateJob`, the RPC between the server and the agent workers, so nothing
-//   of them is here. The RPC between participants (`RpcRequest`, `RpcAck`, `RpcResponse`) is
-//   a kind of data packet and goes through `onDataMessage` and `BroadcastDataPacketForRoom`
-//   like any other: that is ported.
+//   `oldestFinishedAgentDispatchLocked`, `isAgentDispatchFinishedLocked`,
+//   `isAgentJobEndedLocked`, `createAgentDispatchFromRoomDispatch` and
+//   `createAgentDispatchesFromRoomAgent`, the fields that serve them (`agentDispatches`,
+//   `agentDispatchMu`, `agentClient`, `agentStore`, `agentParticpants`, `egressLauncher`,
+//   `hasPublished`, `launchedParticipantEgress`, `launchedTrackEgresses`, and
+//   `limitConfig`, which bounds the agents' dispatches only), the launch of auto egress
+//   (`StartAutoEgress`) and what reports to the participant's session reporter
+//   (`GetReporter().Tx`, `ReporterType`). A comment stands at the first place of each kind
+//   where the room calls into them. psrpc and `protocol/rpc` are used by room.go only
+//   there: for the agents' errors (`ErrJobShutdownTimeout`, the "dispatch ID not found" of
+//   `DeleteAgentDispatch`) and the reasons of `TerminateJob`, the RPC between the server
+//   and the agent workers, so nothing of them is here. The RPC between participants
+//   (`RpcRequest`, `RpcAck`, `RpcResponse`) is a kind of data packet and goes through
+//   `onDataMessage` and `BroadcastDataPacketForRoom` like any other: that is ported.
 // - `NewRoom` is `Room::new` and gives an `Arc`; the room keeps a `Weak` of itself for its
 //   tasks, timers and listeners. What `lock` guards (`protoRoom`, the participants with
 //   their options and request sources, `trailer`) is in an inner struct. The name and the
@@ -37,12 +40,10 @@
 // - `GetConnectionQuality` cannot give nil here (`types::LocalParticipant` returns the info
 //   itself), so the two checks for nil always pass.
 // - A data packet that a participant sends is handed to the listener by reference: the room
-//   caches it as it came and then broadcasts a copy, which `BroadcastDataPacketForRoom`
-//   changes where the original changes the caller's packet. The caller only reads its metrics
-//   afterwards, which that function does not touch. `proto.Marshal` cannot fail here
-//   (prost's encoding does not), so its error branches have no counterpart.
-//   `BroadcastDataMessageForRoom` takes a source that is not optional: upstream checks it for
-//   nil and then dereferences it anyway.
+//   normalizes a copy, caches it and broadcasts it, where the original changes the caller's
+//   packet. The caller only reads its metrics afterwards, which none of that touches.
+//   `proto.Marshal` cannot fail here (prost's encoding does not), so its error branches have
+//   no counterpart.
 // - A request source may be nil (upstream's tests pass nil): the map holds an `Option`, and
 //   `ReplaceParticipantRequestSource` closes the old one only if there is one, where Go would
 //   call `Close` on nil.
@@ -56,12 +57,16 @@
 //   references (`&dyn Trait`, `Option<&dyn Trait>` where nil is passed).
 // - The workers end at the first chance once the room is closed or gone. New: a room that
 //   is dropped without having been closed cancels `closed` too, so its workers end.
-// - Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148), ae96b6b8a
-// (livekit/livekit#5175), 042900449 (livekit/livekit#5335). Of 042900449, not here: what it
-// changes of the agents' dispatches (`agentDispatchMu`, `hasPendingJobs`, the store in
-// `DeleteAgentDispatch`, the bound of `createAgentDispatch` with
-// `oldestFinishedAgentDispatchLocked`, `isAgentDispatchFinishedLocked` and
-// `isAgentJobEndedLocked`), for which alone the room keeps `limitConfig`.
+// - Not here yet, as `types::LocalParticipant` does not have what they call: in
+//   `ResumeParticipant`, `HandleClientReconnect` and the ICE configuration and servers it
+//   resolves after it (`resolveICE`, livekit/livekit#5268), and the client's last pong time
+//   handed on to `HandleReconnectAndSendResponse` (`lastPongTimestamp`, #5291), so its two
+//   parameters are still the ICE configuration and servers; in `onSimulateScenario`,
+//   `SimulateICEFallback` for `SwitchCandidateProtocol` (#5270), which is still an
+//   `ICERestart`; and in `BroadcastDataPacketForRoom` and `BroadcastMetricsForRoom`, the
+//   receiver's `CanReceiveDataPacket` (#5285), with a comment at its place. Nor yet:
+//   downstream FlexFEC (#5195), which is ported across the package in a step of its own:
+//   `WithFlexFEC` of the buffer factory in `NewRoom`.
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -1436,6 +1441,10 @@ impl Room {
         kind: livekit::data_packet::Kind,
         dp: &livekit::DataPacket,
     ) {
+        // a copy, which this and the broadcast change: see the header
+        let mut dp = dp.clone();
+        // Before caching, so a joiner's replay gets the packet that live receivers get.
+        normalize_data_packet(kind, &mut dp);
         if let Some(source) = &source
             && kind == livekit::data_packet::Kind::Reliable
             && dp.sequence > 0
@@ -1459,13 +1468,11 @@ impl Room {
                 size,
             );
         }
-        // a copy, which the broadcast changes: see the header
-        let mut dp = dp.clone();
         broadcast_data_packet_for_room(self, source.as_deref(), kind, &mut dp, &self.logger);
     }
 
     fn on_data_message_unlabeled(&self, source: Arc<dyn types::LocalParticipant>, data: &[u8]) {
-        broadcast_data_message_for_room(self, &*source, data, &self.logger);
+        broadcast_data_message_for_room(self, Some(&*source), data, &self.logger);
     }
 
     fn on_metrics(&self, source: Arc<dyn types::Participant>, dp: &livekit::DataPacket) {
@@ -2688,6 +2695,23 @@ impl types::ParticipantTelemetryListener for ParticipantTelemetryListener {
 
 // ------------------------------------------------------------
 
+fn normalize_data_packet(kind: livekit::data_packet::Kind, dp: &mut livekit::DataPacket) {
+    dp.kind = kind as i32; // backward compatibility
+    let Some(livekit::data_packet::Value::User(u)) = &mut dp.value else {
+        return;
+    };
+    if dp.destination_identities.is_empty() {
+        dp.destination_identities = u.destination_identities.clone();
+    } else {
+        u.destination_identities = dp.destination_identities.clone();
+    }
+    if !dp.participant_identity.is_empty() {
+        u.participant_identity = dp.participant_identity.clone();
+    } else {
+        dp.participant_identity = u.participant_identity.clone();
+    }
+}
+
 pub fn broadcast_data_packet_for_room(
     r: &dyn types::Room,
     source: Option<&dyn types::LocalParticipant>,
@@ -2695,26 +2719,16 @@ pub fn broadcast_data_packet_for_room(
     dp: &mut livekit::DataPacket,
     logger: &Logger,
 ) {
-    dp.kind = kind as i32; // backward compatibility
+    normalize_data_packet(kind, dp);
     let dest = match &dp.value {
         Some(livekit::data_packet::Value::User(u)) => u.destination_sids.clone(),
         _ => Vec::new(),
     };
-    if let Some(livekit::data_packet::Value::User(u)) = &mut dp.value {
-        if r.is_data_message_user_packet_duplicate(u) {
-            infow!(logger, "dropping duplicate data message", "nonce" => u.nonce);
-            return;
-        }
-        if dp.destination_identities.is_empty() {
-            dp.destination_identities = u.destination_identities.clone();
-        } else {
-            u.destination_identities = dp.destination_identities.clone();
-        }
-        if !dp.participant_identity.is_empty() {
-            u.participant_identity = dp.participant_identity.clone();
-        } else {
-            dp.participant_identity = u.participant_identity.clone();
-        }
+    if let Some(livekit::data_packet::Value::User(u)) = &dp.value
+        && r.is_data_message_user_packet_duplicate(u)
+    {
+        infow!(logger, "dropping duplicate data message", "nonce" => u.nonce);
+        return;
     }
     let dest_identities = &dp.destination_identities;
 
@@ -2741,6 +2755,7 @@ pub fn broadcast_data_packet_for_room(
         {
             continue;
         }
+        // Not here yet: `if !op.CanReceiveDataPacket(dp) { continue }`, see the header.
         if dp_data.is_none() {
             // `proto.Marshal` cannot fail here: no "failed to marshal data packet"
             dp_data = Some(dp.encode_to_vec());
@@ -2762,7 +2777,27 @@ pub fn broadcast_data_packet_for_room(
 
 pub fn broadcast_data_message_for_room(
     r: &dyn types::Room,
-    source: &dyn types::LocalParticipant,
+    source: Option<&dyn types::LocalParticipant>,
+    data: &[u8],
+    logger: &Logger,
+) {
+    // source is nil for data relayed from a remote node
+    let mut source_id = livekit::ParticipantId::default();
+    let mut source_identity = livekit::ParticipantIdentity::default();
+    if let Some(source) = source {
+        source_id = source.id();
+        source_identity = source.identity();
+    }
+
+    broadcast_data_message_for_room_from(r, &source_id, &source_identity, data, logger);
+}
+
+// BroadcastDataMessageForRoomFrom sends an unlabeled data message to every local participant, stamping
+// sourceIdentity as the sender and skipping the local participant with sourceID, if there is one.
+pub fn broadcast_data_message_for_room_from(
+    r: &dyn types::Room,
+    source_id: &livekit::ParticipantId,
+    source_identity: &livekit::ParticipantIdentity,
     data: &[u8],
     _logger: &Logger,
 ) {
@@ -2771,11 +2806,11 @@ pub fn broadcast_data_message_for_room(
         DATA_FORWARD_LOAD_BALANCE_THRESHOLD,
         1,
         |op| {
-            if op.id() == source.id() {
+            if !source_id.as_str().is_empty() && op.id() == *source_id {
                 return;
             }
 
-            let _ = op.send_data_message_unlabeled(data, false, &source.identity());
+            let _ = op.send_data_message_unlabeled(data, false, source_identity);
         },
     );
 }
@@ -2792,6 +2827,7 @@ pub fn broadcast_metrics_for_room(
             DATA_FORWARD_LOAD_BALANCE_THRESHOLD,
             1,
             |op| {
+                // Not here yet: `if !op.CanReceiveDataPacket(dp) { return }`, see the header.
                 // echoing back to sender too
                 let _ = op.handle_metrics(&source.id(), metrics);
             },

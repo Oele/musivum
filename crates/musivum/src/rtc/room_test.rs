@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/room_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/room_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The two `init()` have no counterpart: the counters of
 // `telemetry::prometheus` need no `Init`, the logger no configuration, and
@@ -10,15 +10,16 @@
 // the room when it is dropped (`TestRoom`). `WebRTCConfig{}` is a configuration of the node
 // with the receiver's sizes zero, as in the original, made once. A `t.Run` is a block that
 // names its subtest in the messages of its assertions; a table is a loop.
-// Of 042900449: `require.Empty(t, manager.tracks)` of `TestClosedTrackNotRegistered` asks
-// the manager for the one track's info, as the map is private to its module.
-// Has upstream's fixes after v1.13.11: 6087e6bef (livekit/livekit#5148), ae96b6b8a
-// (livekit/livekit#5175), 042900449 (livekit/livekit#5335). Of 042900449, the move of
-// `prometheus.Init` after the logger's in `init()` has nothing to move here, and
-// `TestDeletedDispatchLeavesPersistentStore` and `TestAgentDispatchCountBound`, of the
-// agents' dispatches, are not here. `TestJoinWatchdogRegistersCloseCleanup` records the callback
-// with a stub installed before the participant joins, as the fake does not keep the callbacks
-// it is handed; and its participant is one that joins, not one of the room's from the start.
+// `newRoomWithParticipants` gives the room no `config.DefaultConfig.Limit`, which the room has
+// no use for here (see room.rs). `require.Empty(t, manager.tracks)` of
+// `TestClosedTrackNotRegistered` asks the manager for the one track's info, as the map is
+// private to its module. `TestJoinWatchdogRegistersCloseCleanup` records the callback with a
+// stub installed before the participant joins, as the fake does not keep the callbacks it is
+// handed; and its participant is one that joins, not one of the room's from the start. The
+// tests of the agents' dispatches and of egress, and three that need what the participant
+// does not have yet, are not here: a comment says so at their place. Not ported either,
+// as musivum has no agents and no egress: room_agent_test.go and room_dispatch_test.go, which
+// test the agents' dispatches of the room, and egress_test.go, which tests egress.go.
 
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -1081,6 +1082,72 @@ async fn test_data_channel() {
     }
 
     {
+        let name = "unlabeled broadcast without source";
+        let rm = new_room_with_participants(TestRoomOpts {
+            num: 2,
+            ..Default::default()
+        });
+
+        broadcast_data_message_for_room(&**rm, None, b"relayed", &rm.logger);
+
+        for op in &rm.get_participants() {
+            let fp = downcast(op);
+            assert_eq!(1, fp.send_data_message_unlabeled_call_count(), "{name}");
+            let (got, _, sender) = fp.send_data_message_unlabeled_args_for_call(0);
+            assert_eq!(b"relayed".to_vec(), got, "{name}");
+            assert!(sender.as_str().is_empty(), "{name}");
+        }
+    }
+
+    {
+        let name = "unlabeled broadcast from a remote identity";
+        let rm = new_room_with_participants(TestRoomOpts {
+            num: 2,
+            ..Default::default()
+        });
+
+        broadcast_data_message_for_room_from(
+            &**rm,
+            &"".into(),
+            &"remote".into(),
+            b"relayed",
+            &rm.logger,
+        );
+
+        for op in &rm.get_participants() {
+            let fp = downcast(op);
+            assert_eq!(1, fp.send_data_message_unlabeled_call_count(), "{name}");
+            let (got, _, sender) = fp.send_data_message_unlabeled_args_for_call(0);
+            assert_eq!(b"relayed".to_vec(), got, "{name}");
+            assert_eq!(
+                livekit::ParticipantIdentity::from("remote"),
+                sender,
+                "{name}"
+            );
+        }
+    }
+
+    {
+        let name = "unlabeled broadcast from a local id skips the source";
+        let rm = new_room_with_participants(TestRoomOpts {
+            num: 2,
+            ..Default::default()
+        });
+
+        let participants = rm.get_participants();
+        let p = downcast(&participants[0]);
+        broadcast_data_message_for_room_from(&**rm, &p.id(), &p.identity(), b"local", &rm.logger);
+
+        assert_eq!(0, p.send_data_message_unlabeled_call_count(), "{name}");
+        for op in &participants[1..] {
+            let fp = downcast(op);
+            assert_eq!(1, fp.send_data_message_unlabeled_call_count(), "{name}");
+            let (_, _, sender) = fp.send_data_message_unlabeled_args_for_call(0);
+            assert_eq!(p.identity(), sender, "{name}");
+        }
+    }
+
+    {
         let name = "publishing disallowed";
         let rm = new_room_with_participants(TestRoomOpts {
             num: 2,
@@ -1110,6 +1177,42 @@ async fn test_data_channel() {
             assert_eq!(0, fp.send_data_message_call_count(), "{name}");
         }
     }
+}
+
+// Not here yet: `TestBroadcastSkipsParticipantsTheReceiveFilterDenies`, which needs
+// `CanReceiveDataPacket` of the participant (see the header of room.rs).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_joining_replay_caches_the_packet_live_receivers_get() {
+    let rm = new_room_with_participants(TestRoomOpts {
+        num: 2,
+        ..Default::default()
+    });
+    let sender = downcast(&rm.get_participant(&"p0".into()).unwrap());
+    rm.on_data_message(
+        Some(sender.clone()),
+        livekit::data_packet::Kind::Reliable,
+        &livekit::DataPacket {
+            sequence: 1,
+            value: Some(livekit::data_packet::Value::User(livekit::UserPacket {
+                participant_identity: "p0".to_string(),
+                destination_identities: vec!["p1".to_string()],
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+    );
+
+    let cached = rm.get_cached_reliable_data_message(&HashMap::from([(sender.id(), 0)]));
+    assert_eq!(1, cached.len());
+    assert_eq!(
+        vec![livekit::ParticipantIdentity::from("p1")],
+        cached[0].dest_identities
+    );
+    let dp = livekit::DataPacket::decode(&cached[0].data[..]).unwrap();
+    assert_eq!(livekit::data_packet::Kind::Reliable, dp.kind());
+    assert_eq!("p0", dp.participant_identity);
+    assert_eq!(vec!["p1".to_string()], dp.destination_identities);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1418,6 +1521,45 @@ async fn test_sync_state_while_track_moves_to_published() {
     );
 }
 
+// Not here: `TestParticipantEgressGuardOnRemove`, as musivum has no egress. Not here yet, as
+// `types::LocalParticipant` does not have what they need (see the header of room.rs):
+// `TestSimulateSwitchCandidateProtocolKeepsConfig` (livekit/livekit#5270) and
+// `TestResumeUsesFallbackLearnedOnReconnect` (#5268), which also sets up the participant's
+// transport manager.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_simulated_speaker_update_bound() {
+    use livekit::simulate_scenario::Scenario;
+
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        ..Default::default()
+    });
+    let p = room.get_participants()[0].clone();
+    let pending = || room.simulation_lock.lock().simulated_speaker_updates.len();
+    let speaker_update = |seconds| livekit::SimulateScenario {
+        scenario: Some(Scenario::SpeakerUpdate(seconds)),
+    };
+
+    assert!(
+        room.on_simulate_scenario(p.clone(), &speaker_update(2147483647))
+            .is_err()
+    );
+    for _ in 0..100 {
+        assert_eq!(
+            Ok(()),
+            room.on_simulate_scenario(p.clone(), &speaker_update(1))
+        );
+    }
+    assert_eq!(1, pending());
+    eventually_async(
+        || pending() == 0,
+        StdDuration::from_secs(3),
+        StdDuration::from_millis(50),
+    )
+    .await;
+}
+
 #[test]
 fn test_closed_track_not_registered() {
     use crate::rtc::types::MediaTrack as _;
@@ -1430,157 +1572,6 @@ fn test_closed_track_not_registered() {
     track.is_open_returns_on_call(2, false);
     manager.add_track(track.clone(), &"publisher".into(), &"pubID".into());
     assert!(manager.get_track_info(&track.id()).is_none());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_unknown_tracks_do_not_create_room_notifiers() {
-    let room = new_room_with_participants(TestRoomOpts::default());
-    let sub: Arc<dyn types::LocalParticipant> = new_mock_participant(
-        "sub".into(),
-        types::ProtocolVersion(types::CURRENT_PROTOCOL),
-        false,
-        false,
-        room.local_participant_listener(),
-    );
-    for i in 0..1000 {
-        let id = livekit::TrackId::from(format!("unknown-{i}"));
-        assert!(
-            room.resolve_media_track_for_subscriber(sub.clone(), &id)
-                .track_changed_notifier
-                .is_none()
-        );
-        assert!(
-            room.resolve_data_track_for_subscriber(sub.clone(), &id)
-                .track_changed_notifier
-                .is_none()
-        );
-        assert!(
-            room.track_manager
-                .changed_notifier
-                .get_notifier(id.as_str())
-                .is_none()
-        );
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_replaced_participant_state_is_ignored() {
-    let room = new_room_with_participants(TestRoomOpts {
-        num: 1,
-        ..Default::default()
-    });
-    let changed: Arc<Mutex<Vec<Arc<dyn types::Participant>>>> = Arc::default();
-    room.on_participant_changed({
-        let changed = changed.clone();
-        move |p| changed.lock().push(p)
-    });
-
-    // replaced session of p0
-    let stale = new_mock_participant(
-        "p0".into(),
-        types::ProtocolVersion(types::CURRENT_PROTOCOL),
-        false,
-        false,
-        room.local_participant_listener(),
-    );
-    stale.state_returns(livekit::participant_info::State::Active);
-    room.on_state_change(stale);
-    assert!(changed.lock().is_empty());
-
-    // removed session still reports DISCONNECTED
-    let removed = new_mock_participant(
-        "p1".into(),
-        types::ProtocolVersion(types::CURRENT_PROTOCOL),
-        false,
-        false,
-        room.local_participant_listener(),
-    );
-    removed.state_returns(livekit::participant_info::State::Disconnected);
-    room.on_state_change(removed.clone());
-    let changed = changed.lock();
-    assert_eq!(1, changed.len());
-    assert!(same(&changed[0], &removed));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_hidden_participant_data_blob_lookup() {
-    let room = new_room_with_participants(TestRoomOpts {
-        num: 1,
-        num_hidden: 1,
-        ..Default::default()
-    });
-    let visible = downcast(&room.get_participant(&"p0".into()).unwrap());
-    let hidden = downcast(&room.get_participant(&"p1".into()).unwrap());
-    room.on_get_data_blob(
-        visible.clone(),
-        &livekit::GetDataBlobRequest {
-            participant_identity: "p1".to_string(),
-            ..Default::default()
-        },
-    );
-    let (_, publisher) = visible.process_get_data_blob_request_args_for_call(0);
-    assert!(publisher.is_none());
-    room.on_get_data_blob(
-        hidden.clone(),
-        &livekit::GetDataBlobRequest {
-            participant_identity: "p1".to_string(),
-            ..Default::default()
-        },
-    );
-    let (_, publisher) = hidden.process_get_data_blob_request_args_for_call(0);
-    assert!(same(&publisher.unwrap(), &hidden));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_hidden_participant_counts() {
-    let room = new_room_with_participants(TestRoomOpts {
-        num: 1,
-        num_hidden: 1,
-        ..Default::default()
-    });
-    let visible = downcast(&room.get_participant(&"p0".into()).unwrap());
-    let hidden = downcast(&room.get_participant(&"p1".into()).unwrap());
-    visible.is_publisher_returns(true);
-    hidden.is_publisher_returns(true);
-    let info = room.update_proto();
-    assert_eq!(1, info.num_participants);
-    assert_eq!(1, info.num_publishers);
-}
-
-#[test]
-fn test_track_published_subscribes_without_room_lock() {
-    let room = new_room_with_participants(TestRoomOpts {
-        num: 2,
-        ..Default::default()
-    });
-    let ps = room.get_participants();
-    let publisher = ps[0].clone();
-    let subscriber = downcast(&ps[1]);
-    subscriber.subscribe_to_track_calls({
-        let room = Arc::downgrade(&room.0);
-        move |_, _| {
-            let room = room.upgrade().unwrap();
-            let r = room.lock.write();
-            assert!(!r.participants.is_empty());
-            drop(r);
-        }
-    });
-    let track = new_mock_track(livekit::TrackType::Audio, "mic");
-    track.is_open_returns(true);
-    let (done_tx, done) = std::sync::mpsc::channel();
-    std::thread::spawn({
-        let room = room.0.clone();
-        move || {
-            room.on_track_published(publisher, track);
-            let _ = done_tx.send(());
-        }
-    });
-    if done.recv_timeout(StdDuration::from_secs(1)).is_err() {
-        // the stuck call holds the room's lock, which closing the room would wait for
-        std::mem::forget(room);
-        panic!("subscription called while holding room lock");
-    }
-    assert_eq!(1, subscriber.subscribe_to_track_call_count());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1624,6 +1615,195 @@ async fn test_publisher_updates_throttled() {
         },
     );
     assert_eq!(base + 3, sub.send_participant_update_call_count());
+}
+
+// Not here: `recordingDispatchDeletionStore` and `TestDeletedDispatchLeavesPersistentStore`,
+// as musivum has no agents.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_replaced_participant_state_is_ignored() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        ..Default::default()
+    });
+    let changed: Arc<Mutex<Vec<Arc<dyn types::Participant>>>> = Arc::default();
+    room.on_participant_changed({
+        let changed = changed.clone();
+        move |p| changed.lock().push(p)
+    });
+
+    // replaced session of p0
+    let stale = new_mock_participant(
+        "p0".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    stale.state_returns(livekit::participant_info::State::Active);
+    room.on_state_change(stale);
+    assert!(changed.lock().is_empty());
+
+    // removed session still reports DISCONNECTED
+    let removed = new_mock_participant(
+        "p1".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    removed.state_returns(livekit::participant_info::State::Disconnected);
+    room.on_state_change(removed.clone());
+    let changed = changed.lock();
+    assert_eq!(1, changed.len());
+    assert!(same(&changed[0], &removed));
+}
+
+// Not here: `TestAgentDispatchCountBound`, as musivum has no agents.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_hidden_participant_counts() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        num_hidden: 1,
+        ..Default::default()
+    });
+    let visible = downcast(&room.get_participant(&"p0".into()).unwrap());
+    let hidden = downcast(&room.get_participant(&"p1".into()).unwrap());
+    visible.is_publisher_returns(true);
+    hidden.is_publisher_returns(true);
+    let info = room.update_proto();
+    assert_eq!(1, info.num_participants);
+    assert_eq!(1, info.num_publishers);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_unknown_tracks_do_not_create_room_notifiers() {
+    let room = new_room_with_participants(TestRoomOpts::default());
+    let sub: Arc<dyn types::LocalParticipant> = new_mock_participant(
+        "sub".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    for i in 0..1000 {
+        let id = livekit::TrackId::from(format!("unknown-{i}"));
+        assert!(
+            room.resolve_media_track_for_subscriber(sub.clone(), &id)
+                .track_changed_notifier
+                .is_none()
+        );
+        assert!(
+            room.resolve_data_track_for_subscriber(sub.clone(), &id)
+                .track_changed_notifier
+                .is_none()
+        );
+        assert!(
+            room.track_manager
+                .changed_notifier
+                .get_notifier(id.as_str())
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_hidden_participant_data_blob_lookup() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        num_hidden: 1,
+        ..Default::default()
+    });
+    let visible = downcast(&room.get_participant(&"p0".into()).unwrap());
+    let hidden = downcast(&room.get_participant(&"p1".into()).unwrap());
+    room.on_get_data_blob(
+        visible.clone(),
+        &livekit::GetDataBlobRequest {
+            participant_identity: "p1".to_string(),
+            ..Default::default()
+        },
+    );
+    let (_, publisher) = visible.process_get_data_blob_request_args_for_call(0);
+    assert!(publisher.is_none());
+    room.on_get_data_blob(
+        hidden.clone(),
+        &livekit::GetDataBlobRequest {
+            participant_identity: "p1".to_string(),
+            ..Default::default()
+        },
+    );
+    let (_, publisher) = hidden.process_get_data_blob_request_args_for_call(0);
+    assert!(same(&publisher.unwrap(), &hidden));
+}
+
+#[test]
+fn test_track_published_subscribes_without_room_lock() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 2,
+        ..Default::default()
+    });
+    let ps = room.get_participants();
+    let publisher = ps[0].clone();
+    let subscriber = downcast(&ps[1]);
+    subscriber.subscribe_to_track_calls({
+        let room = Arc::downgrade(&room.0);
+        move |_, _| {
+            let room = room.upgrade().unwrap();
+            let r = room.lock.write();
+            assert!(!r.participants.is_empty());
+            drop(r);
+        }
+    });
+    let track = new_mock_track(livekit::TrackType::Audio, "mic");
+    track.is_open_returns(true);
+    let (done_tx, done) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let room = room.0.clone();
+        move || {
+            room.on_track_published(publisher, track);
+            let _ = done_tx.send(());
+        }
+    });
+    if done.recv_timeout(StdDuration::from_secs(1)).is_err() {
+        // the stuck call holds the room's lock, which closing the room would wait for
+        std::mem::forget(room);
+        panic!("subscription called while holding room lock");
+    }
+    assert_eq!(1, subscriber.subscribe_to_track_call_count());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_join_watchdog_registers_close_cleanup() {
+    let room = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        ..Default::default()
+    });
+    let participant = new_mock_participant(
+        "p1".into(),
+        types::ProtocolVersion(types::CURRENT_PROTOCOL),
+        false,
+        false,
+        room.local_participant_listener(),
+    );
+    let found = Arc::new(AtomicBool::new(false));
+    {
+        let found = found.clone();
+        let other: Arc<dyn types::LocalParticipant> = participant.clone();
+        participant.add_on_close_calls(move |key, callback| {
+            if key == types::PARTICIPANT_CLOSE_KEY_JOIN_TIMER {
+                found.store(true, Ordering::SeqCst);
+                if let Some(callback) = callback {
+                    callback(other.clone());
+                }
+            }
+        });
+    }
+    let _ = room.join(participant.clone(), None, None, &ice_servers_for_room());
+    assert!(
+        found.load(Ordering::SeqCst),
+        "join watchdog must register participant close cleanup"
+    );
 }
 
 // The original makes a `Room` of its own with only the fields the test needs; here it is the
@@ -1771,70 +1951,4 @@ async fn test_subscriber_batch_does_not_flush_publisher_early() {
     drop(batched);
     assert!(publisher_queued);
     assert!(!subscriber_queued);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_join_watchdog_registers_close_cleanup() {
-    let room = new_room_with_participants(TestRoomOpts {
-        num: 1,
-        ..Default::default()
-    });
-    let participant = new_mock_participant(
-        "p1".into(),
-        types::ProtocolVersion(types::CURRENT_PROTOCOL),
-        false,
-        false,
-        room.local_participant_listener(),
-    );
-    let found = Arc::new(AtomicBool::new(false));
-    {
-        let found = found.clone();
-        let other: Arc<dyn types::LocalParticipant> = participant.clone();
-        participant.add_on_close_calls(move |key, callback| {
-            if key == types::PARTICIPANT_CLOSE_KEY_JOIN_TIMER {
-                found.store(true, Ordering::SeqCst);
-                if let Some(callback) = callback {
-                    callback(other.clone());
-                }
-            }
-        });
-    }
-    let _ = room.join(participant.clone(), None, None, &ice_servers_for_room());
-    assert!(
-        found.load(Ordering::SeqCst),
-        "join watchdog must register participant close cleanup"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_simulated_speaker_update_bound() {
-    use livekit::simulate_scenario::Scenario;
-
-    let room = new_room_with_participants(TestRoomOpts {
-        num: 1,
-        ..Default::default()
-    });
-    let p = room.get_participants()[0].clone();
-    let pending = || room.simulation_lock.lock().simulated_speaker_updates.len();
-    let speaker_update = |seconds| livekit::SimulateScenario {
-        scenario: Some(Scenario::SpeakerUpdate(seconds)),
-    };
-
-    assert!(
-        room.on_simulate_scenario(p.clone(), &speaker_update(2147483647))
-            .is_err()
-    );
-    for _ in 0..100 {
-        assert_eq!(
-            Ok(()),
-            room.on_simulate_scenario(p.clone(), &speaker_update(1))
-        );
-    }
-    assert_eq!(1, pending());
-    eventually_async(
-        || pending() == 0,
-        StdDuration::from_secs(3),
-        StdDuration::from_millis(50),
-    )
-    .await;
 }

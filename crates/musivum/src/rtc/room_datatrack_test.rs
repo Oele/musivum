@@ -1,13 +1,11 @@
-// Ported from LiveKit, pkg/rtc/room_datatrack_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/room_datatrack_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. Upstream added this file after v1.13.11, with the fix
-// it tests. The rooms and participants are those of room_test.rs and
-// participant_internal_test.rs; `p.params.EnableDataTracks = true` is an option of the
+// Changes: translated from Go to Rust. The rooms and participants are those of room_test.rs
+// and participant_internal_test.rs; `p.params.EnableDataTracks = true` is an option of the
 // latter, since the params cannot change once the participant is made. The wrapper that
 // embeds a `types.DataTrack` hands every other method on to it. The stubs of the
 // participant helpers hold the room weakly, and `t.Cleanup` is a guard that closes the
 // participants. `require.EventuallyWithT` is a wait for all its conditions at once.
-// Has upstream's fixes after v1.13.11: 788c418d0 (livekit/livekit#5249).
 
 use std::time::Duration as StdDuration;
 
