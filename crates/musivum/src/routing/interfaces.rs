@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/interfaces.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/interfaces.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The context parameters are dropped. `CreateRouter`
 // makes the local router only: it takes neither the Redis client nor the keepalive pub/sub,
@@ -200,6 +200,7 @@ pub struct ParticipantInit {
     pub name: livekit::ParticipantName,
     pub reconnect: bool,
     pub reconnect_reason: livekit::ReconnectReason,
+    pub last_pong_timestamp: i64,
     pub auto_subscribe: bool,
     pub auto_subscribe_data_track: Option<bool>,
     pub client: Option<livekit::ClientInfo>,
@@ -216,6 +217,7 @@ pub struct ParticipantInit {
     pub publisher_offer: Option<livekit::SessionDescription>,
     pub sync_state: Option<livekit::SyncState>,
     pub use_single_peer_connection: bool,
+    pub candidate_protocol: livekit::CandidateProtocol,
 }
 
 // MarshalLogObject of the original.
@@ -239,6 +241,7 @@ impl fmt::Debug for ParticipantInit {
             "ReconnectReason",
             &format_args!("{}", self.reconnect_reason.as_str_name()),
         );
+        e.field("LastPongTimestamp", &self.last_pong_timestamp);
         e.field("AutoSubscribe", &self.auto_subscribe);
         e.field(
             "AutoSubscribeDataTrack",
@@ -262,6 +265,10 @@ impl fmt::Debug for ParticipantInit {
         e.field("PublisherOffer", &self.publisher_offer);
         e.field("SyncState", &self.sync_state);
         e.field("UseSinglePeerConnection", &self.use_single_peer_connection);
+        e.field(
+            "CandidateProtocol",
+            &format_args!("{}", self.candidate_protocol.as_str_name()),
+        );
         e.finish()
     }
 }
@@ -286,6 +293,7 @@ impl ParticipantInit {
             connection_id: connection_id.to_string(),
             reconnect: self.reconnect,
             reconnect_reason: self.reconnect_reason as i32,
+            last_pong_timestamp: self.last_pong_timestamp,
             auto_subscribe: self.auto_subscribe,
             client: self.client.clone(),
             grants_json: claims,
@@ -299,6 +307,7 @@ impl ParticipantInit {
             publisher_offer: self.publisher_offer.clone(),
             sync_state: self.sync_state.clone(),
             use_single_peer_connection: self.use_single_peer_connection,
+            candidate_protocol: self.candidate_protocol as i32,
             ..Default::default()
         };
         if let Some(auto_subscribe_data_track) = self.auto_subscribe_data_track {
@@ -330,6 +339,7 @@ pub fn participant_init_from_start_session(
         name: livekit::ParticipantName::from(&ss.name),
         reconnect: ss.reconnect,
         reconnect_reason: ss.reconnect_reason(),
+        last_pong_timestamp: ss.last_pong_timestamp,
         client: ss.client.clone(),
         auto_subscribe: ss.auto_subscribe,
         grants: Some(claims),
@@ -344,6 +354,7 @@ pub fn participant_init_from_start_session(
         publisher_offer: ss.publisher_offer.clone(),
         sync_state: ss.sync_state.clone(),
         use_single_peer_connection: ss.use_single_peer_connection,
+        candidate_protocol: ss.candidate_protocol(),
         ..Default::default()
     };
     if let Some(auto_subscribe_data_track) = ss.auto_subscribe_data_track {
@@ -380,6 +391,7 @@ mod tests {
             name: "Alice".into(),
             reconnect: true,
             reconnect_reason: livekit::ReconnectReason::RrPublisherFailed,
+            last_pong_timestamp: 1_700_000_000_123,
             auto_subscribe: true,
             auto_subscribe_data_track: Some(false),
             client: Some(livekit::ClientInfo {
@@ -431,6 +443,7 @@ mod tests {
             }),
             sync_state: Some(livekit::SyncState::default()),
             use_single_peer_connection: true,
+            candidate_protocol: livekit::CandidateProtocol::Tls,
         };
 
         let ss = pi
@@ -447,6 +460,8 @@ mod tests {
             livekit::ReconnectReason::RrPublisherFailed,
             ss.reconnect_reason()
         );
+        assert_eq!(1_700_000_000_123, ss.last_pong_timestamp);
+        assert_eq!(livekit::CandidateProtocol::Tls, ss.candidate_protocol());
         assert_eq!(Some(false), ss.auto_subscribe_data_track);
         assert_eq!(Some(true), ss.subscriber_allow_pause);
         assert!(
@@ -511,7 +526,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "ParticipantInit { Identity: \"alice\", Reconnect: false, \
-                 ReconnectReason: RR_UNKNOWN, AutoSubscribe: false, \
+                 ReconnectReason: RR_UNKNOWN, LastPongTimestamp: 0, AutoSubscribe: false, \
                  AutoSubscribeDataTrack: not-set, Client: Some("
             ),
             "{text}"
@@ -521,7 +536,7 @@ mod tests {
                 "Grants: None, Region: \"\", AdaptiveStream: false, ID: \"\", \
                  SubscriberAllowPause: true, DisableICELite: false, CreateRoom: None, \
                  AddTrackRequests: [], PublisherOffer: None, SyncState: None, \
-                 UseSinglePeerConnection: false }"
+                 UseSinglePeerConnection: false, CandidateProtocol: UDP }"
             ),
             "{text}"
         );
