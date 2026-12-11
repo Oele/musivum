@@ -367,6 +367,7 @@ impl Embedded {
         let routes = new_http_handler(
             &state.config,
             Some(state.key_provider.clone()),
+            state.token_revocation_store.clone(),
             new_mux(state.clone()),
         );
         Ok(Embedded {

@@ -1,5 +1,8 @@
 // New for musivum: upstream has no test of server.go. The server on the loopback interface,
-// on a port of the system's choosing, with a WebRTC node of its own there too.
+// on a port of the system's choosing, with a WebRTC node of its own there too. Ported from
+// LiveKit at v1.14.0 (Copyright 2026 LiveKit, Inc., Apache License 2.0): the "api" case of
+// `TestAuthChainsTokenRevocation` of pkg/service/tokenrevocation_test.go, at the end (see
+// there).
 
 use std::net::SocketAddr;
 use std::time::{Duration as StdDuration, Instant};
@@ -413,7 +416,7 @@ fn webhooks_leave_when_the_server_is_made_before_its_runtime() {
     });
 }
 
-// The decode guard among the API's middleware (upstream's after v1.13.11, 042900449,
+// The decode guard among the API's middleware (upstream's since 042900449,
 // livekit/livekit#5335): a Twirp body over its budget is answered with a malformed error
 // before Twirp's handler, another reaches it as it was sent, and a body over the body limit
 // reaches it as a read error.
@@ -433,7 +436,7 @@ async fn the_api_decode_guard_runs_before_twirp() {
         })
     };
     let router = axum::Router::new().route("/twirp/livekit.RoomService/CreateRoom", handler);
-    let handler = new_http_handler(&conf, None, router);
+    let handler = new_http_handler(&conf, None, None, router);
     let post = |body: String| {
         Request::post("/twirp/livekit.RoomService/CreateRoom")
             .header("Content-Type", "application/json")
@@ -461,4 +464,61 @@ async fn the_api_decode_guard_runs_before_twirp() {
     let res = handler.oneshot(post("x".repeat(2 << 20))).await.unwrap();
     assert_eq!(StatusCode::OK, res.status());
     assert!(matches!(*read.lock(), Some(Err(_))));
+}
+
+// Ported from LiveKit, the "api" case of TestAuthChainsTokenRevocation of
+// pkg/service/tokenrevocation_test.go at v1.14.0: the API key middleware of
+// `new_http_handler` refuses a token of a participant revoked in the store it is given. The
+// fake key provider is a `SimpleKeyProvider` of the test's key; the "agent endpoint" and
+// "webtransport" cases are left out with agents and WebTransport.
+#[tokio::test]
+async fn test_auth_chains_token_revocation() {
+    use musivum::protocol::auth::{AccessToken, SimpleKeyProvider, VideoGrant};
+    use tower::ServiceExt as _;
+
+    const REVOCATION_TEST_API_KEY: &str = "APIabcdefg";
+    const REVOCATION_TEST_SECRET: &str = "somesecretencodedinbase62extendto32bytes";
+    const REVOCATION_TEST_ROOM: &str = "revocation_room";
+
+    let conf = Config::new(CONF, true).unwrap();
+    let provider: Arc<dyn KeyProvider> = Arc::new(SimpleKeyProvider::new(
+        REVOCATION_TEST_API_KEY,
+        REVOCATION_TEST_SECRET,
+    ));
+    let ok = axum::Router::new().route("/rtc/validate", any(|| async { StatusCode::OK }));
+    let token = AccessToken::new(REVOCATION_TEST_API_KEY, REVOCATION_TEST_SECRET)
+        .set_identity("alice")
+        .set_video_grant(VideoGrant {
+            room: REVOCATION_TEST_ROOM.to_string(),
+            room_join: true,
+            ..Default::default()
+        })
+        .to_jwt()
+        .unwrap();
+
+    // "api"
+    let store = LocalStore::new();
+    let handler = new_http_handler(&conf, Some(provider), Some(store.clone()), ok);
+    let serve = || {
+        let mut r = Request::get("/rtc/validate")
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1234))))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let (mut parts, body) = r.into_parts();
+        mservice::set_authorization_token(&mut parts, &token);
+        r = Request::from_parts(parts, body);
+        let handler = handler.clone();
+        async move { handler.oneshot(r).await.unwrap().status() }
+    };
+
+    assert_eq!(StatusCode::OK, serve().await);
+    store
+        .revoke_room_participant(
+            &REVOCATION_TEST_ROOM.into(),
+            &"alice".into(),
+            time::now().add(2 * time::MINUTE),
+            time::HOUR,
+        )
+        .unwrap();
+    assert_eq!(StatusCode::UNAUTHORIZED, serve().await);
 }

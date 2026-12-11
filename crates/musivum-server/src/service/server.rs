@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/server.go at v1.13.11.
+// Ported from LiveKit, pkg/service/server.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, on tokio and axum, for one node.
 // - The services are not injected one by one (`NewLivekitServer` takes eighteen). What the
@@ -12,7 +12,8 @@
 //   without Redis), the room allocator, the key provider (`createKeyProvider` of wire.go),
 //   the webhook notifier and the telemetry service (`createWebhookNotifier`,
 //   `createTelemetryService`; the analytics service is the null one, LiveKit's is not
-//   ported), the signalling endpoint, the room manager (with `createForwardStats`) and the
+//   ported), the store of revoked tokens and the room service's client of it
+//   (`getTokenRevocationStore` and `getRevokeTokenClient`), the signalling endpoint, the room manager (with `createForwardStats`) and the
 //   signal server. The WebRTC configuration (`rtc.NewWebRTCConfig`, which the original's
 //   room manager makes) is made here, once, with the node's sockets, and handed to the room
 //   manager, which closes the sockets when it stops.
@@ -55,8 +56,9 @@
 //   embedding server serves, and with the Prometheus listener only when asked; its `start`
 //   binds no HTTP listener and leaves `portHttp` out of its log line. `started` is the moment
 //   `start` sets `running`.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for
-//   `ConfigureReceiveWindows` of WebTransport, which is not here.
+// - Not yet here: `s.telemetry.Stop()` at the end of `Start` (livekit/livekit#5090), which
+//   waits for the telemetry service's `Stop`; `LivekitServer` does not keep the telemetry
+//   service until then. `ConfigureReceiveWindows` is WebTransport's, which is not here.
 
 use std::io;
 use std::net::SocketAddr;
@@ -77,9 +79,10 @@ use musivum::protocol::utils::new_default_timed_version_generator;
 use musivum::protocol::{logger, webhook};
 use musivum::routing::{self, LocalNode, MessageBus, Router};
 use musivum::service::{
-    self as mservice, ApiKeyAuthMiddleware, LocalStore, RemoteAddr, RoomManager, RoomService,
-    RoomServiceServer, RtcService, RtcUpgrade, SignalServer, livekit_server_options,
-    new_room_allocator, new_room_service_server,
+    self as mservice, ApiKeyAuthMiddleware, LocalStore, RemoteAddr, RevokeTokenClient, RoomManager,
+    RoomService, RoomServiceServer, RtcService, RtcUpgrade, SignalServer, TokenRevocationStore,
+    livekit_server_options, new_room_allocator, new_room_service_server,
+    new_store_revoke_token_client,
 };
 use musivum::service::{ApiDecodeGuard, new_api_decode_guard};
 use musivum::sfu;
@@ -151,6 +154,9 @@ pub struct ServerState {
     /// makes (`xtwirp.RegisterServer`).
     pub room_service_server: Arc<RoomServiceServer>,
     pub turn_auth_handler: Arc<mservice::TurnAuthHandler>,
+    /// The store of revoked tokens, which the API key middleware asks (`None` where the
+    /// revocation of tokens is not enabled).
+    pub token_revocation_store: Option<Arc<dyn TokenRevocationStore>>,
 }
 
 /// wire's `InitializeServer`, for what is ported (see the header): the router of one node and
@@ -220,6 +226,8 @@ pub fn new_server_state_with(
     // createStore without Redis
     let object_store = LocalStore::new();
     let room_allocator = new_room_allocator(conf.clone(), object_store.clone());
+    let token_revocation_store = get_token_revocation_store(&conf, &object_store);
+    let revoke_token_client = get_revoke_token_client(&conf, token_revocation_store.clone());
     // NewRoomService, with the store as its OSS service store, and the room and participant
     // clients of the bus
     let room_service = RoomService::new(
@@ -232,7 +240,7 @@ pub fn new_server_state_with(
         routing::new_topic_formatter(),
         routing::new_typed_room_client(message_bus.clone())?,
         routing::new_typed_participant_client(message_bus.clone())?,
-        Arc::new(mservice::NilRevokeTokenClient),
+        revoke_token_client,
     )?;
     let room_service_server = Arc::new(new_room_service_server(
         room_service.clone(),
@@ -290,6 +298,7 @@ pub fn new_server_state_with(
         room_service,
         room_service_server,
         turn_auth_handler,
+        token_revocation_store,
     })
 }
 
@@ -304,6 +313,28 @@ fn create_key_provider(conf: &Config) -> Result<Arc<dyn KeyProvider>, Error> {
     Ok(Arc::new(FileBasedKeyProvider::new_from_map(
         conf.keys.clone(),
     )))
+}
+
+// getTokenRevocationStore of wire.go, for the local store, the only one here
+fn get_token_revocation_store(
+    conf: &Config,
+    s: &Arc<LocalStore>,
+) -> Option<Arc<dyn TokenRevocationStore>> {
+    if !conf.token_revocation.enabled {
+        return None;
+    }
+    Some(s.clone())
+}
+
+// getRevokeTokenClient of wire.go
+fn get_revoke_token_client(
+    conf: &Config,
+    store: Option<Arc<dyn TokenRevocationStore>>,
+) -> Arc<dyn RevokeTokenClient> {
+    match store {
+        None => Arc::new(mservice::NilRevokeTokenClient),
+        Some(store) => new_store_revoke_token_client(store, conf.token_revocation.ttl),
+    }
 }
 
 // createWebhookNotifier of wire.go
@@ -466,7 +497,12 @@ pub struct LivekitServer {
 impl LivekitServer {
     /// `NewLivekitServer`, with the routes made (`new_mux`).
     pub fn new(state: ServerState, mux: axum::Router) -> Result<Arc<LivekitServer>, Error> {
-        let http_server = new_http_handler(&state.config, Some(state.key_provider.clone()), mux);
+        let http_server = new_http_handler(
+            &state.config,
+            Some(state.key_provider.clone()),
+            state.token_revocation_store.clone(),
+            mux,
+        );
         LivekitServer::new_with(state, Some(http_server), true)
     }
 
@@ -834,6 +870,7 @@ fn go_time_string(t: Option<Time>) -> String {
 pub fn new_http_handler(
     conf: &Config,
     key_provider: Option<Arc<dyn KeyProvider>>,
+    token_revocation_store: Option<Arc<dyn TokenRevocationStore>>,
     api_handler: axum::Router,
 ) -> axum::Router {
     // negroni.NewRecovery() and CORS: not here (see the header)
@@ -844,7 +881,10 @@ pub fn new_http_handler(
         api_decode_guard(guard.clone(), r, next)
     }));
     if let Some(key_provider) = key_provider {
-        let auth_middleware = Arc::new(ApiKeyAuthMiddleware::new(key_provider, None));
+        let auth_middleware = Arc::new(ApiKeyAuthMiddleware::new(
+            key_provider,
+            token_revocation_store,
+        ));
         api = api.layer(from_fn(move |r: Request, next: Next| {
             api_key_auth(auth_middleware.clone(), r, next)
         }));
