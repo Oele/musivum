@@ -56,9 +56,10 @@
 //   embedding server serves, and with the Prometheus listener only when asked; its `start`
 //   binds no HTTP listener and leaves `portHttp` out of its log line. `started` is the moment
 //   `start` sets `running`.
-// - Not yet here: `s.telemetry.Stop()` at the end of `Start` (livekit/livekit#5090), which
-//   waits for the telemetry service's `Stop`; `LivekitServer` does not keep the telemetry
-//   service until then. `ConfigureReceiveWindows` is WebTransport's, which is not here.
+// - `s.telemetry.Stop()` at the end of `Start`, which waits up to five seconds, runs on a
+//   thread of the runtime's blocking pool, as `start` is a task. `ServerState` keeps the
+//   telemetry service for `LivekitServer`, which wire gives it upstream.
+//   `ConfigureReceiveWindows` is WebTransport's, which is not here.
 
 use std::io;
 use std::net::SocketAddr;
@@ -147,6 +148,9 @@ pub struct ServerState {
     pub rtc_node: Node,
     pub rtc_service: Arc<RtcService>,
     pub room_manager: Arc<RoomManager>,
+    /// The telemetry service the room manager and the RTC service report to, which `Start`
+    /// stops at its end.
+    pub telemetry: Arc<dyn TelemetryService>,
     pub signal_server: Arc<SignalServer>,
     /// roomservice.go: the room API, which `room_service_server` serves over HTTP.
     pub room_service: Arc<RoomService>,
@@ -270,7 +274,7 @@ pub fn new_server_state_with(
         current_node.clone(),
         router.clone(),
         room_allocator,
-        telemetry_service,
+        telemetry_service.clone(),
         timed_version_generator,
         Some(turn_auth_handler.clone()),
         message_bus.clone(),
@@ -294,6 +298,7 @@ pub fn new_server_state_with(
         rtc_node,
         rtc_service,
         room_manager,
+        telemetry: telemetry_service,
         signal_server: Arc::new(signal_server),
         room_service,
         room_service_server,
@@ -483,6 +488,7 @@ pub struct LivekitServer {
     prom_server: Option<PromServer>,
     router: Arc<dyn Router>,
     room_manager: Arc<RoomManager>,
+    telemetry: Arc<dyn TelemetryService>,
     signal_server: Arc<SignalServer>,
     current_node: Arc<dyn LocalNode>,
     turn_server: Mutex<Option<Arc<turn::Server>>>,
@@ -536,6 +542,7 @@ impl LivekitServer {
             current_node: state.current_node.clone(),
             router: state.router.clone(),
             room_manager: state.room_manager.clone(),
+            telemetry: state.telemetry.clone(),
             signal_server: state.signal_server.clone(),
             state,
             http_server,
@@ -733,6 +740,10 @@ impl LivekitServer {
         self.room_manager.stop();
         self.signal_server.stop();
         // the IO info service: not here
+
+        // send the webhooks of the rooms and participants closed above before the process exits
+        let telemetry = self.telemetry.clone();
+        let _ = tokio::task::spawn_blocking(move || telemetry.stop()).await;
 
         self.closed_chan.cancel();
         Ok(())
