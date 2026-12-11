@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker_dd.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker_dd.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the tracker is made as an `Arc`, and `set_paused`,
 // `observe` and `layered_tracker` take it as that `Arc`: the first two to hand it to the
@@ -9,8 +9,7 @@
 // and absent frame dependencies as no decode target indications, where the original would
 // dereference a nil pointer (its parser never leaves either nil); the layered wrapper holds
 // the tracker where the original embeds it, has the four methods of its own as upstream and
-// passes the rest of `StreamTrackerWorker` on to the tracker. Has upstream's fixes after
-// v1.13.11: 042900449 (livekit/livekit#5335).
+// passes the rest of `StreamTrackerWorker` on to the tracker.
 
 use std::sync::Arc;
 
