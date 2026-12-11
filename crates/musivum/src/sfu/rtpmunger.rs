@@ -1,12 +1,11 @@
-// Ported from LiveKit, pkg/sfu/rtpmunger.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpmunger.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `SequenceNumberOrdering` is an enum;
 // `UpdateAndGetSnTs` returns its parameters also when it returns an error (the ordering is
 // set then), so it gives the pair of the parameters and a `Result`; `DebugInfo`'s map from
 // names to values of any type is the struct `RtpMungerDebugInfo`; `GetState` returns the
 // message by value; the number of padding packets is unsigned; `FilterRTX` takes a slice and
-// returns a vector also when it filters nothing. Has upstream's fixes after v1.13.11: 042900449
-// (livekit/livekit#5335).
+// returns a vector also when it filters nothing.
 
 use super::Error;
 use crate::protocol::livekit;

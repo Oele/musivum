@@ -1,8 +1,7 @@
-// Ported from LiveKit, pkg/sfu/rtpmunger_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpmunger_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `require.ErrorIs` is an equality of the `Result`; a
-// test packet is a value, so `require.NotNil` on it has no counterpart. Has upstream's fixes
-// after v1.13.11: 042900449 (livekit/livekit#5335).
+// test packet is a value, so `require.NotNil` on it has no counterpart.
 
 use super::*;
 use crate::protocol::logger;
