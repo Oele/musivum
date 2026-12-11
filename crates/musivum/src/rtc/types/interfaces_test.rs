@@ -16,8 +16,9 @@ use crate::routing::{FakeMessageSink, MessageSink};
 use crate::sfu::pacer::{FakePacer, Pacer};
 use crate::testutils::fakes::{self, NotRecorded};
 
-/// What the functions of `interfaces.go` give at v1.13.11, printed by a Go test that loops
-/// over every value and one past the last:
+/// What the functions of `interfaces.go` give at v1.14.0, printed by a Go test that loops
+/// over every value and one past the last (at v1.13.11 it printed the same, but for the key
+/// `joinTimer`, which v1.14.0 adds):
 ///
 /// - `PCR`: a `ParticipantCloseReason`, its `String()`, and its `ToDisconnectReason()` as a
 ///   number and as text;
@@ -26,7 +27,7 @@ use crate::testutils::fakes::{self, NotRecorded};
 /// - `RCR`: a `RoomCloseReason`, its `String()`, its `ToProto()` as a number and as text,
 ///   and its `ToParticipantCloseReason()` as a number and as text;
 /// - `MS`: a `MigrateState` and its `String()`; `OME`: an `OperationMonitorEvent` and its
-///   `String()`; `KEY`: the two keys of `AddOnClose`.
+///   `String()`; `KEY`: the three keys of `AddOnClose`.
 ///
 /// The rows one past the last value (`PCR 30`, `SCR 11`, `RCR 6`, `MS 3`, `OME 5`) are
 /// left out: an enum cannot hold such a number.
@@ -103,7 +104,7 @@ OME 1 ADD_PENDING_PUBLICATION
 OME 2 SET_PUBLICATION_MUTE
 OME 3 SET_PUBLISHED_TRACK
 OME 4 CLEAR_PUBLISHED_TRACK
-KEY normal whip
+KEY normal whip joinTimer
 ";
 
 // In the order of the original's `iota`.
@@ -237,6 +238,7 @@ fn the_functions_of_the_file_give_what_the_original_gives() {
             "KEY" => {
                 assert_eq!(f[1], PARTICIPANT_CLOSE_KEY_NORMAL);
                 assert_eq!(f[2], PARTICIPANT_CLOSE_KEY_WHIP);
+                assert_eq!(f[3], PARTICIPANT_CLOSE_KEY_JOIN_TIMER);
                 rows[6] += 1;
             }
             other => panic!("a row of an unknown kind: {other}"),
