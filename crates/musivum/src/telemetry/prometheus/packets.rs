@@ -3,9 +3,11 @@
 // Changes: translated from Go to Rust. Only the functions that ported code calls are here,
 // more are added as they are needed. The collectors are musivum's own (see the module's
 // description) and are statics, so there is no `initPacketStats` to call first; the constant
-// labels `node_id` and `node_type` are left to whoever serves the metrics. Downstream FlexFEC
-// (livekit/livekit#5195) is not taken yet: the FEC counters with fixed labels and
-// `RecordFECDownstream`, with their test in `packets_test.go`, are not here.
+// labels `node_id` and `node_type` are left to whoever serves the metrics. The FEC counters
+// with fixed labels are resolved on their first use, where the original resolves them in
+// `initPacketStats`.
+
+use std::sync::{Arc, LazyLock};
 
 use super::{Counter, Gauge, Histogram, MetricFamily, MetricVec};
 use crate::go::atomic;
@@ -64,6 +66,25 @@ pub static PROM_FEC_PACKET_TOTAL: MetricVec<Counter, 2> =
     MetricVec::new(["direction", "type"], Counter::new);
 pub static PROM_FEC_PACKET_BYTES: MetricVec<Counter, 2> =
     MetricVec::new(["direction", "type"], Counter::new);
+// FEC counters with fixed labels, resolved once; downstream is on the pacer path
+static PROM_FEC_UPSTREAM_RECEIVED: LazyLock<Arc<Counter>> = LazyLock::new(|| {
+    PROM_FEC_PACKET_TOTAL.with_label_values([Direction::Incoming.as_str(), "received"])
+});
+static PROM_FEC_UPSTREAM_RECOVERED: LazyLock<Arc<Counter>> = LazyLock::new(|| {
+    PROM_FEC_PACKET_TOTAL.with_label_values([Direction::Incoming.as_str(), "recovered"])
+});
+static PROM_FEC_UPSTREAM_DISCARDED: LazyLock<Arc<Counter>> = LazyLock::new(|| {
+    PROM_FEC_PACKET_TOTAL.with_label_values([Direction::Incoming.as_str(), "discarded"])
+});
+static PROM_FEC_UPSTREAM_BYTES_RECEIVED: LazyLock<Arc<Counter>> = LazyLock::new(|| {
+    PROM_FEC_PACKET_BYTES.with_label_values([Direction::Incoming.as_str(), "received"])
+});
+static PROM_FEC_DOWNSTREAM_SENT: LazyLock<Arc<Counter>> = LazyLock::new(|| {
+    PROM_FEC_PACKET_TOTAL.with_label_values([Direction::Outgoing.as_str(), "sent"])
+});
+static PROM_FEC_DOWNSTREAM_BYTES_SENT: LazyLock<Arc<Counter>> = LazyLock::new(|| {
+    PROM_FEC_PACKET_BYTES.with_label_values([Direction::Outgoing.as_str(), "sent"])
+});
 
 // Added for the telemetry service (`stats.go`, `events.go`, `statsconn.go`), from here on.
 pub(super) static BYTES_IN: atomic::Uint64 = atomic::Uint64::new(0);
@@ -230,25 +251,28 @@ pub fn record_fec_upstream(
     bytes_received: u64,
 ) {
     if received > 0 {
-        PROM_FEC_PACKET_TOTAL
-            .with_label_values([Direction::Incoming.as_str(), "received"])
-            .add(received as u64);
+        PROM_FEC_UPSTREAM_RECEIVED.add(received as u64);
     }
     if recovered > 0 {
-        PROM_FEC_PACKET_TOTAL
-            .with_label_values([Direction::Incoming.as_str(), "recovered"])
-            .add(recovered as u64);
+        PROM_FEC_UPSTREAM_RECOVERED.add(recovered as u64);
     }
     if discarded > 0 {
-        PROM_FEC_PACKET_TOTAL
-            .with_label_values([Direction::Incoming.as_str(), "discarded"])
-            .add(discarded as u64);
+        PROM_FEC_UPSTREAM_DISCARDED.add(discarded as u64);
     }
     if bytes_received > 0 {
-        PROM_FEC_PACKET_BYTES
-            .with_label_values([Direction::Incoming.as_str(), "received"])
-            .add(bytes_received);
+        PROM_FEC_UPSTREAM_BYTES_RECEIVED.add(bytes_received);
     }
+}
+
+// RecordFECDownstream tracks successfully sent repair packets and RTP payload bytes.
+pub fn record_fec_downstream(packets: usize, bytes: usize) {
+    PROM_FEC_DOWNSTREAM_SENT.add(packets as u64);
+    PROM_FEC_DOWNSTREAM_BYTES_SENT.add(bytes as u64);
+    // Node traffic counts repairs sent, like retransmissions and padding.
+    // Repairs received are not added to node ingress: media they recover is
+    // already counted as received, and it stands in for the repairs.
+    PACKETS_OUT.add(packets as u64);
+    BYTES_OUT.add(bytes as u64);
 }
 
 pub fn record_rtx_capped(kind: &str, packets: u32) {
@@ -561,9 +585,10 @@ pub fn sub_connection(direction: Direction) {
         .sub(1.0);
 }
 
-// The original has tests of its own (`packets_test.go`) for functions that are not here yet.
-// These are new. The statics are shared with every test of the crate that reports to them
-// while this one runs, so it looks at what only it changes.
+// The original has tests of its own (`packets_test.go`) for functions that are not here yet;
+// of them, `TestFECMetricsCountNodeTraffic` is here, the others are new. The statics are
+// shared with every test of the crate that reports to them while this one runs, so it looks at
+// what only it changes.
 #[cfg(test)]
 mod tests {
     use super::super::HistogramSnapshot;
@@ -831,5 +856,28 @@ mod tests {
         // the connections of the other tests come and go, these two do not stay
         add_connection(Direction::Incoming);
         sub_connection(Direction::Incoming);
+    }
+
+    // Ported from LiveKit, pkg/telemetry/prometheus/packets_test.go at v1.14.0. Other tests
+    // report to the same counters at the same time, so it expects at least what it adds, and
+    // its check that node ingress stays as it was is left out.
+    #[test]
+    fn test_fec_metrics_count_node_traffic() {
+        let sent_before = PROM_FEC_DOWNSTREAM_SENT.get();
+        let bytes_sent_before = PROM_FEC_DOWNSTREAM_BYTES_SENT.get();
+        let received_before = PROM_FEC_UPSTREAM_RECEIVED.get();
+        let (packets_out_before, bytes_out_before) = (PACKETS_OUT.load(), BYTES_OUT.load());
+
+        record_fec_downstream(2, 300);
+        record_fec_upstream(3, 1, 0, 400);
+
+        assert!(PROM_FEC_DOWNSTREAM_SENT.get() >= sent_before + 2);
+        assert!(PROM_FEC_DOWNSTREAM_BYTES_SENT.get() >= bytes_sent_before + 300);
+        assert!(PROM_FEC_UPSTREAM_RECEIVED.get() >= received_before + 3);
+        assert!(
+            PACKETS_OUT.load() >= packets_out_before + 2,
+            "repairs sent are node traffic"
+        );
+        assert!(BYTES_OUT.load() >= bytes_out_before + 300);
     }
 }
