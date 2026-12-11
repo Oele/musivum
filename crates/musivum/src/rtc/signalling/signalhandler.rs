@@ -4,7 +4,8 @@
 // holds its handler: a request for a participant that is gone is dropped. `NewSignalHandler`
 // returns the handler in an `Arc`, not as the interface. A request is logged by its `Debug`,
 // where the original logs it through `logger.Proto`, which leaves out what the protocol
-// marks as sensitive. The test at the end is new: the original has none.
+// marks as sensitive. The test at the end (`tests`) is new: the original has none of the
+// handler but that of signalhandler_fec_test.go, which is in signalhandler_fec_test.rs.
 
 use std::sync::{Arc, Weak};
 
@@ -399,3 +400,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "signalhandler_fec_test.rs"]
+mod signalhandler_fec_test;
