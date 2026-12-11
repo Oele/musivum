@@ -608,11 +608,13 @@ fn test_augment_client_info_bounds_sdk() {
 // Upstream's test (5874f2f5, livekit/livekit#5091).
 #[test]
 fn test_get_client_ip() {
-    let cases: Vec<(&str, Vec<(&str, &str)>, &str)> = vec![
-        ("remote address", vec![], "192.0.2.1"),
+    // name, headers, want
+    type Headers = &'static [(&'static str, &'static str)];
+    let cases: [(&str, Headers, &str); 7] = [
+        ("remote address", &[], "192.0.2.1"),
         (
             "cloudflare header wins",
-            vec![
+            &[
                 ("CF-Connecting-IP", "203.0.113.7"),
                 ("X-Forwarded-For", "198.51.100.2"),
             ],
@@ -620,33 +622,33 @@ fn test_get_client_ip() {
         ),
         (
             "single forwarded address",
-            vec![("X-Forwarded-For", "198.51.100.2")],
+            &[("X-Forwarded-For", "198.51.100.2")],
             "198.51.100.2",
         ),
         (
             "forwarded through two proxies",
-            vec![("X-Forwarded-For", "198.51.100.2, 10.0.0.5")],
+            &[("X-Forwarded-For", "198.51.100.2, 10.0.0.5")],
             "198.51.100.2",
         ),
         (
             "forwarded list without spaces",
-            vec![("X-Forwarded-For", "198.51.100.2,10.0.0.5,10.0.0.6")],
+            &[("X-Forwarded-For", "198.51.100.2,10.0.0.5,10.0.0.6")],
             "198.51.100.2",
         ),
         (
             "forwarded ipv6",
-            vec![("X-Forwarded-For", "2001:db8::1, 10.0.0.5")],
+            &[("X-Forwarded-For", "2001:db8::1, 10.0.0.5")],
             "2001:db8::1",
         ),
         (
             "real ip header",
-            vec![("X-Real-IP", "198.51.100.9")],
+            &[("X-Real-IP", "198.51.100.9")],
             "198.51.100.9",
         ),
     ];
 
     for (name, headers, want) in cases {
-        let mut r = request("/rtc", &headers);
+        let mut r = request("/rtc", headers);
         r.extensions
             .insert(RemoteAddr("192.0.2.1:54321".parse().unwrap()));
         assert_eq!(want, get_client_ip(&r), "{name}");
