@@ -1,6 +1,6 @@
 // Ported from LiveKit's protocol, rpc/room.psrpc.go, rpc/participant.psrpc.go and the topics
-// of rpc/typed_api.go at v1.53.1-0.20261023175527-46332a036e25; with what of psrpc v0.8.2's
-// errors.go and request options the calls here use.
+// of rpc/typed_api.go at v1.56.1-0.20261208141146-21c02abf2b6c; with what of psrpc
+// v0.8.3-0.20261124192832-2826b474becf's errors.go and request options the calls here use.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node and without psrpc's bus.
 // - The two services of `rpc/room.proto` and `rpc/participant.proto`, which the room manager
@@ -21,7 +21,9 @@
 // - The errors: what psrpc carries of a server's error to the client, its code and its text
 //   (`PsrpcError`, psrpc's `NewErrorFromResponse`), with the codes of psrpc's errors.go. A
 //   server that has an error of another kind turns it into one, as psrpc's server does
-//   (`service::Error` has a `From` for this).
+//   (`service::Error` has a `From` for this). psrpc's `NoSubscriberError`, which its broker
+//   gives for a request no server is subscribed to, is not here: only egress and ingress,
+//   which musivum leaves out, look for it.
 // - Not here: the `Register...Topic`, `Deregister...Topic`, `Shutdown` and `Kill` of the
 //   generated servers (the bus has the registration), the `Close` of the clients does
 //   nothing, `ClientParams` (a client is made from the bus alone), and the other services of

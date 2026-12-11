@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/localrouter.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/localrouter.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The context parameters are dropped. `NewLocalRouter`
 // returns an `Arc`, and the router keeps a weak reference to itself for its statistics
@@ -9,7 +9,6 @@
 // with an error (see signal.rs). The commented-out `memStatsWorker` is not ported. The
 // methods are in three blocks, the router's own, `MessageRouter`'s and `Router`'s, each in
 // the original's order.
-// Has upstream's fixes after v1.13.11: e08b71d57 (livekit/livekit#5328).
 
 use std::sync::{Arc, Weak};
 

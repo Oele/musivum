@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/routing/signal.go at v1.13.11.
+// Ported from LiveKit, pkg/routing/signal.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node and without psrpc. Upstream the signal
 // client opens a psrpc stream to the node's signal server, sends the `StartSession` as its
@@ -32,9 +32,9 @@
 //   `NewSignalClient` takes no `SignalRelayConfig`, which only they read; the counters of
 //   relayed messages (`prometheus.RecordSignal...`) are not kept.
 // - The connection ID is not returned with an error (Go's named results return it).
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), whose
-//   `readStartFailureResponses` keeps the responses of a start that the server closed before
-//   psrpc acknowledged the `StartSession`. It has no counterpart: the server is called
+// - `readStartFailureResponses`, and the check of the context after the `StartSession` is
+//   sent that leads to it, keep the responses of a start that the server closed before
+//   psrpc acknowledged the `StartSession`. They have no counterpart: the server is called
 //   directly, so its close cannot come before the acknowledgement, and the responses it wrote
 //   are returned as upstream when the acknowledgement comes first.
 
