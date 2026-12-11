@@ -1,17 +1,22 @@
 // Ported in part from golang-jwt/jwt, the JWT library the original is built on: parser.go,
-// validator.go, types.go, registered_claims.go, token.go, hmac.go and errors.go at v5.3.1.
+// validator.go, types.go, registered_claims.go, token.go, hmac.go, ed25519.go and errors.go at
+// v5.3.1.
 // Copyright (c) 2012 Dave Grijalva, Copyright (c) 2021 golang-jwt maintainers. Licensed under
 // the MIT License.
 // Changes: translated from Go to Rust, and only what LiveKit's `auth` package uses of the
-// library: tokens signed with HMAC-SHA256, the registered claims, and a parser with the
-// options `WithValidMethods`, `WithIssuer`, `WithLeeway` and `WithExpirationRequired`. The
-// options are the fields of `Parser`, a key is bytes, the errors are enums with the library's
-// texts, and a date is kept as its seconds (the library's `TimePrecision`). The tests are
-// new.
+// library: tokens signed with HMAC-SHA256 and with Ed25519 (EdDSA), the registered claims, and
+// a parser with the options `WithValidMethods`, `WithIssuer`, `WithLeeway` and
+// `WithExpirationRequired`. The options are the fields of `Parser`, a key is bytes (the secret,
+// or the public key of Ed25519, or Go's private key of it: the seed and the public key), the
+// errors are enums with the library's texts, and a date is kept as its seconds (the library's
+// `TimePrecision`). Ed25519 is ring's; a private key whose public half does not belong to its
+// seed, which Go's `crypto/ed25519` refuses to sign with too, is `Error::InvalidKey` here. The
+// tests are new.
 
 //! What the original takes from its JWT library, `github.com/golang-jwt/jwt/v5`: tokens
-//! signed with HMAC-SHA256 (RFC 7515, RFC 7519), the registered claims, and the checks that
-//! `Verify` asks for, on the crates `hmac`, `sha2`, `base64` and `serde_json`.
+//! signed with HMAC-SHA256 (RFC 7515, RFC 7519) or with Ed25519 (RFC 8037), the registered
+//! claims, and the checks that `Verify` asks for, on the crates `hmac`, `sha2`, `ring`,
+//! `base64` and `serde_json`.
 //!
 //! It keeps to that library's rules wherever a token can tell the difference, so that what
 //! LiveKit's server takes and refuses is taken and refused here, and it gives that library's
@@ -45,6 +50,15 @@ use crate::go::time::{Duration, Time};
 /// `jwt.SigningMethodHS256.Alg()`.
 pub const SIGNING_METHOD_HS256: &str = "HS256";
 
+/// `jwt.SigningMethodEdDSA.Alg()`.
+pub const SIGNING_METHOD_ED_DSA: &str = "EdDSA";
+
+/// `ed25519.PublicKeySize`.
+pub const ED25519_PUBLIC_KEY_SIZE: usize = 32;
+/// `ed25519.PrivateKeySize`: Go's private key is the seed and the public key.
+pub const ED25519_PRIVATE_KEY_SIZE: usize = 64;
+const ED25519_SEED_SIZE: usize = 32;
+
 // The signing methods the library knows. A token that names another is refused when it is
 // parsed; one that names one of these that is not allowed, when it is verified.
 const SIGNING_METHODS: &[&str] = &[
@@ -77,6 +91,20 @@ pub enum Error {
     /// `jwt.ErrTokenInvalidClaims`, with everything that is wrong with the claims.
     #[error("token has invalid claims: {}", join(.0))]
     TokenInvalidClaims(Vec<ClaimsError>),
+    /// `jwt.ErrInvalidKey`
+    #[error("key is invalid")]
+    InvalidKey,
+}
+
+/// What signing a token can fail with.
+#[derive(Debug, thiserror::Error)]
+pub enum SignError {
+    /// The claims could not be written as JSON.
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    /// What the library says of the key.
+    #[error(transparent)]
+    Jwt(#[from] Error),
 }
 
 /// What can be wrong with the claims of a token whose signature is good.
@@ -321,8 +349,69 @@ pub fn signed_string<C: Serialize>(claims: &C, key: &[u8]) -> Result<String, ser
     Ok(format!("{signing_string}.{}", encode_segment(&signature)))
 }
 
+/// `jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)`, with `header`'s fields set in the
+/// token's header (`token.Header["kid"] = ...`), then `SignedString(key)` with an
+/// `ed25519.PrivateKey`: the seed and the public key.
+pub fn signed_string_ed_dsa<C: Serialize>(
+    claims: &C,
+    header: &[(&str, &str)],
+    key: &[u8],
+) -> Result<String, SignError> {
+    // The library writes the header from a map, which Go writes with its keys in order.
+    let mut fields =
+        std::collections::BTreeMap::from([("alg", SIGNING_METHOD_ED_DSA), ("typ", "JWT")]);
+    fields.extend(header.iter().copied());
+    let header = serde_json::to_vec(&fields)?;
+    let claims = serde_json::to_vec(claims)?;
+    let signing_string = format!("{}.{}", encode_segment(&header), encode_segment(&claims));
+    let signature = sign_ed25519(&signing_string, key)?;
+    Ok(format!("{signing_string}.{}", encode_segment(&signature)))
+}
+
+// SigningMethodEd25519.Sign, with Go's private key: the seed and the public key.
+fn sign_ed25519(signing_string: &str, key: &[u8]) -> Result<Vec<u8>, Error> {
+    if key.len() != ED25519_PRIVATE_KEY_SIZE {
+        return Err(Error::InvalidKey);
+    }
+    let key_pair = ring::signature::Ed25519KeyPair::from_seed_and_public_key(
+        &key[..ED25519_SEED_SIZE],
+        &key[ED25519_SEED_SIZE..],
+    )
+    .map_err(|_| Error::InvalidKey)?;
+    Ok(key_pair.sign(signing_string.as_bytes()).as_ref().to_vec())
+}
+
+// SigningMethodEd25519.Verify, with the public key.
+fn verify_ed25519(signing_string: &str, sig: &[u8], key: &[u8]) -> Result<(), String> {
+    if key.len() != ED25519_PUBLIC_KEY_SIZE {
+        return Err(Error::InvalidKey.to_string());
+    }
+
+    // Verify the signature
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(signing_string.as_bytes(), sig)
+        .map_err(|_| "ed25519: verification error".to_string())
+}
+
+/// A private key of Ed25519 as Go's `ed25519.GenerateKey` makes it, the seed and the public
+/// key, and the public key: for tests.
+#[cfg(test)]
+pub(crate) fn generate_ed25519_key() -> (Vec<u8>, Vec<u8>) {
+    let seed: [u8; ED25519_SEED_SIZE] = rand::random();
+    let key_pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed)
+        .expect("a seed of the right size");
+    let public = ring::signature::KeyPair::public_key(&key_pair)
+        .as_ref()
+        .to_vec();
+    let mut private = seed.to_vec();
+    private.extend_from_slice(&public);
+    (public, private)
+}
+
 /// A token taken apart: `jwt.Token`, as far as it is used.
 pub struct Token<'a, C> {
+    /// The first segment of the token, read: an object, or null.
+    pub header: Value,
     /// The second segment of the token, read.
     pub claims: C,
     /// The `alg` of the header.
@@ -388,6 +477,7 @@ pub fn parse_unverified<C: DeserializeOwned>(token_string: &str) -> Result<Token
     })?;
 
     Ok(Token {
+        header,
         claims,
         method,
         signature,
@@ -428,12 +518,27 @@ impl Parser<'_> {
             )));
         }
 
-        // The signature is compared in constant time.
-        if hmac_sha256(token.signing_string, key)
-            .verify_slice(&token.signature)
-            .is_err()
-        {
-            return Err(Error::TokenSignatureInvalid("signature is invalid".into()));
+        // Perform signature validation
+        match token.method.as_str() {
+            SIGNING_METHOD_HS256 => {
+                // The signature is compared in constant time.
+                if hmac_sha256(token.signing_string, key)
+                    .verify_slice(&token.signature)
+                    .is_err()
+                {
+                    return Err(Error::TokenSignatureInvalid("signature is invalid".into()));
+                }
+            }
+            SIGNING_METHOD_ED_DSA => {
+                verify_ed25519(token.signing_string, &token.signature, key)
+                    .map_err(Error::TokenSignatureInvalid)?;
+            }
+            // The other methods of the library take keys that are not bytes.
+            _ => {
+                return Err(Error::TokenSignatureInvalid(
+                    "key is of invalid type".into(),
+                ));
+            }
         }
 
         // Validate Claims

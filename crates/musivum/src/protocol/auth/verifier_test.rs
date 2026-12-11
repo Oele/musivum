@@ -1,9 +1,12 @@
 // Ported from LiveKit's protocol, auth/verifier_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Where the original signs claims it wrote by hand with
-// its JWT library (`jwt.MapClaims`), this signs a JSON value with `jwt::signed_string`. The
-// original has one test; the others here are new and say so.
+// its JWT library (`jwt.MapClaims`), this signs a JSON value with `jwt::signed_string` or
+// `jwt::signed_string_ed_dsa`; where it makes a token with the public key of Ed25519 as the
+// secret, which is not text here, it signs the claims with that key with `jwt::signed_string`.
+// A key of Ed25519 is drawn with `jwt::generate_ed25519_key`. `require.ErrorIs` is a match on
+// the error. The original has two tests; the others here are new and say so.
 
 use std::collections::HashMap;
 
@@ -162,6 +165,176 @@ fn test_verifier() {
         assert_eq!(None, video.can_subscribe);
         assert_eq!(None, video.can_publish);
         assert_eq!(Some(false), video.can_publish_data);
+    }
+}
+
+#[test]
+fn test_verify_with_key() {
+    use crate::protocol::auth::jwt::{ClaimsError, Error as JwtError};
+
+    let api_key = "APID3B67uxk4Nj2GKiRPibAZ9";
+    let secret = "YHC-CUhbQhGeVCaYgn1BNA++";
+    let (public, private) = jwt::generate_ed25519_key();
+    let v1_key = VerificationKey {
+        version: 1,
+        secret: secret.into(),
+        ..Default::default()
+    };
+    let v2_key = VerificationKey {
+        version: 2,
+        public_key: public.clone(),
+        ..Default::default()
+    };
+
+    let grant = VideoGrant {
+        room_join: true,
+        room: "myroom".into(),
+        ..Default::default()
+    };
+    let hs_token = AccessToken::new(api_key, secret)
+        .set_video_grant(grant.clone())
+        .set_identity("me")
+        .to_jwt()
+        .unwrap();
+    let ed_token = AccessToken::new_with_private_key(api_key, &private)
+        .set_video_grant(grant.clone())
+        .set_identity("me")
+        .to_jwt()
+        .unwrap();
+
+    let parse = |token: &str| -> ApiKeyTokenVerifier {
+        let v = parse_api_token(token).unwrap();
+        assert_eq!(api_key, v.api_key());
+        assert_eq!("me", v.identity());
+        v
+    };
+    let in_an_hour = || jwt::time_now().unix_secs() + 3600;
+
+    // v1 key verifies HS256
+    {
+        let (_, decoded) = parse(&hs_token).verify_with_key(&v1_key).unwrap();
+        assert_eq!(Some(&grant), decoded.video.as_ref());
+    }
+
+    // v2 key verifies EdDSA
+    {
+        let (_, decoded) = parse(&ed_token).verify_with_key(&v2_key).unwrap();
+        assert_eq!(Some(&grant), decoded.video.as_ref());
+    }
+
+    // v2 key refuses HS256
+    {
+        let err = parse(&hs_token).verify_with_key(&v2_key).unwrap_err();
+        assert!(matches!(err, Error::KeyAlgorithmMismatch(..)), "{err}");
+    }
+
+    // v1 key refuses EdDSA
+    {
+        let err = parse(&ed_token).verify_with_key(&v1_key).unwrap_err();
+        assert!(matches!(err, Error::KeyAlgorithmMismatch(..)), "{err}");
+    }
+
+    // v2 key refuses HS256 signed with the public key as secret
+    {
+        // algorithm confusion: the attacker knows the public key and uses it as an HMAC secret
+        let token = jwt::signed_string(
+            &json!({"iss": api_key, "sub": "me", "exp": in_an_hour(), "video": {"roomJoin": true, "room": "myroom"}}),
+            &public,
+        )
+        .unwrap();
+        let err = parse(&token).verify_with_key(&v2_key).unwrap_err();
+        assert!(matches!(err, Error::KeyAlgorithmMismatch(..)), "{err}");
+    }
+
+    // v2 key refuses EdDSA signed with another key
+    {
+        let (_, other_private) = jwt::generate_ed25519_key();
+        let token = AccessToken::new_with_private_key(api_key, &other_private)
+            .set_identity("me")
+            .to_jwt()
+            .unwrap();
+        assert!(parse(&token).verify_with_key(&v2_key).is_err());
+    }
+
+    // v2 key refuses a token with no kid or a kid that is not the issuer
+    for kid in ["", "APIother"] {
+        let claims = json!({"iss": api_key, "sub": "me", "exp": in_an_hour()});
+        let header: &[(&str, &str)] = if kid.is_empty() { &[] } else { &[("kid", kid)] };
+        let token = jwt::signed_string_ed_dsa(&claims, header, &private).unwrap();
+        let err = parse(&token).verify_with_key(&v2_key).unwrap_err();
+        assert_eq!(Error::KeyIdMismatch, err, "{kid}");
+    }
+
+    // v2 key refuses a token that is not of the v2 type
+    {
+        // jwt sets typ to JWT by default
+        let claims = json!({"iss": api_key, "sub": "me", "exp": in_an_hour()});
+        let token = jwt::signed_string_ed_dsa(&claims, &[("kid", api_key)], &private).unwrap();
+        let err = parse(&token).verify_with_key(&v2_key).unwrap_err();
+        assert_eq!(Error::TokenTypeMismatch, err);
+    }
+
+    // expired EdDSA token is refused
+    {
+        let claims =
+            json!({"iss": api_key, "sub": "me", "exp": jwt::time_now().unix_secs() - 3600});
+        let token = jwt::signed_string_ed_dsa(&claims, &[], &private).unwrap();
+        let err = parse(&token).verify_with_key(&v2_key).unwrap_err();
+        assert!(
+            matches!(&err, Error::Jwt(JwtError::TokenInvalidClaims(errs)) if errs.contains(&ClaimsError::TokenExpired)),
+            "{err}"
+        );
+    }
+
+    // v1 key with empty secret is refused
+    {
+        let err = parse(&hs_token)
+            .verify_with_key(&VerificationKey {
+                version: 1,
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(Error::KeysMissing, err);
+    }
+
+    // v2 key with empty or wrong-size public key is refused
+    {
+        let err = parse(&ed_token)
+            .verify_with_key(&VerificationKey {
+                version: 2,
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(Error::KeysMissing, err);
+        let err = parse(&ed_token)
+            .verify_with_key(&VerificationKey {
+                version: 2,
+                public_key: public[..16].to_vec(),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(Error::InvalidPublicKey, err);
+    }
+
+    // unknown version is refused
+    for version in [0, 3] {
+        let err = parse(&hs_token)
+            .verify_with_key(&VerificationKey {
+                version,
+                secret: secret.into(),
+                public_key: public.clone(),
+            })
+            .unwrap_err();
+        assert!(matches!(err, Error::UnsupportedKeyVersion(_)), "{err}");
+    }
+
+    // Verify refuses EdDSA
+    {
+        let v = parse(&ed_token);
+        let err = v.verify(secret).unwrap_err();
+        assert!(matches!(err, Error::KeyAlgorithmMismatch(..)), "{err}");
+        let err = v.verify(&public).unwrap_err();
+        assert!(matches!(err, Error::KeyAlgorithmMismatch(..)), "{err}");
     }
 }
 
@@ -968,13 +1141,16 @@ fn unusual_tokens_are_taken_and_refused_as_the_go_implementation_does() {
         ),
     );
 
-    // The header.
+    // The header. At the pin before v1.14.0 the original refused another known algorithm
+    // as "token signature is invalid: signing method {alg} is invalid"; since v1.14.0 it
+    // compares the token's algorithm with the key's first (written from the release's code,
+    // not from a run of it).
     let claims = format!("{{{base},\"exp\":{exp}}}");
-    for alg in ["HS512", "none", "RS256"] {
+    for alg in ["HS512", "none", "RS256", "EdDSA"] {
         assert_outcome(
             &format!("header alg {alg}"),
             verify_error(&format!(
-                "token signature is invalid: signing method {alg} is invalid"
+                "token signing algorithm does not match the API key: key requires HS256, token uses {alg}"
             )),
             &sign(&format!(r#"{{"alg":"{alg}","typ":"JWT"}}"#), &claims),
         );

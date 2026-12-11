@@ -1,9 +1,10 @@
 // Ported from LiveKit's protocol, auth/accesstoken_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The key and the secret of a test are made up here
 // (the original draws them with `guid.New` and `utils.RandomSecret`, which are not ported).
-// The tests at the end are new and say so.
+// A key of Ed25519 is drawn with `jwt::generate_ed25519_key`, Go's `ed25519.GenerateKey`. The
+// tests at the end are new and say so.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -22,6 +23,30 @@ fn test_access_token() {
         let token = AccessToken::new("", "");
         let err = token.to_jwt().unwrap_err();
         assert_eq!(Error::KeysMissing, err);
+
+        let (api_key, _) = api_keypair();
+        let err = AccessToken::new_with_private_key(&api_key, &[])
+            .to_jwt()
+            .unwrap_err();
+        assert_eq!(Error::KeysMissing, err);
+        let err = AccessToken::new_with_private_key(&api_key, &[0; 16])
+            .to_jwt()
+            .unwrap_err();
+        assert_eq!(Error::KeysMissing, err);
+    }
+
+    // private key signs with EdDSA
+    {
+        let (api_key, _) = api_keypair();
+        let (_, private) = jwt::generate_ed25519_key();
+        let value = AccessToken::new_with_private_key(&api_key, &private)
+            .set_identity("user")
+            .to_jwt()
+            .unwrap();
+
+        let token = jwt::parse_unverified::<TokenClaims>(&value).unwrap();
+        assert_eq!("EdDSA", token.method);
+        assert_eq!(api_key, token.claims.registered_claims.issuer);
     }
 
     // generates a decode-able key
@@ -36,6 +61,10 @@ fn test_access_token() {
             admin: true,
             ..Default::default()
         };
+        let messaging_grant = MessagingGrant {
+            send: true,
+            ..Default::default()
+        };
         let agent_grant = AgentGrant {
             admin: true,
             ..Default::default()
@@ -44,6 +73,7 @@ fn test_access_token() {
         let at = AccessToken::new(&api_key, &secret)
             .set_video_grant(video_grant.clone())
             .set_sip_grant(sip_grant.clone())
+            .set_messaging_grant(messaging_grant.clone())
             .set_inference_grant(inference_grant.clone())
             .set_agent_grant(agent_grant.clone())
             .set_valid_for(time::MINUTE * 5)
@@ -60,6 +90,7 @@ fn test_access_token() {
         assert_eq!(Kind::Agent, decoded_grant.get_participant_kind());
         assert_eq!(Some(video_grant), decoded_grant.video);
         assert_eq!(Some(sip_grant), decoded_grant.sip);
+        assert_eq!(Some(messaging_grant), decoded_grant.messaging);
         assert_eq!(Some(agent_grant), decoded_grant.agent);
         assert_eq!(Some(inference_grant), decoded_grant.inference);
     }
@@ -314,6 +345,28 @@ fn decode_claims(raw: &str) -> String {
     assert_eq!(3, parts.len());
     let body = URL_SAFE_NO_PAD.decode(parts[1]).unwrap();
     String::from_utf8(body).unwrap()
+}
+
+#[test]
+fn test_observability_grant_round_trip() {
+    let (api_key, secret) = api_keypair();
+    let grant = ObservabilityGrant {
+        client_write: true,
+        ..Default::default()
+    };
+    let raw = AccessToken::new(&api_key, &secret)
+        .set_observability_grant(grant.clone())
+        .set_valid_for(time::MINUTE)
+        .to_jwt()
+        .unwrap();
+
+    // the claim key is camelCase, and an unset write is omitted
+    let claims = decode_claims(&raw);
+    assert!(claims.contains(r#""observability":{"clientWrite":true}"#));
+
+    let v = parse_api_token(&raw).unwrap();
+    let (_, decoded) = v.verify(&secret).unwrap();
+    assert_eq!(Some(grant), decoded.observability);
 }
 
 // The key and the secret of the tokens that go between this code and the Go original. They

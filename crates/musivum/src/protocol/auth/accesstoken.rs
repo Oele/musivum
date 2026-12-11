@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, auth/accesstoken.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, auth/accesstoken.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The setters take the token and give it back, so that
 // they chain as the original's do. A grant is handed over to the token (the original keeps
@@ -6,6 +6,8 @@
 // takes a grant away, as nil does. `get_grants` gives the grants to read, where the original
 // gives a pointer through which they can be changed too. The JWT library of the original is
 // `jwt.rs`, and the time is the system's clock (`jwt::time_now`), not `crate::go::time::now`.
+// The private key of Ed25519 is Go's form of it, the seed and the public key, as bytes; none is
+// an empty one, where Go's is nil.
 
 use std::collections::HashMap;
 
@@ -13,12 +15,13 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::grants::{
-    AgentEndpointGrant, AgentGrant, AgentThreadGrant, ClaimGrants, InferenceGrant,
-    ObservabilityGrant, RoomConfiguration, SipGrant, VideoGrant,
+    AgentDatabaseGrant, AgentEndpointGrant, AgentGrant, AgentThreadGrant, ClaimGrants,
+    InferenceGrant, MessagingGrant, ObservabilityGrant, RoomConfiguration, SipGrant, VideoGrant,
 };
 use super::interfaces::Error;
 use super::json;
-use super::jwt::{self, Claims, NumericDate, RegisteredClaims};
+use super::jwt::{self, Claims, NumericDate, RegisteredClaims, SignError};
+use super::verifier::TOKEN_TYPE_V2;
 use crate::go::time::{self, Duration};
 use crate::protocol::livekit;
 
@@ -63,6 +66,7 @@ const DEFAULT_VALID_DURATION: Duration = Duration(6 * time::HOUR.0);
 pub struct AccessToken {
     api_key: String,
     secret: String,
+    private_key: Vec<u8>,
     grant: ClaimGrants,
     valid_for: Duration,
     allow_sensitive_credentials: bool,
@@ -73,6 +77,22 @@ impl AccessToken {
         AccessToken {
             api_key: key.to_string(),
             secret: secret.to_string(),
+            private_key: Vec::new(),
+            grant: ClaimGrants::default(),
+            valid_for: Duration::ZERO,
+            allow_sensitive_credentials: false,
+        }
+    }
+
+    // NewAccessTokenWithPrivateKey returns a token that ToJWT signs with EdDSA,
+    // for a version 2 key.
+    //
+    // Do not use it yet: no LiveKit server or SDK supports version 2 keys.
+    pub fn new_with_private_key(key: &str, private_key: &[u8]) -> AccessToken {
+        AccessToken {
+            api_key: key.to_string(),
+            secret: String::new(),
+            private_key: private_key.to_vec(),
             grant: ClaimGrants::default(),
             valid_for: Duration::ZERO,
             allow_sensitive_credentials: false,
@@ -126,6 +146,11 @@ impl AccessToken {
         self
     }
 
+    pub fn set_messaging_grant(mut self, grant: impl Into<Option<MessagingGrant>>) -> AccessToken {
+        self.grant.messaging = grant.into();
+        self
+    }
+
     pub fn set_agent_grant(mut self, grant: impl Into<Option<AgentGrant>>) -> AccessToken {
         self.grant.agent = grant.into();
         self
@@ -157,6 +182,14 @@ impl AccessToken {
         grant: impl Into<Option<AgentThreadGrant>>,
     ) -> AccessToken {
         self.grant.agent_thread = grant.into();
+        self
+    }
+
+    pub fn set_agent_database_grant(
+        mut self,
+        grant: impl Into<Option<AgentDatabaseGrant>>,
+    ) -> AccessToken {
+        self.grant.agent_database = grant.into();
         self
     }
 
@@ -214,7 +247,9 @@ impl AccessToken {
     }
 
     pub fn to_jwt(&self) -> Result<String, Error> {
-        if self.api_key.is_empty() || self.secret.is_empty() {
+        if self.api_key.is_empty()
+            || (self.secret.is_empty() && self.private_key.len() != jwt::ED25519_PRIVATE_KEY_SIZE)
+        {
             return Err(Error::KeysMissing);
         }
 
@@ -241,6 +276,17 @@ impl AccessToken {
             },
             claim_grants: self.grant.clone(),
         };
+        if !self.private_key.is_empty() {
+            return jwt::signed_string_ed_dsa(
+                &claims,
+                &[("kid", &self.api_key), ("typ", TOKEN_TYPE_V2)],
+                &self.private_key,
+            )
+            .map_err(|err| match err {
+                SignError::Json(err) => Error::Json(err.to_string()),
+                SignError::Jwt(err) => Error::Jwt(err),
+            });
+        }
         jwt::signed_string(&claims, self.secret.as_bytes())
             .map_err(|err| Error::Json(err.to_string()))
     }

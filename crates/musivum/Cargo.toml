@@ -33,6 +33,9 @@ rayon = "1.12.0"
 # The HTTP client webhooks are sent with (protocol/webhook/httpclient.rs): rustls with ring and
 # the system's root certificates, no OpenSSL.
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-native-roots"] }
+# Ed25519 for the tokens of version 2 keys (protocol/auth/jwt.rs), and AES-GCM for a test of the
+# buffer that upstream writes with Go's crypto/aes. Already in the build through rustls and rtc.
+ring = "0.17.14"
 # Its errors, to tell a certificate that is not trusted, and the TLS configuration it is given
 # with ring's provider named (protocol/webhook/retryablehttp.rs). Already in the build through
 # rtc and reqwest.
@@ -67,8 +70,5 @@ musivum-fakes = { version = "0.0.0", path = "../musivum-fakes" }
 # Certificates for the tests of the TURN server's TLS (webrtc/turn/server_test.rs,
 # service/turn_test.rs). Already in the build through rtc.
 rcgen = "0.14.10"
-# AES-GCM for a test of the buffer that upstream writes with Go's crypto/aes. Already in the
-# build through rtc.
-ring = "0.17.14"
 tokio = { version = "1.54.1", features = ["test-util", "rt-multi-thread", "macros", "io-util"] }
 tracing-subscriber = "0.3.23"

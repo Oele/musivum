@@ -1,8 +1,10 @@
-// Ported from LiveKit's protocol, auth/interfaces.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, auth/interfaces.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors of the package are one enum, which also
-// carries what the original passes on from its JWT and YAML libraries; a key is bytes where
-// the original takes `interface{}`. The generated fakes (`authfakes`) are not ported.
+// carries what the original passes on from its JWT and YAML libraries, and the two errors
+// that `verifier.go` wraps with what it found (`fmt.Errorf("%w: ...")`) carry that; a key is
+// bytes where the original takes `interface{}`. The generated fakes (`authfakes`) are not
+// ported.
 
 use super::grants::ClaimGrants;
 use super::jwt;
@@ -11,6 +13,21 @@ use super::jwt;
 pub enum Error {
     #[error("missing API key or secret key")]
     KeysMissing,
+
+    /// ErrKeyAlgorithmMismatch, with the algorithm the key requires and the one the token
+    /// uses.
+    #[error("token signing algorithm does not match the API key: key requires {0}, token uses {1}")]
+    KeyAlgorithmMismatch(String, String),
+    /// ErrUnsupportedKeyVersion, with the version.
+    #[error("unsupported API key version: {0}")]
+    UnsupportedKeyVersion(i64),
+    #[error("invalid API key public key")]
+    InvalidPublicKey,
+    #[error("token kid header does not match its issuer")]
+    KeyIdMismatch,
+    #[error("token typ header does not match the API key version")]
+    TokenTypeMismatch,
+
     // ErrSensitiveCredentials of grants.go
     #[error("room configuration should not contain sensitive credentials")]
     SensitiveCredentials,
