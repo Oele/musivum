@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/uptrackmanager.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/uptrackmanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `NewUpTrackManager` is `UpTrackManager::new` and gives
 // an `Arc`, which keeps a `Weak` of itself for the callback it hands a published track. What
@@ -16,8 +16,7 @@
 // branch for a `*MediaTrack`, which asks the track for its own debug info, is not here
 // yet: `mediatrack.go` is not ported, so every track is described by its ID, kind and mute
 // state. `ErrSubscriptionPermissionNeedsId` is `Error::SubscriptionPermissionNeedsId` in
-// `errors.rs`. Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208),
-// 042900449 (livekit/livekit#5335).
+// `errors.rs`.
 // Who holds whom: the manager holds its published tracks. The callback it gives a track
 // (`add_on_close`) holds the manager and the track weakly, since the track keeps the
 // callback. The manager keeps the callbacks of `on_up_track_manager_close` and

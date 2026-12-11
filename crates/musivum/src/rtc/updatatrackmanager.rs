@@ -1,11 +1,8 @@
-// Ported from LiveKit, pkg/rtc/updatatrackmanager.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/updatatrackmanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the fields `lock` guards are in the lock; the
 // participant of the params is a `Weak` (see below), and a manager whose participant is
-// gone tells no listener; `to_proto` returns the infos by value. The tests before
-// `test_up_data_track_manager_close` are new: the original has none at v1.13.11.
-// Has upstream's fixes after v1.13.11: 6c88c9860 (livekit/livekit#5246), 042900449
-// (livekit/livekit#5335).
+// gone tells no listener; `to_proto` returns the infos by value.
 // Who holds whom: the manager holds the data tracks strongly until they are removed or it
 // is closed. It belongs to its participant, which it holds weakly.
 

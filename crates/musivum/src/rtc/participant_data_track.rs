@@ -1,12 +1,11 @@
-// Ported from LiveKit, pkg/rtc/participant_data_track.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_data_track.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The methods are those of `ParticipantImpl`
-// (participant.rs), in an `impl` block of their own. `NewBytesTrackStats` takes no kind, kind
-// details or reporter here (signalanddatastats.rs). A request is logged by its `Debug`, where
-// the original logs it through `logger.Proto`. A message of the data track that does not
-// decode is taken from the slice of the data channel into `Bytes`, as the decoder takes it.
-// Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163), 042900449
-// (livekit/livekit#5335).
+// (participant.rs), in an `impl` block of their own. `NewBytesTrackStats` takes no track name,
+// kind, kind details or reporter here (signalanddatastats.rs). A request is logged by its
+// `Debug`, where the original logs it through `logger.Proto`. A message of the data track that
+// does not decode is taken from the slice of the data channel into `Bytes`, as the decoder
+// takes it.
 
 use std::sync::Arc;
 

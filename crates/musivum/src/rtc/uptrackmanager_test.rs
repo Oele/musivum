@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/uptrackmanager_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/uptrackmanager_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks; `defaultUptrackManagerParams`
 // is a function, as the params are not copied; what the tests read and write of the
@@ -6,8 +6,6 @@
 // `capturedClientLogs`, a logger that counts the warnings and the bytes of their fields as
 // JSON, is the log capture of `testutils`: the warnings are the lines it captured, and the
 // bytes those of the lines.
-// Has upstream's fixes after v1.13.11: bcd327976 (livekit/livekit#5208), 042900449
-// (livekit/livekit#5335).
 
 use super::*;
 

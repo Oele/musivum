@@ -1,10 +1,11 @@
-// New for musivum: the original has no test of the manager at v1.13.11. What is expected is
-// the original's: it is what a Go test laid over `pkg/rtc` at v1.13.11 printed for the same
-// calls, but for what closing tells the listener, which upstream changed after v1.13.11
-// (6c88c9860, livekit/livekit#5246), and for the tracks adding refuses, since 042900449
-// (livekit/livekit#5335). The tests from `test_up_data_track_manager_close` on are upstream's
-// own, from the updatatrackmanager_test.go it added with that change (copyright 2026 LiveKit,
-// Inc., Apache License 2.0), with the names 042900449 gives their tracks.
+// Ported from LiveKit, pkg/rtc/updatatrackmanager_test.go at v1.14.0.
+// Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Changes: translated from Go to Rust; the subtests are blocks. The manager holds its
+// participant weakly, as the participant gives it: the test holds it. The tests after
+// upstream's are new for musivum. What they expect is the original's: it is what a Go test
+// laid over `pkg/rtc` at v1.13.11 printed for the same calls, but for what closing tells the
+// listener (livekit/livekit#5246) and for the tracks adding refuses (livekit/livekit#5335),
+// which are v1.14.0's.
 
 use std::sync::Arc;
 
@@ -12,6 +13,116 @@ use super::*;
 use crate::protocol::livekit::request_response::Reason;
 use crate::protocol::logger;
 use crate::rtc::types::{FakeDataTrack, FakeParticipant, FakeParticipantListener};
+
+fn new_up_data_track_manager_for_test() -> (
+    UpDataTrackManager,
+    Arc<dyn types::Participant>,
+    Arc<FakeParticipantListener>,
+) {
+    let listener = Arc::new(FakeParticipantListener::default());
+    let participant = Arc::new(FakeParticipant::default());
+    participant.get_participant_listener_returns(listener.clone());
+    // the manager holds it weakly: the test holds it
+    let participant: Arc<dyn types::Participant> = participant;
+
+    (
+        UpDataTrackManager::new(UpDataTrackManagerParams {
+            logger: logger::get_logger(),
+            participant: Arc::downgrade(&participant),
+            limit_config: Default::default(),
+        }),
+        participant,
+        listener,
+    )
+}
+
+fn new_fake_data_track_for_test(handle: u16) -> Arc<FakeDataTrack> {
+    let dt = Arc::new(FakeDataTrack::default());
+    dt.pub_handle_returns(handle);
+    // the manager rejects a second track with the same name
+    dt.name_returns(handle.to_string());
+    dt
+}
+
+fn unpublished_data_tracks(
+    listener: &FakeParticipantListener,
+    participant: &Arc<dyn types::Participant>,
+) -> Vec<Arc<dyn types::DataTrack>> {
+    let mut tracks = Vec::new();
+    for i in 0..listener.on_data_track_unpublished_call_count() {
+        let (p, dt) = listener.on_data_track_unpublished_args_for_call(i);
+        assert!(Arc::ptr_eq(participant, &p));
+        tracks.push(dt);
+    }
+    tracks
+}
+
+#[test]
+fn test_up_data_track_manager_close() {
+    {
+        // reports each track unpublished once
+        let (u, participant, listener) = new_up_data_track_manager_for_test();
+        let dt1 = new_fake_data_track_for_test(1);
+        let dt2 = new_fake_data_track_for_test(2);
+        u.add_published_data_track(dt1.clone());
+        u.add_published_data_track(dt2.clone());
+
+        u.close();
+
+        // `require.ElementsMatch`: the same tracks, in any order
+        let tracks = unpublished_data_tracks(&listener, &participant);
+        assert_eq!(2, tracks.len());
+        assert!(tracks.iter().any(|t| is_track(Some(t.clone()), &dt1)));
+        assert!(tracks.iter().any(|t| is_track(Some(t.clone()), &dt2)));
+        assert_eq!(1, dt1.close_call_count());
+        assert_eq!(1, dt2.close_call_count());
+        assert!(u.get_published_data_tracks().is_empty());
+    }
+
+    {
+        // second close reports nothing
+        let (u, _participant, listener) = new_up_data_track_manager_for_test();
+        let dt = new_fake_data_track_for_test(1);
+        u.add_published_data_track(dt.clone());
+
+        u.close();
+        u.close();
+
+        assert_eq!(1, listener.on_data_track_unpublished_call_count());
+        assert_eq!(1, dt.close_call_count());
+    }
+
+    {
+        // track unpublished before close is not reported again
+        let (u, participant, listener) = new_up_data_track_manager_for_test();
+        let dt1 = new_fake_data_track_for_test(1);
+        let dt2 = new_fake_data_track_for_test(2);
+        u.add_published_data_track(dt1.clone());
+        u.add_published_data_track(dt2.clone());
+
+        u.remove_published_data_track(dt1.clone());
+        u.close();
+
+        let tracks = unpublished_data_tracks(&listener, &participant);
+        assert_eq!(2, tracks.len());
+        assert!(is_track(Some(tracks[0].clone()), &dt1));
+        assert!(is_track(Some(tracks[1].clone()), &dt2));
+        assert_eq!(1, dt1.close_call_count());
+        assert_eq!(1, dt2.close_call_count());
+    }
+
+    {
+        // no tracks reports nothing
+        let (u, _participant, listener) = new_up_data_track_manager_for_test();
+
+        u.close();
+
+        assert_eq!(0, listener.on_data_track_unpublished_call_count());
+    }
+}
+
+// ------------------------------------------------
+// New for musivum, from here on.
 
 fn new_data_track(pub_handle: u16, name: &str) -> Arc<FakeDataTrack> {
     let dt = Arc::new(FakeDataTrack::default());
@@ -30,10 +141,8 @@ fn is_track(dt: Option<Arc<dyn types::DataTrack>>, expected: &Arc<FakeDataTrack>
     dt.is_some_and(|dt| std::ptr::addr_eq(Arc::as_ptr(&dt), Arc::as_ptr(expected)))
 }
 
-// The manager keeps one track per handle. Since 042900449 (livekit/livekit#5335) upstream it
-// refuses, and closes, a second track under a handle that is taken or of a name that is taken,
-// and any track once it is closed; at v1.13.11 the second took the place of the first, which
-// was not closed, and a closed manager took a track.
+// The manager keeps one track per handle. It refuses, and closes, a second track under a
+// handle that is taken or of a name that is taken, and any track once it is closed.
 #[test]
 fn the_manager_keeps_the_published_data_tracks_by_handle() {
     let listener = Arc::new(FakeParticipantListener::default());
@@ -119,8 +228,7 @@ fn the_manager_keeps_the_published_data_tracks_by_handle() {
     assert_eq!(1, first.close_call_count());
     assert_eq!(1, listener.on_data_track_unpublished_call_count());
 
-    // closing closes what is left, once, and tells the listener of each, once (since
-    // 6c88c9860 upstream; v1.13.11 told nobody)
+    // closing closes what is left, once, and tells the listener of each, once
     u.close();
     assert!(u.get_published_data_tracks().is_empty());
     assert_eq!(1, other.close_call_count());
@@ -166,113 +274,4 @@ fn a_manager_whose_participant_is_gone_tells_nobody() {
     assert_eq!(1, dt.close_call_count());
     assert_eq!(0, listener.on_data_track_published_call_count());
     assert_eq!(0, listener.on_data_track_unpublished_call_count());
-}
-
-fn new_up_data_track_manager_for_test() -> (
-    UpDataTrackManager,
-    Arc<dyn types::Participant>,
-    Arc<FakeParticipantListener>,
-) {
-    let listener = Arc::new(FakeParticipantListener::default());
-    let participant = Arc::new(FakeParticipant::default());
-    participant.get_participant_listener_returns(listener.clone());
-    // the manager holds it weakly: the test holds it
-    let participant: Arc<dyn types::Participant> = participant;
-
-    (
-        UpDataTrackManager::new(UpDataTrackManagerParams {
-            logger: logger::get_logger(),
-            participant: Arc::downgrade(&participant),
-            limit_config: Default::default(),
-        }),
-        participant,
-        listener,
-    )
-}
-
-fn new_fake_data_track_for_test(handle: u16) -> Arc<FakeDataTrack> {
-    let dt = Arc::new(FakeDataTrack::default());
-    dt.pub_handle_returns(handle);
-    // the manager rejects a second track with the same name
-    dt.name_returns(handle.to_string());
-    dt
-}
-
-fn unpublished_data_tracks(
-    listener: &FakeParticipantListener,
-    participant: &Arc<dyn types::Participant>,
-) -> Vec<Arc<dyn types::DataTrack>> {
-    let mut tracks = Vec::new();
-    for i in 0..listener.on_data_track_unpublished_call_count() {
-        let (p, dt) = listener.on_data_track_unpublished_args_for_call(i);
-        assert!(Arc::ptr_eq(participant, &p));
-        tracks.push(dt);
-    }
-    tracks
-}
-
-// Upstream's `TestUpDataTrackManagerClose`, from updatatrackmanager_test.go after v1.13.11
-// (6c88c9860, livekit/livekit#5246), translated from Go to Rust; the subtests are blocks.
-#[test]
-fn test_up_data_track_manager_close() {
-    {
-        // reports each track unpublished once
-        let (u, participant, listener) = new_up_data_track_manager_for_test();
-        let dt1 = new_fake_data_track_for_test(1);
-        let dt2 = new_fake_data_track_for_test(2);
-        u.add_published_data_track(dt1.clone());
-        u.add_published_data_track(dt2.clone());
-
-        u.close();
-
-        // `require.ElementsMatch`: the same tracks, in any order
-        let tracks = unpublished_data_tracks(&listener, &participant);
-        assert_eq!(2, tracks.len());
-        assert!(tracks.iter().any(|t| is_track(Some(t.clone()), &dt1)));
-        assert!(tracks.iter().any(|t| is_track(Some(t.clone()), &dt2)));
-        assert_eq!(1, dt1.close_call_count());
-        assert_eq!(1, dt2.close_call_count());
-        assert!(u.get_published_data_tracks().is_empty());
-    }
-
-    {
-        // second close reports nothing
-        let (u, _participant, listener) = new_up_data_track_manager_for_test();
-        let dt = new_fake_data_track_for_test(1);
-        u.add_published_data_track(dt.clone());
-
-        u.close();
-        u.close();
-
-        assert_eq!(1, listener.on_data_track_unpublished_call_count());
-        assert_eq!(1, dt.close_call_count());
-    }
-
-    {
-        // track unpublished before close is not reported again
-        let (u, participant, listener) = new_up_data_track_manager_for_test();
-        let dt1 = new_fake_data_track_for_test(1);
-        let dt2 = new_fake_data_track_for_test(2);
-        u.add_published_data_track(dt1.clone());
-        u.add_published_data_track(dt2.clone());
-
-        u.remove_published_data_track(dt1.clone());
-        u.close();
-
-        let tracks = unpublished_data_tracks(&listener, &participant);
-        assert_eq!(2, tracks.len());
-        assert!(is_track(Some(tracks[0].clone()), &dt1));
-        assert!(is_track(Some(tracks[1].clone()), &dt2));
-        assert_eq!(1, dt1.close_call_count());
-        assert_eq!(1, dt2.close_call_count());
-    }
-
-    {
-        // no tracks reports nothing
-        let (u, _participant, listener) = new_up_data_track_manager_for_test();
-
-        u.close();
-
-        assert_eq!(0, listener.on_data_track_unpublished_call_count());
-    }
 }

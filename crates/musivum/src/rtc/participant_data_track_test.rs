@@ -1,13 +1,10 @@
-// Ported from LiveKit, pkg/rtc/participant_data_track_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_data_track_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks that carry their names in the
-// messages of their assertions. Upstream added this file after v1.13.11, with the fix it
-// tests. `p.params.EnableDataTracks = true`, set after the participant is made upstream, is
-// an option of `new_participant_for_test_with_opts` (participant_internal_test.rs), which
-// makes the participant of `newParticipantForTest` here. The room of a test is that of
-// room_test.rs.
-// Has upstream's fixes after v1.13.11: 84aae1d10 (livekit/livekit#5163), 6c88c9860
-// (livekit/livekit#5246), 042900449 (livekit/livekit#5335).
+// messages of their assertions. `p.params.EnableDataTracks = true`, set after the
+// participant is made upstream, is an option of `new_participant_for_test_with_opts`
+// (participant_internal_test.rs), which makes the participant of `newParticipantForTest`
+// here. The room of a test is that of room_test.rs. The last test is new.
 
 use super::*;
 use crate::rtc::participant::participant_internal_test::{
