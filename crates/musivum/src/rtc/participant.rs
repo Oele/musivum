@@ -3119,7 +3119,7 @@ impl ParticipantImpl {
     fn setup_transport_manager_callbacks(&self) {
         let weak = self.this.clone();
         self.transport_manager.on_ice_config_changed(Box::new(
-            move |ice_config: &livekit::IceConfig| {
+            move |ice_config: &livekit::IceConfig, _learned: bool| {
                 let Some(p) = weak.upgrade() else {
                     return;
                 };

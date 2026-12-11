@@ -4560,6 +4560,31 @@ impl DataChannelLogObject<'_> {
     }
 }
 
+// What the tests of transportmanager.rs reach into, as upstream's tests in the same package
+// do with the fields.
+#[cfg(test)]
+impl PcTransport {
+    // `t.pc`
+    pub(super) fn test_pc(&self) -> &PeerConnection {
+        &self.pc
+    }
+
+    // `t.connectionDetails`
+    pub(super) fn test_connection_details(&self) -> &types::IceConnectionDetails {
+        &self.connection_details
+    }
+
+    // `t.reliableDC`
+    pub(super) fn test_reliable_dc(&self) -> Option<Arc<DataChannelWriter<DataChannel>>> {
+        self.lock.read().reliable_dc.clone()
+    }
+
+    // `t.iceFirstConnectedAt = at`
+    pub(super) fn test_set_ice_first_connected_at(&self, at: Time) {
+        self.lock.write().ice_first_connected_at = at;
+    }
+}
+
 #[cfg(test)]
 #[path = "transport_test.rs"]
 mod transport_test;

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transportmanager.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/transportmanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, against the transport of `transport_impl.rs` and
 // musivum's connection layer. What else differs:
@@ -43,16 +43,14 @@
 //   through, as `errors.Is` looks through a wrapped error.
 // - The media loss proxy's callback is set once the manager is made, after the transports;
 //   upstream sets it first. Nothing reports loss before `new` returns.
-// - `GetUnmatchMediaForOffer` is as upstream has it after v1.13.11, since 0d762b4 ("rtc:
-//   match publisher m-sections by mid, not by position", livekit/livekit#5122): an m-section
-//   of the offer is unmatched when the last answer has no section of its mid. v1.13.11 took
-//   the sections after the last answered one of the kind, and missed a new section that
-//   recycles the m-line of a stopped transceiver (JSEP 5.2.2) ahead of answered ones, as a
-//   client on a single connection makes when it publishes again (the Swift SDK stops the
-//   transceiver of an unpublished track): its codec preferences were never set.
 // - The `*sync.Once` the two transports share (`bufferFactoryOverflowOnce`) is an
 //   `Arc<std::sync::Once>`.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// - `canUseICETCP` asks whether the node has a TCP listener, where upstream asks the
+//   configuration for its `TCPMuxListener`.
+// - Not taken from v1.14.0, as in transport_impl.rs: `SendDataMessageUnlabeled(data)`
+//   (livekit/livekit#5113) keeps its v1.13.11 form with `use_raw` and `sender`, until
+//   participant.rs has its part of that change; `EnableDTLSPQC` (livekit/livekit#5310) and
+//   `DisableNominationFollower` are not carried.
 //
 // Who holds whom: the participant holds the manager. The manager holds its transports, its
 // media loss proxy and, in its params, the participant's two handlers. Each transport holds
@@ -130,7 +128,7 @@ impl transport::Handler for TransportManagerTransportHandler {
             );
         }
         if let Some(t) = self.t.get().and_then(Weak::upgrade) {
-            t.handle_connection_failed(is_short_lived);
+            t.handle_connection_failed(is_short_lived, ice_connection_info.r#type);
         }
         self.handler.on_failed(is_short_lived, ice_connection_info);
     }
@@ -287,7 +285,7 @@ struct TransportManagerInner {
     udp_rtt: u32,
 
     #[allow(clippy::type_complexity)]
-    on_ice_config_changed: Option<Arc<dyn Fn(&livekit::IceConfig) + Send + Sync>>,
+    on_ice_config_changed: Option<Arc<dyn Fn(&livekit::IceConfig, bool) + Send + Sync>>,
 }
 
 impl TransportManager {
@@ -445,6 +443,10 @@ impl TransportManager {
 
     pub fn subscriber_close(&self) {
         self.subscriber().close();
+    }
+
+    pub fn publisher_shutdown_ice(&self) {
+        self.publisher.shutdown_ice();
     }
 
     pub fn has_publisher_ice_ever_connected(&self) -> bool {
@@ -962,17 +964,20 @@ impl TransportManager {
         let mut is_short = false;
         let mut duration = Duration::ZERO;
         let mut reset_short_connection = false;
+        let mut failed = types::IceConnectionType::Unknown;
         match reason {
             livekit::ReconnectReason::RrPublisherFailed => {
                 // `if t.publisher != nil`: it always is
                 reset_short_connection = true;
                 (is_short, duration) = self.publisher.is_short_connection(time::now());
+                failed = self.publisher.get_ice_connection_type();
             }
 
             livekit::ReconnectReason::RrSubscriberFailed => {
                 if let Some(subscriber) = &self.subscriber {
                     reset_short_connection = true;
                     (is_short, duration) = subscriber.is_short_connection(time::now());
+                    failed = subscriber.get_ice_connection_type();
                 }
             }
 
@@ -980,9 +985,9 @@ impl TransportManager {
         }
 
         if is_short {
-            self.lock.write().reset_transport_configure_locked(false);
             infow!(self.params.logger, "short connection by client ice restart", "duration" => duration, "reason" => reason);
-            self.handle_connection_failed(is_short);
+            // does nothing when the server chose a fallback for this failure already
+            self.handle_connection_failed(is_short, failed);
         }
 
         if reset_short_connection {
@@ -997,6 +1002,11 @@ impl TransportManager {
     pub fn ice_restart(&self, ice_config: Option<&livekit::IceConfig>) -> Result<(), Error> {
         self.set_ice_config(ice_config);
 
+        // A resume back onto this node after ICE shutdown can't recover, the client needs a full reconnect.
+        if self.publisher.is_ice_shutdown() {
+            return Err(Error::IceRestartAfterShutdown);
+        }
+
         if let Some(subscriber) = &self.subscriber {
             return subscriber.ice_restart();
         }
@@ -1004,7 +1014,9 @@ impl TransportManager {
         Ok(())
     }
 
-    pub fn on_ice_config_changed(&self, f: Box<dyn Fn(&livekit::IceConfig) + Send + Sync>) {
+    // OnICEConfigChanged reports each change, learned is true for a fallback the transport chose after a failure.
+    #[allow(clippy::type_complexity)]
+    pub fn on_ice_config_changed(&self, f: Box<dyn Fn(&livekit::IceConfig, bool) + Send + Sync>) {
         self.lock.write().on_ice_config_changed = Some(Arc::from(f));
     }
 
@@ -1055,7 +1067,7 @@ impl TransportManager {
         }
 
         if let Some(on_ice_config_changed) = on_ice_config_changed {
-            on_ice_config_changed(ice_config);
+            on_ice_config_changed(ice_config, !reset);
         }
     }
 
@@ -1112,7 +1124,8 @@ impl TransportManager {
         }
     }
 
-    fn handle_connection_failed(&self, is_short_lived: bool) {
+    // handleConnectionFailed picks the next ICE preference, failed is the connection type of the transport that failed.
+    fn handle_connection_failed(&self, is_short_lived: bool, failed: types::IceConnectionType) {
         if !self.params.allow_tcp_fallback || self.params.use_one_shot_signalling_mode {
             return;
         }
@@ -1140,6 +1153,15 @@ impl TransportManager {
 
             let lowest_priority_connection_type = self.get_lowest_priority_connection_type();
 
+            // a transport that did not connect with the preference in use cannot fail any earlier
+            let mut is_short_lived = is_short_lived;
+            if failed == types::IceConnectionType::Unknown
+                && inner.ice_config.preference_subscriber
+                    != livekit::IceCandidateType::IctNone as i32
+            {
+                is_short_lived = true;
+            }
+
             //
             // Checking only `PreferenceSubscriber` field although any connection failure (PUBLISHER OR SUBSCRIBER) will
             // flow through here.
@@ -1148,6 +1170,19 @@ impl TransportManager {
             //
             // (`ICECandidateType` as Go's int32: see the header)
             let get_next = |ic: &livekit::IceConfig, inner: &TransportManagerInner| -> i32 {
+                if failed == types::IceConnectionType::Udp
+                    && ic.preference_subscriber != livekit::IceCandidateType::IctNone as i32
+                {
+                    // the UDP pair is older than the preference, which the ICE restart of this transport applies
+                    return ic.preference_subscriber;
+                } else if failed == types::IceConnectionType::Unknown
+                    && ic.preference_subscriber == livekit::IceCandidateType::IctTcp as i32
+                    && self.params.turns_enabled
+                {
+                    // the transport did not connect in TCP mode, try TURN/TLS as for a failed ICE/TCP connection
+                    return livekit::IceCandidateType::IctTls as i32;
+                }
+
                 match lowest_priority_connection_type {
                     types::IceConnectionType::Udp => {
                         // try ICE/TCP if ICE/UDP failed
@@ -1291,12 +1326,10 @@ impl TransportManager {
         let pending_data_channels =
             std::mem::take(&mut self.lock.write().pending_data_channels_publisher);
 
-        // one for all the channels, as upstream: a reliable channel after a lossy one is
-        // made unordered (see the report)
-        let mut ordered = true;
         let negotiated = true;
 
         for ci in &pending_data_channels {
+            let mut ordered = true;
             // `dcLabel, dcID, dcExisting, err`, Go's zero values for a label of none of the
             // three
             let res = match ci.label.as_str() {
@@ -1385,7 +1418,7 @@ impl TransportManager {
                 // the raw params handler only sends a leave request and does not
                 // reconfigure the transport, so the client would reconnect over UDP
                 // again and this path would keep firing
-                self.handle_connection_failed(true);
+                self.handle_connection_failed(true, types::IceConnectionType::Udp);
                 if self.params.use_single_peer_connection {
                     self.params
                         .publisher_handler
@@ -1435,6 +1468,11 @@ impl TransportManager {
 
     // `canUseICETCP`, which upstream calls with the lock held
     fn can_use_ice_tcp(&self, inner: &TransportManagerInner) -> bool {
+        // TCP mode drops UDP candidates, so the node must offer ICE/TCP
+        // (`t.params.Config.TCPMuxListener == nil`: the node has no TCP listener)
+        if self.params.node.tcp_local_addr().is_none() {
+            return false;
+        }
         self.params.tcp_fallback_rtt_threshold == 0
             || (inner.signaling_rtt as i64) < self.params.tcp_fallback_rtt_threshold
     }
