@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/roomservice.go at v1.13.11.
+// Ported from LiveKit, pkg/service/roomservice.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node.
 // - The `context.Context` of a call is the request's extensions (`http::Extensions`), where
@@ -15,7 +15,10 @@
 // - The errors are those of the package (errors.rs): a Twirp error the original makes with
 //   `twirp.NewError` or `twirp.InvalidArgumentError` is `Error::Twirp`, an error of the clients
 //   is `Error::Psrpc`. `twirpAuthError` of auth.go is here.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// - `removeParticipant`, whose name in Rust's spelling is `RemoveParticipant`'s, is
+//   `remove_participant_from_node`.
+// - Not here: `agent.ValidateThreadID` for the agent dispatches of `CreateRoom`
+//   (livekit/livekit#5160, agents are left out).
 
 use std::sync::Arc;
 
@@ -26,8 +29,9 @@ use super::{
     ensure_admin_permission, ensure_create_permission, ensure_dest_room_permission,
     ensure_list_permission, get_grants, invalid_argument_error, new_error,
 };
+use super::{RevokeTokenClient, TOKEN_REVOCATION_LEEWAY};
 use crate::config::{ApiConfig, LimitConfig};
-use crate::go::time::Duration;
+use crate::go::time::{self, Duration, Time};
 use crate::limits;
 use crate::protocol::livekit;
 use crate::protocol::utils as putils;
@@ -47,6 +51,7 @@ pub struct RoomService {
     topic_formatter: Arc<dyn TopicFormatter>,
     room_client: Arc<dyn TypedRoomClient>,
     participant_client: Arc<dyn TypedParticipantClient>,
+    revoke_token_client: Arc<dyn RevokeTokenClient>,
 }
 
 impl RoomService {
@@ -61,6 +66,7 @@ impl RoomService {
         topic_formatter: Arc<dyn TopicFormatter>,
         room_client: Arc<dyn TypedRoomClient>,
         participant_client: Arc<dyn TypedParticipantClient>,
+        revoke_token_client: Arc<dyn RevokeTokenClient>,
     ) -> Result<Arc<RoomService>, Error> {
         Ok(Arc::new(RoomService {
             limit_conf,
@@ -72,6 +78,7 @@ impl RoomService {
             topic_formatter,
             room_client,
             participant_client,
+            revoke_token_client,
         }))
     }
 
@@ -126,6 +133,16 @@ impl RoomService {
                     &self.limit_conf.max_attributes_size.to_string(),
                 )));
             }
+            if !self.limit_conf.check_lk_attributes_size(&ad.attributes) {
+                return Err(Error::Twirp(invalid_argument_error(
+                    &Error::AttributeExceedsLimits.to_string(),
+                    &format!(
+                        "lk. attributes max size {}",
+                        self.limit_conf.max_lk_attributes_size
+                    ),
+                )));
+            }
+            // agent.ValidateThreadID: not here (see the header)
         }
 
         self.room_allocator.select_room_node(
@@ -251,25 +268,76 @@ impl RoomService {
     ) -> Result<livekit::RemoveParticipantResponse, Error> {
         append_log_fields(ctx, &[("room", &req.room), ("participant", &req.identity)]);
 
+        // the revocation below is stored even when the participant does not exist
+        if !self.limit_conf.check_room_name_length(&req.room) {
+            return Err(Error::RoomNameExceedsLimitsMaxLength(
+                self.limit_conf.max_room_name_length,
+            ));
+        }
+        if !self
+            .limit_conf
+            .check_participant_identity_length(&req.identity)
+        {
+            return Err(Error::ParticipantIdentityExceedsLimitsMaxLength(
+                self.limit_conf.max_participant_identity_length,
+            ));
+        }
+
         let room_name = livekit::RoomName::from(req.room.as_str());
         let identity = livekit::ParticipantIdentity::from(req.identity.as_str());
         if let Err(err) = ensure_admin_permission(get_grants(ctx), &room_name) {
             return Err(twirp_auth_error(&err));
         }
 
+        let mut not_before = time::now();
+        if req.revoke_token_ts != 0 {
+            let now = not_before.unix_secs();
+            if req.revoke_token_ts < now - 60 || req.revoke_token_ts > now + 60 {
+                return Err(Error::InvalidRevokeTokenTs);
+            }
+            // revoke_token_ts has no leeway, add it here as the check subtracts it
+            not_before = Time::unix(req.revoke_token_ts, 0).add(TOKEN_REVOCATION_LEEWAY);
+        }
+
+        let mut res = self.remove_participant_from_node(req);
+        if res.as_ref().err().is_none_or(is_participant_not_found)
+            && self.revoke_token_client.is_revoke_token_enabled(&room_name)
+        {
+            let revoke_err = self
+                .revoke_token_client
+                .revoke_token(&room_name, &identity, not_before);
+            // callers may rely on not found to learn whether the participant exists, keep it unless revoke_token_ts is given
+            if req.revoke_token_ts != 0 {
+                res = match (res, revoke_err) {
+                    (_, Err(err)) => Err(err),
+                    (Ok(res), Ok(())) => Ok(res),
+                    // `err == nil && res == nil`
+                    (Err(_), Ok(())) => Ok(livekit::RemoveParticipantResponse::default()),
+                };
+            }
+        }
+        res
+    }
+
+    // `removeParticipant` (see the header)
+    fn remove_participant_from_node(
+        &self,
+        req: &livekit::RoomParticipantIdentity,
+    ) -> Result<livekit::RemoveParticipantResponse, Error> {
+        let room_name = livekit::RoomName::from(req.room.as_str());
+        let identity = livekit::ParticipantIdentity::from(req.identity.as_str());
         if let Some(os) = &self.oss_room_store
             && !os.has_participant(&room_name, &identity)?
         {
             return Err(Error::ParticipantNotFound);
         }
 
-        let res = self.participant_client.remove_participant(
+        Ok(self.participant_client.remove_participant(
             &self
                 .topic_formatter
                 .participant_topic(&room_name, &identity),
             req,
-        )?;
-        Ok(res)
+        )?)
     }
 
     pub fn mute_published_track(
@@ -328,6 +396,15 @@ impl RoomService {
                 &self.limit_conf.max_attributes_size.to_string(),
             )));
         }
+        if !self.limit_conf.check_lk_attributes_size(&req.attributes) {
+            return Err(Error::Twirp(invalid_argument_error(
+                &Error::AttributeExceedsLimits.to_string(),
+                &format!(
+                    "lk. attributes max size {}",
+                    self.limit_conf.max_lk_attributes_size
+                ),
+            )));
+        }
 
         let room_name = livekit::RoomName::from(req.room.as_str());
         let identity = livekit::ParticipantIdentity::from(req.identity.as_str());
@@ -347,6 +424,13 @@ impl RoomService {
                 .participant_topic(&room_name, &identity),
             req,
         )?;
+        if req.permission.is_some() && self.revoke_token_client.is_revoke_token_enabled(&room_name)
+        {
+            // the participant was sent a refreshed token, older ones are revoked
+            let _ = self
+                .revoke_token_client
+                .revoke_token(&room_name, &identity, time::now());
+        }
         Ok(res)
     }
 
@@ -535,6 +619,15 @@ impl RoomService {
         )?;
         Ok(res)
     }
+}
+
+// the error may have crossed psrpc, which keeps only its message
+// (after `removeParticipant` upstream, among the methods)
+fn is_participant_not_found(err: &Error) -> bool {
+    err.is(&Error::ParticipantNotFound)
+        || err
+            .to_string()
+            .contains(&Error::ParticipantNotFound.to_string())
 }
 
 // performRpcRequestTimeout covers the participant's response window plus the ack round trip,

@@ -23,8 +23,8 @@ use crate::routing::{
 };
 use crate::rtc;
 use crate::service::{
-    FakeObjectStore, FakeOssServiceStoreState, FakeRoomAllocator, OssServiceStore, RoomAllocator,
-    ServiceStore, with_grants,
+    FakeObjectStore, FakeOssServiceStoreState, FakeRoomAllocator, NilRevokeTokenClient,
+    OssServiceStore, RoomAllocator, ServiceStore, with_grants,
 };
 
 #[test]
@@ -288,6 +288,7 @@ fn new_musivum_room_service_server() -> RoomServiceServer {
         new_topic_formatter(),
         new_typed_room_client(bus.clone()).unwrap(),
         new_typed_participant_client(bus).unwrap(),
+        Arc::new(NilRevokeTokenClient),
     )
     .unwrap();
     new_room_service_server(svc, livekit_server_options())
@@ -446,6 +447,7 @@ fn the_path_prefix_and_a_panic() {
         new_topic_formatter(),
         new_typed_room_client(new_local_message_bus()).unwrap(),
         new_typed_participant_client(new_local_message_bus()).unwrap(),
+        Arc::new(NilRevokeTokenClient),
     )
     .unwrap();
     let server = new_room_service_server(

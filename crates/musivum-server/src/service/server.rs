@@ -232,6 +232,7 @@ pub fn new_server_state_with(
         routing::new_topic_formatter(),
         routing::new_typed_room_client(message_bus.clone())?,
         routing::new_typed_participant_client(message_bus.clone())?,
+        Arc::new(mservice::NilRevokeTokenClient),
     )?;
     let room_service_server = Arc::new(new_room_service_server(
         room_service.clone(),

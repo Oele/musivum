@@ -1,13 +1,13 @@
-// Ported from LiveKit, pkg/service/roomservice_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/roomservice_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A context with grants is an `Extensions` with grants;
-// `err.(twirp.Error)` is `Error::Twirp`. `TestAgentDispatchMetadataLimits` and its helper
-// `newTestAgentDispatchService` are not ported: agents (agent_dispatch_service.go) are left out.
+// `err.(twirp.Error)` is `Error::Twirp`. `TestAgentDispatchMetadataLimits`, its helper
+// `newTestAgentDispatchService`, `TestAgentDispatchThreadID` and `TestCreateRoomAgentThreadID`
+// with their `invalidThreadIDs` and `requireTwirpInvalidArgument` are not ported: agents
+// (agent_dispatch_service.go, the thread IDs of agent dispatches) are left out.
 // The service is made with a `FakeServiceStore` that is no `OSSServiceStore`, as upstream.
 // In `TestMetaDataLimits` the two services of the last part run in a fixed order (Go's map
-// gives them in any). Of the last two tests, the first is upstream's after v1.13.11 and the
-// second is new.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// gives them in any). Of the last two tests, the first is upstream's and the second is new.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,7 +25,8 @@ use crate::routing::{
     new_topic_formatter,
 };
 use crate::service::{
-    FakeRoomAllocator, FakeServiceStore, RoomAllocator, ServiceStore, with_grants,
+    FakeRoomAllocator, FakeServiceStore, NilRevokeTokenClient, RoomAllocator, ServiceStore,
+    with_grants,
 };
 
 fn with_grants_ctx(video: VideoGrant) -> Extensions {
@@ -149,6 +150,41 @@ fn test_meta_data_limits() {
         require_invalid_arg(name, res);
     }
 
+    {
+        let name = "lk attributes exceed lk limit";
+        let svc = new_test_room_service(LimitConfig {
+            max_attributes_size: 100,
+            max_lk_attributes_size: 5,
+            ..Default::default()
+        });
+        let attrs = HashMap::from([("lk.key".to_string(), "abcdefg".to_string())]);
+
+        let res = svc.room_service.update_participant(
+            &admin_ctx(),
+            &livekit::UpdateParticipantRequest {
+                room: "testroom".into(),
+                identity: "123".into(),
+                attributes: attrs.clone(),
+                ..Default::default()
+            },
+        );
+        require_invalid_arg(name, res);
+
+        let res = svc.room_service.create_room(
+            &create_ctx(),
+            &livekit::CreateRoomRequest {
+                name: "testroom".into(),
+                agents: vec![livekit::RoomAgentDispatch {
+                    agent_name: "bot".into(),
+                    attributes: attrs,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        require_invalid_arg(name, res);
+    }
+
     let not_exceeds_limits_svc = [
         (
             "metadata exceeds limits",
@@ -220,8 +256,8 @@ fn test_meta_data_limits() {
     }
 }
 
-// TestAgentDispatchMetadataLimits and newTestAgentDispatchService: not ported (agents are left
-// out).
+// TestAgentDispatchMetadataLimits, TestAgentDispatchThreadID, TestCreateRoomAgentThreadID and
+// their helpers: not ported (see the header).
 
 fn new_test_room_service(limit_conf: LimitConfig) -> TestRoomService {
     let router = Arc::new(FakeRouter::default());
@@ -241,6 +277,7 @@ fn new_test_room_service(limit_conf: LimitConfig) -> TestRoomService {
         new_topic_formatter(),
         Arc::new(FakeTypedRoomClient::default()),
         participant_client.clone(),
+        Arc::new(NilRevokeTokenClient),
     )
     .unwrap();
     TestRoomService {
@@ -344,8 +381,8 @@ fn test_create_room_rejects_excess_agent_dispatches() {
     assert_eq!(TwirpErrorCode::InvalidArgument, twirp_err.code());
 }
 
-// New for musivum: the name of an agent to dispatch is bounded too (upstream's after
-// v1.13.11, with the test above).
+// New for musivum: the name of an agent to dispatch is bounded too (upstream's, with the test
+// above).
 #[test]
 fn test_create_room_rejects_long_agent_names() {
     let svc = new_test_room_service(crate::config::DEFAULT_CONFIG.limit.clone());
