@@ -97,9 +97,6 @@
 // - Not taken from v1.14.0, and why:
 //   - `EnableDTLSPQC` (livekit/livekit#5310) orders the DTLS curves, which `rtc` cannot set
 //     (see above): the switch is not carried, as `DisableNominationFollower` is not.
-//   - Downstream FlexFEC (livekit/livekit#5195, not taken now): the union of the FlexFEC
-//     settings of both directions on a sending transport (`newPeerConnection`), and
-//     `keepFlexFEC` in `queueOrConfigureSender` and `restrictReceiverCodecsToPublishList`.
 //
 // Who holds whom: the transport holds its connection (the only handle), its sink, stream
 // allocator, estimator, pacer, the writers of its data channels and, in its parameters, its
@@ -489,6 +486,15 @@ fn new_peer_connection(
     params: &TransportParams,
 ) -> Result<(PeerConnection, MediaEngine, Option<Arc<BufferFactorySink>>), Error> {
     let mut direction_config = params.direction_config.clone();
+    if params.is_send_side {
+        // A single publisher PC can also carry subscriptions. Register the
+        // union here; generation is gated per subscription, and buffers
+        // ignore upstream FlexFEC unless it is enabled (see the buffer
+        // factory), so a publisher negotiating it only for downstream gets
+        // neither upstream recovery nor loss reported before repair.
+        direction_config.flex_fec.enabled =
+            direction_config.flex_fec.enabled || params.config.subscriber.flex_fec.enabled;
+    }
     if params.allow_playout_delay {
         direction_config
             .rtp_header_extension
@@ -1497,6 +1503,14 @@ impl PcTransport {
         enable_audio_stereo: bool,
         enable_audio_nack: bool,
     ) {
+        let mut keep_flex_fec = self.params.config.subscriber.flex_fec.enabled;
+        if transceiver.direction() == RtpTransceiverDirection::Sendrecv
+            && self.params.direction_config.flex_fec.enabled
+        {
+            // A shared codec list must retain upstream repair support even when
+            // this subscription does not permit downstream FEC generation.
+            keep_flex_fec = true;
+        }
         let params = ConfigureSenderParams {
             transceiver,
             enabled_codecs: enabled_codecs.to_vec(),
@@ -1504,7 +1518,7 @@ impl PcTransport {
             filter_out_h264_high_profile: !self.params.is_offerer,
             enable_audio_stereo,
             enable_audio_nack,
-            enable_flex_fec: self.params.direction_config.flex_fec.enabled,
+            enable_flex_fec: keep_flex_fec,
         };
         if !self.params.is_offerer {
             self.senders_pending_config_mu.lock().push(params);
@@ -4163,12 +4177,21 @@ impl PcTransport {
             let Some(receiver) = tr.receiver() else {
                 continue;
             };
+            let mut keep_flex_fec = self.params.direction_config.flex_fec.enabled;
+            if tr.direction() == RtpTransceiverDirection::Sendrecv
+                && self.params.config.subscriber.flex_fec.enabled
+            {
+                // Both directions share the codec list on a sendrecv m-section.
+                // Retain repair support for its subscription; buffers still
+                // ignore upstream FlexFEC unless it is enabled.
+                keep_flex_fec = true;
+            }
             let filtered = filter_codecs(
                 &receiver.get_parameters().codecs,
                 &self.params.enabled_publish_codecs,
                 &self.params.direction_config.rtcp_feedback,
                 false,
-                self.params.direction_config.flex_fec.enabled,
+                keep_flex_fec,
             );
             if filtered.is_empty() {
                 continue;

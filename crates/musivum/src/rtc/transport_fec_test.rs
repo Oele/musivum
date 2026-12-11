@@ -2,11 +2,18 @@
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The offer of `TestMediaEngineRegistersFlexFEC` is made
 // by a connection of musivum's layer on a node of its own, where the original uses pion's API.
-// The subtests are blocks that carry their names in the messages of their assertions. The
-// four tests v1.14.0 adds at the end (`TestWebRTCConfigSetFlexFEC`,
-// `TestWebRTCConfigDownstreamFlexFEC`, `TestSinglePCDownstreamFlexFEC`,
-// `TestSinglePCUpstreamFlexFECWithSubscription`) test downstream FlexFEC
-// (livekit/livekit#5195), which is not taken now, and are not here.
+// The subtests are blocks or loops that carry their names in the messages of their
+// assertions. `*c`, the copy of a configuration in `TestWebRTCConfigSetFlexFEC`, is a clone.
+// The transports of the single peer connection tests have the configuration of
+// `transport_test.rs`'s `web_rtc_config` with the FlexFEC of a direction set, where the
+// original's has nothing else set. A transceiver that sends is added with a track
+// (`AddTransceiverFromTrack`, as a subscription's is), where the original adds it by kind:
+// pion's `AddTransceiverFromKind` gives its sender a track of its own with the SSRCs of the
+// repair streams, the connection layer's a sender without a track, whose stream `rtc` makes
+// when a track is given (see `add_transceiver_from_kind` there), and the offer would have no
+// `ssrc-group` for it. `tr.SetMid("0")` is not in the connection layer, which gives a
+// transceiver its mid when it makes an offer: the recvonly transceiver gets its mid from an
+// offer made before the receiver's codecs are restricted.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -238,4 +245,259 @@ fn test_web_rtc_config_flex_fec() {
         web_rtc_config.update_publisher_config(true);
         assert!(web_rtc_config.publisher.flex_fec.enabled);
     }
+}
+
+#[test]
+fn test_web_rtc_config_set_flex_fec() {
+    let new_config = |node: config::FlexFecConfig| -> WebRtcConfig {
+        let mut conf = config::Config::new("", true).unwrap();
+        conf.rtc.rtc_config.tcp_port = 0;
+        conf.rtc.flex_fec = node;
+        WebRtcConfig::new(&conf).unwrap()
+    };
+
+    let session = config::FlexFecConfig {
+        upstream_enabled: true,
+        downstream_enabled: false,
+    };
+
+    // "before updates"
+    {
+        let mut c = new_config(config::FlexFecConfig {
+            upstream_enabled: false,
+            downstream_enabled: true,
+        });
+        c.set_flex_fec(session);
+        c.update_publisher_config(true);
+        c.update_subscriber_config(&config::CongestionControlConfig {
+            use_send_side_bwe: true,
+            ..Default::default()
+        });
+
+        assert_eq!(session, c.flex_fec());
+        assert!(c.publisher.flex_fec.enabled);
+        assert!(!c.subscriber.flex_fec.enabled);
+    }
+
+    // "after updates"
+    {
+        let mut c = new_config(config::FlexFecConfig {
+            upstream_enabled: false,
+            downstream_enabled: true,
+        });
+        c.update_publisher_config(false);
+        c.update_subscriber_config(&config::CongestionControlConfig::default());
+        c.set_flex_fec(session);
+
+        assert!(c.publisher.flex_fec.enabled);
+        assert!(!c.subscriber.flex_fec.enabled);
+    }
+
+    // the publisher's buffers use upstream repairs only if the session enables
+    // upstream, whatever the node config and whichever call comes first
+    for (name, node, session, first) in [
+        ("session enables, factory first", false, true, "factory"),
+        ("session enables, FlexFEC first", false, true, "flexfec"),
+        ("session disables, factory first", true, false, "factory"),
+        ("session disables, FlexFEC first", true, false, "flexfec"),
+    ] {
+        let name = format!("buffer factory: {name}");
+        let mut c = new_config(config::FlexFecConfig {
+            upstream_enabled: node,
+            ..Default::default()
+        });
+        let factory = buffer::FactoryOfBufferFactory::new(500, 200)
+            .with_flex_fec(node)
+            .create_buffer_factory();
+        let session = config::FlexFecConfig {
+            upstream_enabled: session,
+            ..Default::default()
+        };
+        if first == "factory" {
+            c.set_buffer_factory(factory.clone());
+            c.set_flex_fec(session);
+        } else {
+            c.set_flex_fec(session);
+            c.set_buffer_factory(factory.clone());
+        }
+        assert_eq!(
+            session.upstream_enabled,
+            factory.is_flex_fec_enabled(),
+            "{name}"
+        );
+        assert_eq!(
+            session.upstream_enabled, c.publisher.flex_fec.enabled,
+            "{name}"
+        );
+    }
+
+    // "buffer factory follows node config without a session override"
+    {
+        let mut c = new_config(config::FlexFecConfig {
+            upstream_enabled: true,
+            ..Default::default()
+        });
+        let factory = buffer::FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+        c.set_buffer_factory(factory.clone());
+        assert!(factory.is_flex_fec_enabled());
+    }
+
+    // "copy keeps node settings"
+    {
+        let node = config::FlexFecConfig {
+            upstream_enabled: false,
+            downstream_enabled: true,
+        };
+        let c = new_config(node);
+        let mut session_conf = c.clone();
+        session_conf.set_flex_fec(session);
+        session_conf.update_publisher_config(true);
+
+        assert_eq!(node, c.flex_fec());
+        assert!(!c.publisher.flex_fec.enabled);
+        assert!(c.subscriber.flex_fec.enabled);
+    }
+}
+
+#[test]
+fn test_web_rtc_config_downstream_flex_fec() {
+    for upstream in [false, true] {
+        for downstream in [false, true] {
+            let mut conf = config::Config::new("", true).unwrap();
+            conf.rtc.rtc_config.tcp_port = 0;
+            conf.rtc.flex_fec = config::FlexFecConfig {
+                upstream_enabled: upstream,
+                downstream_enabled: downstream,
+            };
+            let mut c = WebRtcConfig::new(&conf).unwrap();
+            for twcc in [false, true] {
+                c.update_subscriber_config(&config::CongestionControlConfig {
+                    use_send_side_bwe: twcc,
+                    ..Default::default()
+                });
+                c.update_publisher_config(true);
+                assert_eq!(upstream, c.publisher.flex_fec.enabled);
+                assert_eq!(downstream, c.subscriber.flex_fec.enabled);
+            }
+        }
+    }
+}
+
+// A sending transport with `conf` and the direction configuration `direction_config`,
+// as the original's `NewPCTransport(TransportParams{Config: conf, DirectionConfig: ...,
+// IsSendSide: true, ...})`.
+fn new_send_side_transport(
+    conf: WebRtcConfig,
+    direction_config: DirectionConfig,
+    codecs: &[livekit::Codec],
+) -> Arc<PcTransport> {
+    let mut params = super::transport_test::transport_params(&Arc::new(
+        crate::rtc::transport::FakeHandler::default(),
+    ));
+    params.config = Arc::new(conf);
+    params.direction_config = direction_config;
+    params.is_send_side = true;
+    params.enabled_publish_codecs = codecs.to_vec();
+    params.enabled_subscribe_codecs = codecs.to_vec();
+    PcTransport::new(params).unwrap()
+}
+
+// The track a transceiver that sends is added with (see the header).
+fn vp8_track() -> Arc<dyn webrtc::TrackLocal> {
+    super::transport_media_sections_test::StaticTrack::new(
+        webrtc::RtpCodecCapability {
+            mime_type: webrtc::MIME_TYPE_VP8.to_string(),
+            clock_rate: 90000,
+            ..Default::default()
+        },
+        "video",
+        "stream",
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_single_pc_downstream_flex_fec() {
+    let codecs = vec![codec("video/VP8"), codec("video/rtx")];
+    for direction in [
+        RtpTransceiverDirection::Sendonly,
+        RtpTransceiverDirection::Sendrecv,
+        RtpTransceiverDirection::Recvonly,
+    ] {
+        let name = direction.to_string();
+        let mut conf = (*super::transport_test::web_rtc_config()).clone();
+        conf.subscriber.flex_fec = FlexFecDirectionConfig { enabled: true };
+        let server = new_send_side_transport(conf, DirectionConfig::default(), &codecs);
+        let init = Some(RtpTransceiverInit { direction });
+        let tr = if direction == RtpTransceiverDirection::Recvonly {
+            server
+                .pc
+                .add_transceiver_from_kind(RtpCodecType::Video, init)
+                .unwrap()
+        } else {
+            server
+                .pc
+                .add_transceiver_from_track(vp8_track(), init)
+                .unwrap()
+        };
+        if direction != RtpTransceiverDirection::Recvonly {
+            server.queue_or_configure_sender(
+                tr.clone(),
+                &codecs,
+                &RtcpFeedbackConfig::default(),
+                false,
+                true,
+            );
+            let pending = server.senders_pending_config_mu.lock().clone();
+            assert_eq!(1, pending.len(), "{name}");
+            assert!(pending[0].enable_flex_fec, "{name}");
+            configure_sender(&pending[0], None);
+        }
+        if direction == RtpTransceiverDirection::Recvonly {
+            // receiver codecs are only restricted once negotiation assigned a mid
+            server.pc.create_offer(None).unwrap();
+            assert!(!tr.mid().is_empty(), "{name}");
+        }
+        server.restrict_receiver_codecs_to_publish_list();
+        let offer = server.pc.create_offer(None).unwrap();
+        if direction == RtpTransceiverDirection::Recvonly {
+            assert!(!offer.sdp.contains("flexfec-03"), "{name}: {}", offer.sdp);
+        } else {
+            assert!(
+                offer.sdp.contains("flexfec-03/90000"),
+                "{name}: {}",
+                offer.sdp
+            );
+            assert!(
+                offer.sdp.contains("ssrc-group:FEC-FR"),
+                "{name}: {}",
+                offer.sdp
+            );
+        }
+        server.close();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_single_pc_upstream_flex_fec_with_subscription() {
+    let codecs = vec![codec("video/VP8"), codec("video/rtx")];
+    let mut conf = (*super::transport_test::web_rtc_config()).clone();
+    conf.publisher.flex_fec = FlexFecDirectionConfig { enabled: true };
+    let direction_config = conf.publisher.clone();
+    let server = new_send_side_transport(conf, direction_config, &codecs);
+    let tr = server
+        .pc
+        .add_transceiver_from_track(vp8_track(), Some(sendrecv()))
+        .unwrap();
+    server.queue_or_configure_sender(tr, &codecs, &RtcpFeedbackConfig::default(), false, true);
+    let pending = server.senders_pending_config_mu.lock().clone();
+    assert_eq!(1, pending.len());
+    configure_sender(&pending[0], None);
+    server.restrict_receiver_codecs_to_publish_list();
+    let offer = server.pc.create_offer(None).unwrap();
+    assert!(
+        offer.sdp.contains("flexfec-03/90000"),
+        "subscribing on a shared m-section must retain upstream FEC when downstream FEC is disabled: {}",
+        offer.sdp
+    );
+    server.close();
 }

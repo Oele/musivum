@@ -195,15 +195,19 @@ impl MediaSectionsHarness {
 }
 
 // `webrtc.NewTrackLocalStaticRTP(capability, id, streamID)`: binds to the first codec it is
-// offered whose MIME type is its own.
-struct StaticTrack {
+// offered whose MIME type is its own. (transport_fec_test.rs uses it too.)
+pub(super) struct StaticTrack {
     capability: RtpCodecCapability,
     id: String,
     stream_id: String,
 }
 
 impl StaticTrack {
-    fn new(capability: RtpCodecCapability, id: &str, stream_id: &str) -> Arc<StaticTrack> {
+    pub(super) fn new(
+        capability: RtpCodecCapability,
+        id: &str,
+        stream_id: &str,
+    ) -> Arc<StaticTrack> {
         Arc::new(StaticTrack {
             capability,
             id: id.to_string(),
