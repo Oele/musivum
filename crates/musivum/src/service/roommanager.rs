@@ -56,15 +56,10 @@
 // - New: `get_rooms`, every room of the node, for a server that builds musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
 // - Not yet here, as they wait for the parts of pkg/rtc they call: the room's limits in
-//   `NewRoom` (livekit/livekit#5335); `ResumeParticipant` with the ICE configuration as a
-//   function (`resumeICE`, `resumeCandidateProtocol`, livekit/livekit#5268) and the last pong
-//   time (livekit/livekit#5291), for which the resume takes the cached ICE configuration as
-//   before; `APIKey`, `CandidateProtocol` and `EnableDTLSPQC` of the participant's parameters
-//   (livekit/livekit#5088, #5267, #5310); `getSigningKeyPair` (livekit/livekit#5088), for
-//   which `refreshToken` signs with the first key as before; and
-//   `roomManagerParticipantHelper.IsMigratingOut` (livekit/livekit#5293). Nor are
-//   `prometheus.RoomIncludedStarted` and `RoomIncludedEnded` (livekit/livekit#5239, of the
-//   telemetry). `egress.AutoRoomRequest` (livekit/livekit#5294) is egress, which is not ported.
+//   `NewRoom` (livekit/livekit#5335); `EnableDTLSPQC` of the participant's parameters
+//   (livekit/livekit#5310). Nor are `prometheus.RoomIncludedStarted` and `RoomIncludedEnded`
+//   (livekit/livekit#5239, of the telemetry). `egress.AutoRoomRequest` (livekit/livekit#5294)
+//   is egress, which is not ported.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -435,25 +430,14 @@ impl RoomManager {
                     "participantInit" => pi,
                     "numParticipants" => room.get_participant_count(),
                 );
-                // not yet `resumeICE` (see the header): the cached ICE configuration, which
-                // the client's preference of UDP leaves as it is
-                let ice_config = self.get_ice_config(
-                    &room.name(),
-                    &participant,
-                    livekit::CandidateProtocol::Udp,
-                );
                 if let Err(err) = room.resume_participant(
                     participant.clone(),
                     Some(request_source.clone()),
                     Some(response_sink.clone()),
-                    Some(&ice_config),
-                    &self.ice_servers_for_participant(
-                        &api_key,
-                        &room.name(),
-                        &participant,
-                        ice_config.preference_subscriber() == livekit::IceCandidateType::IctTls,
-                    ),
+                    // applied before the resume response, so it carries the matching client configuration
+                    || self.resume_ice(&room.name(), &participant, &api_key, pi.candidate_protocol),
                     pi.reconnect_reason,
+                    pi.last_pong_timestamp,
                 ) {
                     warnw!(
                         participant.get_logger(),
@@ -693,9 +677,9 @@ impl RoomManager {
                 exclude_ipv6_local_candidates: false,
                 disable_nomination_follower: false,
                 receive_filter: None,
-                // set by the original at v1.14.0 (`pi.CandidateProtocol`, `EnableDTLSPQC: true`):
-                // zero here until this file and the transport manager take them
-                candidate_protocol: livekit::CandidateProtocol::Udp,
+                candidate_protocol: pi.candidate_protocol,
+                // set by the original at v1.14.0 (`EnableDTLSPQC: true`): zero here until the
+                // transport manager takes it
                 enable_dtls_pqc: false,
             }) {
                 Ok(participant) => participant,
@@ -1466,7 +1450,7 @@ impl RoomManager {
     }
 
     fn refresh_token(&self, participant: &Arc<dyn types::LocalParticipant>) -> Result<(), Error> {
-        let (key, secret) = self.get_first_key_pair()?;
+        let (key, secret) = self.get_signing_key_pair(&participant.api_key())?;
 
         let grants = participant.claim_grants();
 
@@ -1507,7 +1491,30 @@ impl RoomManager {
         ice_config
     }
 
-    // Not yet here: `resumeICE` (see the header).
+    // resumeICE applies the ICE config for a resume and returns it with the ICE servers that match it.
+    fn resume_ice(
+        &self,
+        room_name: &livekit::RoomName,
+        participant: &Arc<dyn types::LocalParticipant>,
+        api_key: &str,
+        requested: livekit::CandidateProtocol,
+    ) -> (livekit::IceConfig, Vec<livekit::IceServer>) {
+        let ice_config = self.set_ice_config(
+            room_name,
+            participant,
+            resume_candidate_protocol(
+                self.supported_candidate_protocol(requested),
+                participant.get_candidate_protocol(),
+            ),
+        );
+        let ice_servers = self.ice_servers_for_participant(
+            api_key,
+            room_name,
+            participant,
+            ice_config.preference_subscriber == livekit::IceCandidateType::IctTls as i32,
+        );
+        (ice_config, ice_servers)
+    }
 
     // getIceConfig returns the stronger of the learned fallback and the client preference (NONE < TCP < TLS).
     fn get_ice_config(
@@ -1552,7 +1559,16 @@ impl RoomManager {
         }
     }
 
-    // Not yet here: `getSigningKeyPair` (see the header).
+    // getSigningKeyPair prefers the key that signed the join token so refreshed tokens stay valid when other keys are rotated.
+    fn get_signing_key_pair(&self, api_key: &str) -> Result<(String, String), Error> {
+        if let Some(secret) = self.config.keys.get(api_key)
+            && !api_key.is_empty()
+            && !secret.is_empty()
+        {
+            return Ok((api_key.to_string(), secret.clone()));
+        }
+        self.get_first_key_pair()
+    }
 
     // Go ranges over the map and returns its first pair, which is any of them; so does this.
     fn get_first_key_pair(&self) -> Result<(String, String), Error> {
@@ -1895,6 +1911,17 @@ impl types::LocalParticipantHelper for RoomManagerParticipantHelper {
     fn is_migrating_out(&self, _lp: Arc<dyn types::LocalParticipant>) -> bool {
         false
     }
+}
+
+// resumeCandidateProtocol uses the preference sent on resume, and the one from join when none was sent.
+fn resume_candidate_protocol(
+    requested: livekit::CandidateProtocol,
+    joined: livekit::CandidateProtocol,
+) -> livekit::CandidateProtocol {
+    if requested != livekit::CandidateProtocol::Udp {
+        return requested;
+    }
+    joined
 }
 
 #[cfg(test)]

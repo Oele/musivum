@@ -1024,7 +1024,7 @@ impl TransportManager {
         Some(inner.ice_config)
     }
 
-    fn configure_ice(&self, ice_config: &livekit::IceConfig, reset: bool) {
+    pub(super) fn configure_ice(&self, ice_config: &livekit::IceConfig, reset: bool) {
         let on_ice_config_changed = {
             let mut inner = self.lock.write();
             let is_equal = inner.ice_config == *ice_config;
@@ -1117,7 +1117,11 @@ impl TransportManager {
     }
 
     // handleConnectionFailed picks the next ICE preference, failed is the connection type of the transport that failed.
-    fn handle_connection_failed(&self, is_short_lived: bool, failed: types::IceConnectionType) {
+    pub(super) fn handle_connection_failed(
+        &self,
+        is_short_lived: bool,
+        failed: types::IceConnectionType,
+    ) {
         if !self.params.allow_tcp_fallback || self.params.use_one_shot_signalling_mode {
             return;
         }
@@ -1574,4 +1578,4 @@ impl types::DataTrackTransport for PcTransport {
 
 #[cfg(test)]
 #[path = "transportmanager_test.rs"]
-mod transportmanager_test;
+pub(super) mod transportmanager_test;

@@ -53,13 +53,13 @@
 //   TestCloseRecordsUnfinishedPublishesAndSessionStart and
 //   TestReleasePendingTrackOnUnknownCodec assert what is added with "at least". `promSum` is a
 //   function per metric and labels that they read.
+// - TestICEConfigChangedReportsOnlyLearned changes the participant's params halfway, which
+//   cannot be done here: the second half has a participant of its own (said at the test).
 // - Not here yet, as what they test is not in this port yet (a comment stands at the place of
 //   each): TestCheckMetadataLimitsLKAttributes and the `lk.` parts of
 //   TestUpdateMetadataChecksMergedAttributes (`MaxLKAttributesSize`, livekit/livekit#5130,
-//   config.rs), TestICEConfigChangedReportsOnlyLearned (the `learned` argument of
-//   livekit/livekit#5267, transportmanager.rs, and an ICE/TCP listener),
-//   TestMigrationTimerShutsDownPublisherICE (`PublisherShutdownICE`, livekit/livekit#5301,
-//   transportmanager.rs).
+//   config.rs), TestMigrationTimerShutsDownPublisherICE (`PublisherShutdownICE`,
+//   livekit/livekit#5301, transportmanager.rs).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -2185,6 +2185,13 @@ pub(in crate::rtc) struct ParticipantOpts {
     // `p.params.ReceiveFilter = ...` of the tests of livekit/livekit#5285: as
     // `enable_data_tracks`
     pub(in crate::rtc) receive_filter: Option<Arc<dyn types::ReceiveFilter>>,
+    // `p.params.TURNSEnabled = true` and `tm.params.AllowTCPFallback = true` of the tests of
+    // livekit/livekit#5268 and #5270: as `enable_data_tracks`
+    pub(in crate::rtc) turns_enabled: bool,
+    pub(in crate::rtc) allow_tcp_fallback: bool,
+    // `p.params.Config.TCPMuxListener = &net.TCPListener{}` of the same tests: a node with a TCP
+    // listener, where `None` is a node without one
+    pub(in crate::rtc) node: Option<Node>,
 }
 
 pub(in crate::rtc) fn new_participant_for_test_with_opts(
@@ -2245,7 +2252,7 @@ pub(in crate::rtc) fn new_participant_for_test_with_opts(
         participant_helper: Some(Arc::new(FakeLocalParticipantHelper::default())),
         migration: opts.migration,
         use_one_shot_signalling_mode: opts.one_shot,
-        node: new_node(),
+        node: opts.node.unwrap_or_else(new_node),
         // Go's zero values for the rest
         name: Default::default(),
         audio_config: Default::default(),
@@ -2259,10 +2266,10 @@ pub(in crate::rtc) fn new_participant_for_test_with_opts(
         region: String::new(),
         reconnect: false,
         adaptive_stream: false,
-        allow_tcp_fallback: false,
+        allow_tcp_fallback: opts.allow_tcp_fallback,
         tcp_fallback_rtt_threshold: 0,
         allow_udp_unstable_fallback: false,
-        turns_enabled: false,
+        turns_enabled: opts.turns_enabled,
         disable_supervisor: false,
         reconnect_on_publication_error: false,
         reconnect_on_subscription_error: false,
@@ -3518,11 +3525,91 @@ async fn test_perform_rpc_forwarded_response_timeout() {
     }
 }
 
-// `TestICEConfigChangedReportsOnlyLearned`: not here yet. It tests the `learned` argument of
-// the transport manager's ICE config callback (livekit/livekit#5267), which
-// transportmanager.rs does not give yet, through `TransportManager.configureICE`, and
-// `SimulateICEFallback` with an ICE/TCP listener (`Config.TCPMuxListener`), which the node here
-// does not open.
+// The original changes `p.params.TURNSEnabled` and `p.params.Config.TCPMuxListener` halfway:
+// the params cannot change here, so the second half runs on a participant made with them
+// (on a node with a TCP listener), which reports to the same list.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ice_config_changed_reports_only_learned() {
+    let reported: Arc<Mutex<Vec<livekit::IceConfig>>> = Arc::new(Mutex::new(Vec::new()));
+    let on_ice_config_changed = || {
+        let reported = reported.clone();
+        Box::new(
+            move |_: Arc<dyn types::LocalParticipant>, ice_config: &livekit::IceConfig| {
+                reported.lock().push(*ice_config);
+            },
+        )
+    };
+    let force_relay = |p: &ParticipantImpl| {
+        p.get_client_configuration()
+            .unwrap_or_default()
+            .force_relay()
+    };
+
+    let p = new_participant_for_test("test");
+    p.on_ice_config_changed(on_ice_config_changed());
+
+    let tls = livekit::IceConfig {
+        preference_subscriber: livekit::IceCandidateType::IctTls as i32,
+        preference_publisher: livekit::IceCandidateType::IctTls as i32,
+    };
+    p.set_ice_config(Some(&tls));
+    assert!(
+        reported.lock().is_empty(),
+        "explicit config must not be reported as learned"
+    );
+    assert_eq!(livekit::ClientConfigSetting::Enabled, force_relay(&p));
+
+    let tcp = livekit::IceConfig {
+        preference_subscriber: livekit::IceCandidateType::IctTcp as i32,
+        preference_publisher: livekit::IceCandidateType::IctTcp as i32,
+    };
+    p.transport_manager.configure_ice(&tcp, false);
+    assert_eq!(1, reported.lock().len());
+    assert_eq!(tcp, reported.lock()[0]);
+    assert_eq!(livekit::ClientConfigSetting::Unset, force_relay(&p));
+
+    // a simulated transport that the node does not offer is not kept for the rejoin
+    p.simulate_ice_fallback(Some(&tls));
+    assert_eq!(Some(tls), p.get_ice_config());
+    p.simulate_ice_fallback(Some(&tcp));
+    assert_eq!(Some(tcp), p.get_ice_config());
+    assert_eq!(1, reported.lock().len());
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+
+    // the client rejoins after the simulate, so its config is kept like a learned fallback
+    // (`p.params.TURNSEnabled = true`)
+    let p = new_participant_for_test_with_opts(
+        "test",
+        Some(ParticipantOpts {
+            turns_enabled: true,
+            node: Some(Node::new_with_tcp(NodeConfig::default(), 0).unwrap()),
+            ..Default::default()
+        }),
+    );
+    p.on_ice_config_changed(on_ice_config_changed());
+    p.simulate_ice_fallback(Some(&tls));
+    assert_eq!(2, reported.lock().len());
+    assert_eq!(tls, reported.lock()[1]);
+    assert_eq!(livekit::ClientConfigSetting::Enabled, force_relay(&p));
+
+    // (`p.params.Config.TCPMuxListener = &net.TCPListener{}`: the node has one from the start)
+    p.simulate_ice_fallback(Some(&tcp));
+    assert_eq!(3, reported.lock().len());
+    assert_eq!(tcp, reported.lock()[2]);
+
+    // a config equal to the current one is reported too, the cache can be empty
+    p.simulate_ice_fallback(Some(&tcp));
+    assert_eq!(4, reported.lock().len());
+
+    // no preference and an unknown value do not replace a cached fallback
+    p.simulate_ice_fallback(Some(&livekit::IceConfig::default()));
+    p.simulate_ice_fallback(Some(&livekit::IceConfig {
+        preference_subscriber: 99,
+        preference_publisher: 99,
+    }));
+    assert_eq!(4, reported.lock().len());
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_joining_reliable_packets_respect_destination_sids() {

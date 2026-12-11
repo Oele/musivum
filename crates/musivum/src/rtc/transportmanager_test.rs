@@ -356,7 +356,7 @@ fn manager_for_fallback(
 
 // `pc.connectionDetails.Type = typ`: the type follows the selected pair here, so a pair of
 // that protocol is selected, or there is none.
-fn set_connection_type(pc: &PcTransport, typ: types::IceConnectionType) {
+pub(in crate::rtc) fn set_connection_type(pc: &PcTransport, typ: types::IceConnectionType) {
     let details = pc.test_connection_details();
     details.clear();
     let protocol = match typ {

@@ -90,11 +90,11 @@
 //   unsupported data packet is logged as `%T` writes it (`data_packet_payload_type`).
 // - Not here yet, as what they call is not in the files they live in here (a comment stands at
 //   the place of each): `TransportManager.PublisherShutdownICE` in the migration timer
-//   (livekit/livekit#5301), the `learned` argument of the transport manager's ICE config
-//   callback (livekit/livekit#5267), `EnableDTLSPQC` and `DisableNominationFollower` for the
+//   (livekit/livekit#5301), `EnableDTLSPQC` and `DisableNominationFollower` for the
 //   transport manager (livekit/livekit#5310, #5333), and `LimitConfig.CheckLKAttributesSize`
-//   and its error (livekit/livekit#5130). `SimulateICEFallback` never reports a TCP
-//   config: there is no ICE/TCP listener (`Config.TCPMuxListener`). The data track's name for
+//   and its error (livekit/livekit#5130). `SimulateICEFallback` asks whether the node has a
+//   TCP listener where the original asks for the configuration's `TCPMuxListener`, as the
+//   transport manager does (`canUseICETCP`). The data track's name for
 //   its byte statistics (livekit/livekit#5313) is for LiveKit's observability, left out.
 
 use std::any::Any;
@@ -2469,9 +2469,10 @@ impl ParticipantImpl {
         };
         match ice_config.preference_subscriber() {
             livekit::IceCandidateType::IctTcp => {
-                // `p.params.Config.TCPMuxListener == nil`: the node opens no ICE/TCP listener
-                // (rtcconfig/webrtc_config.rs)
-                return;
+                // `p.params.Config.TCPMuxListener == nil`: the node has no TCP listener
+                if self.params.node.tcp_local_addr().is_none() {
+                    return;
+                }
             }
             livekit::IceCandidateType::IctTls => {
                 if !self.params.turns_enabled {
@@ -3124,7 +3125,7 @@ impl ParticipantImpl {
     fn setup_transport_manager_callbacks(&self) {
         let weak = self.this.clone();
         self.transport_manager.on_ice_config_changed(Box::new(
-            move |ice_config: &livekit::IceConfig, _learned: bool| {
+            move |ice_config: &livekit::IceConfig, learned: bool| {
                 let Some(p) = weak.upgrade() else {
                     return;
                 };
@@ -3144,11 +3145,7 @@ impl ParticipantImpl {
                 };
 
                 // only learned fallbacks are reported, an explicit config comes from the client preference
-                //
-                // Not here yet: the `learned` argument of livekit/livekit#5267, which the
-                // transport manager (transportmanager.rs) does not give yet; until it does, every
-                // config it reports is reported on.
-                if let Some(on_ice_config_changed) = on_ice_config_changed {
+                if learned && let Some(on_ice_config_changed) = on_ice_config_changed {
                     on_ice_config_changed(p.clone(), ice_config);
                 }
             },

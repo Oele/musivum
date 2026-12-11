@@ -57,15 +57,10 @@
 //   references (`&dyn Trait`, `Option<&dyn Trait>` where nil is passed).
 // - The workers end at the first chance once the room is closed or gone. New: a room that
 //   is dropped without having been closed cancels `closed` too, so its workers end.
-// - Not here yet, as `types::LocalParticipant` does not have what they call: in
-//   `ResumeParticipant`, `HandleClientReconnect` and the ICE configuration and servers it
-//   resolves after it (`resolveICE`, livekit/livekit#5268), and the client's last pong time
-//   handed on to `HandleReconnectAndSendResponse` (`lastPongTimestamp`, #5291), so its two
-//   parameters are still the ICE configuration and servers; in `onSimulateScenario`,
-//   `SimulateICEFallback` for `SwitchCandidateProtocol` (#5270), which is still an
-//   `ICERestart`. Nor yet:
-//   downstream FlexFEC (#5195), which is ported across the package in a step of its own:
-//   `WithFlexFEC` of the buffer factory in `NewRoom`.
+// - `ResumeParticipant`'s `resolveICE` gives the ICE configuration by value: the original's
+//   never gives nil.
+// - Not here yet: downstream FlexFEC (livekit/livekit#5195), which is ported across the
+//   package in a step of its own: `WithFlexFEC` of the buffer factory in `NewRoom`.
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -625,9 +620,9 @@ impl Room {
         p: Arc<dyn types::LocalParticipant>,
         request_source: Option<Arc<dyn routing::MessageSource>>,
         response_sink: Option<Arc<dyn routing::MessageSink>>,
-        ice_config: Option<&livekit::IceConfig>,
-        ice_servers: &[livekit::IceServer],
+        resolve_ice: impl Fn() -> (livekit::IceConfig, Vec<livekit::IceServer>),
         reason: livekit::ReconnectReason,
+        last_pong_timestamp: i64,
     ) -> Result<(), Error> {
         self.replace_participant_request_source(&p.identity(), request_source);
         // close previous sink, and link to new one
@@ -662,18 +657,19 @@ impl Room {
             }
         }
 
-        // (the reconnect handling and the 0 for the last Pong time keep what this did before
-        // livekit/livekit#5268 and #5291, which room.rs takes in its own step)
+        // learn a fallback from a short connection first, so the response and the ICE restart use it
         p.handle_client_reconnect(reason);
+        let (ice_config, ice_servers) = resolve_ice();
+
         p.handle_reconnect_and_send_response(
             &livekit::ReconnectResponse {
-                ice_servers: ice_servers.to_vec(),
+                ice_servers,
                 client_configuration: p.get_client_configuration(),
                 server_info: Some(self.server_info.clone()),
                 last_message_seq: p.get_last_reliable_sequence(false),
             },
             &[],
-            0,
+            last_pong_timestamp,
         )?;
 
         // include the local participant's info as well, since metadata could have been changed
@@ -686,7 +682,7 @@ impl Room {
         p.send_participant_update(&updates)?;
 
         let _ = p.send_room_update(&self.to_proto());
-        p.ice_restart(ice_config);
+        p.ice_restart(Some(&ice_config));
 
         // check for simulated signal disconnect on resume
         {
@@ -1090,7 +1086,7 @@ impl Room {
                     "simulating switch candidate protocol",
                     "participant" => participant.identity(),
                 );
-                participant.ice_restart(Some(&livekit::IceConfig {
+                participant.simulate_ice_fallback(Some(&livekit::IceConfig {
                     preference_subscriber: *switch_candidate_protocol,
                     preference_publisher: *switch_candidate_protocol,
                 }));

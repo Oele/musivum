@@ -16,8 +16,8 @@
 // private to its module. `TestJoinWatchdogRegistersCloseCleanup` records the callback with a
 // stub installed before the participant joins, as the fake does not keep the callbacks it is
 // handed; and its participant is one that joins, not one of the room's from the start. The
-// tests of the agents' dispatches and of egress, and two that need what the participant
-// does not have yet, are not here: a comment says so at their place. Not ported either,
+// tests of the agents' dispatches and of egress are not here: a comment says so at their
+// place. Not ported either,
 // as musivum has no agents and no egress: room_agent_test.go and room_dispatch_test.go, which
 // test the agents' dispatches of the room, and egress_test.go, which tests egress.go.
 
@@ -1560,11 +1560,187 @@ async fn test_sync_state_while_track_moves_to_published() {
     );
 }
 
-// Not here: `TestParticipantEgressGuardOnRemove`, as musivum has no egress. Not here yet, as
-// `types::LocalParticipant` does not have what they need (see the header of room.rs):
-// `TestSimulateSwitchCandidateProtocolKeepsConfig` (livekit/livekit#5270) and
-// `TestResumeUsesFallbackLearnedOnReconnect` (#5268), which also sets up the participant's
-// transport manager.
+// Not here: `TestParticipantEgressGuardOnRemove`, as musivum has no egress.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_simulate_switch_candidate_protocol_keeps_config() {
+    let rm = new_room_with_participants(TestRoomOpts {
+        num: 1,
+        ..Default::default()
+    });
+    let p = fakes::downcast::<FakeLocalParticipant>(rm.get_participants()[0].clone());
+
+    assert_eq!(
+        Ok(()),
+        rm.on_simulate_scenario(
+            p.clone(),
+            &livekit::SimulateScenario {
+                scenario: Some(
+                    livekit::simulate_scenario::Scenario::SwitchCandidateProtocol(
+                        livekit::CandidateProtocol::Tls as i32
+                    )
+                ),
+            }
+        )
+    );
+
+    // the client rejoins after the simulate, so the config must be reported for that join
+    assert_eq!(1, p.simulate_ice_fallback_call_count());
+    let ice_config = p.simulate_ice_fallback_args_for_call(0).unwrap();
+    assert_eq!(
+        livekit::IceCandidateType::IctTls as i32,
+        ice_config.preference_subscriber
+    );
+    assert_eq!(
+        livekit::IceCandidateType::IctTls as i32,
+        ice_config.preference_publisher
+    );
+}
+
+// `tm.params.AllowTCPFallback`, `tm.params.TURNSEnabled` and `tm.params.Config.TCPMuxListener`,
+// which the original sets on the participant's transport manager after it is made, are the
+// participant's options here (a node with a TCP listener for the last), from which it makes
+// its manager (participant_internal_test.rs); `pc.connectionDetails.Type = c.failed` selects a
+// pair of that protocol (`set_connection_type` of transportmanager_test.rs).
+#[tokio::test(flavor = "multi_thread")]
+async fn test_resume_uses_fallback_learned_on_reconnect() {
+    use crate::routing::{FakeMessageSink, FakeMessageSource, Message};
+    use crate::rtc::participant::participant_internal_test::{
+        ParticipantOpts, new_participant_for_test_with_opts,
+    };
+    use crate::rtc::transportmanager::transportmanager_test::set_connection_type;
+    use crate::webrtc::peerconnection::{Node, NodeConfig};
+
+    const NONE: i32 = livekit::IceCandidateType::IctNone as i32;
+    const TCP: i32 = livekit::IceCandidateType::IctTcp as i32;
+    const TLS: i32 = livekit::IceCandidateType::IctTls as i32;
+    const TCP_PAIR: types::IceConnectionType = types::IceConnectionType::Tcp;
+    const UDP_PAIR: types::IceConnectionType = types::IceConnectionType::Udp;
+    struct Case {
+        name: &'static str,
+        // connection type of the pair that failed right after it connected
+        failed: types::IceConnectionType,
+        tcp_listener: bool,
+        turns: bool,
+        // the server saw the failure and chose the fallback before the client resumed
+        server_saw_failure: bool,
+        expected: i32,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "TCP failure reported by the client", failed: TCP_PAIR, tcp_listener: true, turns: true, server_saw_failure: false, expected: TLS },
+        Case { name: "UDP failure reported by the client", failed: UDP_PAIR, tcp_listener: true, turns: true, server_saw_failure: false, expected: TCP },
+        Case { name: "UDP failure reported by the client, no ICE/TCP", failed: UDP_PAIR, tcp_listener: false, turns: true, server_saw_failure: false, expected: TLS },
+        Case { name: "UDP failure reported by the client, no ICE/TCP, no TURN/TLS", failed: UDP_PAIR, tcp_listener: false, turns: false, server_saw_failure: false, expected: NONE },
+        Case { name: "UDP failure seen by the server before the resume", failed: UDP_PAIR, tcp_listener: true, turns: true, server_saw_failure: true, expected: TCP },
+        Case { name: "UDP failure seen by the server before the resume, no ICE/TCP", failed: UDP_PAIR, tcp_listener: false, turns: true, server_saw_failure: true, expected: TLS },
+    ];
+    for c in &cases {
+        let name = c.name;
+        let room = new_room_with_participants(TestRoomOpts::default());
+        let p = new_participant_for_test_with_opts(
+            "resumer",
+            Some(ParticipantOpts {
+                protocol_version: types::ProtocolVersion(17),
+                client_info: Some(livekit::ClientInfo {
+                    sdk: livekit::client_info::Sdk::Js as i32,
+                    version: "2.15.2".to_string(),
+                    ..Default::default()
+                }),
+                allow_tcp_fallback: true,
+                turns_enabled: c.turns,
+                node: c
+                    .tcp_listener
+                    .then(|| Node::new_with_tcp(NodeConfig::default(), 0).unwrap()),
+                ..Default::default()
+            }),
+        );
+
+        let tm = &p.transport_manager;
+        let subscriber = tm.subscriber.as_ref().unwrap();
+        for pc in [&tm.publisher, subscriber] {
+            set_connection_type(pc, c.failed);
+        }
+        subscriber.test_set_ice_first_connected_at(time::now());
+        p.update_last_seen_signal();
+
+        // resolves the config like the room manager: the learned fallback, else no preference
+        let learned: Arc<Mutex<Option<livekit::IceConfig>>> = Arc::new(Mutex::new(None));
+        p.on_ice_config_changed(Box::new({
+            let learned = learned.clone();
+            move |_, ice_config| *learned.lock() = Some(*ice_config)
+        }));
+        let learned_preference = || learned.lock().map_or(NONE, |l| l.preference_subscriber);
+        let tls_servers = vec![livekit::IceServer {
+            urls: vec!["turns:turn.example.com:443?transport=tcp".to_string()],
+            ..Default::default()
+        }];
+        let resolve_ice = || {
+            let ice_config = learned.lock().unwrap_or_default();
+            p.set_ice_config(Some(&ice_config));
+            if ice_config.preference_subscriber == TLS {
+                return (ice_config, tls_servers.clone());
+            }
+            (ice_config, ice_servers_for_room())
+        };
+
+        if c.server_saw_failure {
+            tm.handle_connection_failed(true, c.failed);
+            assert_eq!(c.expected, learned_preference(), "{name}");
+        }
+        // the previous signal connection closed before the client resumed
+        p.set_signal_source_valid(false);
+
+        let sink = Arc::new(FakeMessageSink::default());
+        assert_eq!(
+            Ok(()),
+            room.resume_participant(
+                p.clone(),
+                Some(Arc::new(FakeMessageSource::default())),
+                Some(sink.clone()),
+                resolve_ice,
+                livekit::ReconnectReason::RrSubscriberFailed,
+                0,
+            ),
+            "{name}"
+        );
+
+        let mut res = None;
+        for i in 0..sink.write_message_call_count() {
+            if let Message::SignalResponse(r) = sink.write_message_args_for_call(i)
+                && let Some(livekit::signal_response::Message::Reconnect(r)) = r.message
+            {
+                res = Some(r);
+                break;
+            }
+        }
+        let res = res.unwrap_or_else(|| panic!("{name}: no reconnect response"));
+        let force_relay = res.client_configuration.unwrap_or_default().force_relay();
+        if c.expected == TLS {
+            assert_eq!(livekit::ClientConfigSetting::Enabled, force_relay, "{name}");
+            assert_eq!(tls_servers, res.ice_servers, "{name}");
+        } else {
+            assert_eq!(livekit::ClientConfigSetting::Unset, force_relay, "{name}");
+            assert_eq!(ice_servers_for_room(), res.ice_servers, "{name}");
+        }
+        assert_eq!(
+            c.expected,
+            p.get_ice_config().unwrap_or_default().preference_subscriber,
+            "{name}"
+        );
+
+        // the publisher has the pair from before the resume, a late failure of it keeps the fallback
+        tm.handle_connection_failed(true, c.failed);
+        assert_eq!(
+            c.expected,
+            p.get_ice_config().unwrap_or_default().preference_subscriber,
+            "{name}"
+        );
+        assert_eq!(c.expected, learned_preference(), "{name}");
+
+        let _ = p.close(false, types::ParticipantCloseReason::None, false);
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_simulated_speaker_update_bound() {
