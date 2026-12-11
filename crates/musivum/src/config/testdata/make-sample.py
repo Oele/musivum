@@ -28,7 +28,7 @@ while lines[head].startswith("#"):
     head += 1
 out = lines[:head]
 out.append("")
-out.append("# This is config-sample.yaml of LiveKit's server at v1.13.11, changed for musivum by")
+out.append("# This is config-sample.yaml of LiveKit's server at v1.14.0, changed for musivum by")
 out.append("# make-sample.py: the options it has as comments are set, `debug_handler_port` (not a")
 out.append("# key of the configuration) stays a comment, `node_ip` has an address for its")
 out.append("# placeholder and `use_external_ip` is false.")

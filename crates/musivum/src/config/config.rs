@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/config/config.go at v1.13.11.
+// Ported from LiveKit, pkg/config/config.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The `yaml` tags are doc comments on the fields, and the names `yaml_struct!` lists for
@@ -25,7 +25,12 @@
 //   has the text Rust gives it.
 // - An `int` is an `i64`. A slice that is nil and one that is empty are the same `Vec`, so
 //   `bind_addresses: []` is `bind_addresses` left out.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// - Not taken from v1.14.0: the downstream FlexFEC of livekit/livekit#5195
+//   (`FlexFECConfig.DownstreamEnabled` and its comment), which is ported with the rest of
+//   that change; and what is for parts that are not ported: `numericCLIFlag` of the
+//   generated flags (livekit/livekit#5022), `NodeStatsConfig.HostCPU` (livekit/livekit#5095)
+//   and the check in `NewConfig` that puts back the default of a `stats_update_interval`
+//   that is not positive (livekit/livekit#5309), which reads `node_stats`.
 
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -43,6 +48,9 @@ use crate::{errorw, warnw};
 
 use super::yaml::{self, AnyString, IgnoredSection, yaml_struct};
 use super::{logger, metric, webhook};
+
+// LKAttributePrefix marks participant attributes that LiveKit services set
+pub const LK_ATTRIBUTE_PREFIX: &str = "lk.";
 
 const TURN_CREDENTIALS_INLINE_WARNING: &str = "both static credentials and credentials_file are set for TURN server, the inline values will be used";
 
@@ -211,6 +219,9 @@ pub struct Config {
 
     /// `api` in YAML.
     pub api: ApiConfig,
+
+    /// `token_revocation` in YAML.
+    pub token_revocation: TokenRevocationConfig,
 }
 
 yaml_struct!(Config, "config.Config", {
@@ -246,6 +257,7 @@ yaml_struct!(Config, "config.Config", {
     enable_data_tracks: "enable_data_tracks",
     enable_participant_data_blob: "enable_participant_data_blob",
     api: "api",
+    token_revocation: "token_revocation",
 });
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -724,9 +736,12 @@ pub struct LimitConfig {
     pub subscription_limit_audio: i32,
     /// `max_metadata_size` in YAML.
     pub max_metadata_size: u32,
-    // total size of all attributes on a participant
+    // total size of all attributes on a participant, except those with the lk. prefix
     /// `max_attributes_size` in YAML.
     pub max_attributes_size: u32,
+    // total size of attributes with the lk. prefix, which LiveKit services set
+    /// `max_lk_attributes_size` in YAML.
+    pub max_lk_attributes_size: u32,
     /// `max_room_name_length` in YAML.
     pub max_room_name_length: i64,
     /// `max_participant_identity_length` in YAML.
@@ -741,6 +756,9 @@ pub struct LimitConfig {
 
     /// `max_data_track_custom_encoding_length` in YAML.
     pub max_data_track_custom_encoding_length: i64,
+
+    /// Not in YAML.
+    pub token_room_config_limits_warn_only: bool,
 
     // maximum number of data tracks that one participant can publish. This also
     // bounds the permission notifications sent for each update. 0 means no limit.
@@ -784,12 +802,14 @@ yaml_struct!(LimitConfig, "config.LimitConfig", {
     subscription_limit_audio: "subscription_limit_audio",
     max_metadata_size: "max_metadata_size",
     max_attributes_size: "max_attributes_size",
+    max_lk_attributes_size: "max_lk_attributes_size",
     max_room_name_length: "max_room_name_length",
     max_participant_identity_length: "max_participant_identity_length",
     max_participant_name_length: "max_participant_name_length",
     max_data_blob_key_length: "max_data_blob_key_length",
     max_data_blob_size: "max_data_blobs_size",
     max_data_track_custom_encoding_length: "max_data_track_custom_encoding_length",
+    token_room_config_limits_warn_only: skip,
     max_data_tracks_per_participant: "max_data_tracks_per_participant",
     subscribe_pace_shadow_rates: "subscribe_pace_shadow_rates",
     signal_message_size_limit: "signal_message_size_limit",
@@ -817,17 +837,29 @@ impl LimitConfig {
         self.max_metadata_size == 0 || metadata.len() as u32 <= self.max_metadata_size
     }
 
+    // CheckAttributesSize checks attributes without the lk. prefix against MaxAttributesSize.
     pub fn check_attributes_size(&self, attributes: &HashMap<String, String>) -> bool {
-        if self.max_attributes_size == 0 {
-            return true;
-        }
+        check_attributes_size(attributes, false, self.max_attributes_size)
+    }
 
-        let mut total = 0;
-        for (k, v) in attributes {
+    // CheckLKAttributesSize checks attributes with the lk. prefix against MaxLKAttributesSize.
+    pub fn check_lk_attributes_size(&self, attributes: &HashMap<String, String>) -> bool {
+        check_attributes_size(attributes, true, self.max_lk_attributes_size)
+    }
+}
+
+fn check_attributes_size(attributes: &HashMap<String, String>, lk: bool, limit: u32) -> bool {
+    if limit == 0 {
+        return true;
+    }
+
+    let mut total = 0;
+    for (k, v) in attributes {
+        if k.starts_with(LK_ATTRIBUTE_PREFIX) == lk {
             total += k.len() + v.len();
         }
-        total as u32 <= self.max_attributes_size
     }
+    total as u32 <= limit
 }
 
 // DataBlobKeyLength returns the length of the identifying content of a data blob key.
@@ -905,8 +937,14 @@ impl LimitConfig {
             return true;
         }
 
+        // `GetKey().String()` of both: the text of the keys, which is the same where the
+        // keys are, a key that is not there being an empty one
+        let to_add_key = to_add.key.clone().unwrap_or_default();
         let mut total = 0;
         for data_blob in data_blobs {
+            if data_blob.key.clone().unwrap_or_default() == to_add_key {
+                continue;
+            }
             total += data_blob_key_length(data_blob.key.as_ref()) + data_blob.contents.len();
         }
         (total + data_blob_key_length(to_add.key.as_ref()) + to_add.contents.len()) as u32
@@ -949,6 +987,23 @@ yaml_struct!(ApiConfig, "config.APIConfig", {
     enable_psrpc_for_get_list_particpants: "enable_psrpc_for_get_list_participants",
 });
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TokenRevocationConfig {
+    // revoke the existing tokens of a participant on RemoveParticipant and on permission updates, default false
+    /// `enabled` in YAML.
+    pub enabled: bool,
+
+    // how long a revocation is kept, default 11m10s.
+    // Set it above the validity of the tokens handed out to participants to keep removed participants out for good.
+    /// `ttl` in YAML.
+    pub ttl: Duration,
+}
+
+yaml_struct!(TokenRevocationConfig, "config.TokenRevocationConfig", {
+    enabled: "enabled",
+    ttl: "ttl",
+});
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrometheusConfig {
     /// `port` in YAML.
@@ -957,12 +1012,17 @@ pub struct PrometheusConfig {
     pub username: String,
     /// `password` in YAML.
     pub password: String,
+    // RoomExcludeRegex, when set, enables livekit_room_included_total: the number of active rooms
+    // whose name does NOT match this regex (RE2 syntax, unanchored). livekit_room_total is unaffected.
+    /// `room_exclude_regex` in YAML.
+    pub room_exclude_regex: String,
 }
 
 yaml_struct!(PrometheusConfig, "config.PrometheusConfig", {
     port: "port",
     username: "username",
     password: "password",
+    room_exclude_regex: "room_exclude_regex",
 });
 
 // DebugHandlerConfig is not ported: the listener it is for is left out.
@@ -1061,6 +1121,7 @@ pub static DEFAULT_CONFIG: LazyLock<Config> = LazyLock::new(|| Config {
     limit: LimitConfig {
         max_metadata_size: 512 * 1024,
         max_attributes_size: 64 * 1024,
+        max_lk_attributes_size: 2 * 1024,
         max_room_name_length: 256,
         max_participant_identity_length: 256,
         max_participant_name_length: 256,
@@ -1557,3 +1618,7 @@ fn homedir_expand(path: &str) -> Result<String, Error> {
 #[cfg(test)]
 #[path = "config_test.rs"]
 mod config_test;
+
+#[cfg(test)]
+#[path = "data_blob_test.rs"]
+mod data_blob_test;

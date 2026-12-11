@@ -1,8 +1,9 @@
-// Ported from LiveKit, pkg/config/config_test.go at v1.13.11.
+// Ported from LiveKit, pkg/config/config_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. Not ported, each with a comment at its place: the two
-// tests of the generated command line flags, the two of the `psrpc` section, which is taken
-// from a file and not read, and the test of the `yaml` tags, which the port does not have.
+// Changes: translated from Go to Rust. Not ported, each with a comment at its place: the
+// five tests of the generated command line flags, the two of the `psrpc` section and the one
+// of `node_stats`, which are taken from a file and not read, and the test of the `yaml` tags,
+// which the port does not have.
 // A temporary directory (`t.TempDir()`) is one under the build's `target`. The tests of
 // files with permissions are for Unix. The tests after `TestTURNCredentialsFile` are new
 // for musivum: they hold the port against what the original holds for the same input.
@@ -48,6 +49,36 @@ fn test_config_signal_message_size_limit_override() {
     assert_eq!(0i64, conf.limit.agent_signal_message_size_limit);
 }
 
+#[test]
+fn test_check_attributes_size() {
+    let conf = Config::new("", true).unwrap();
+    assert_eq!(2 * 1024u32, conf.limit.max_lk_attributes_size);
+
+    let l = LimitConfig {
+        max_attributes_size: 5,
+        max_lk_attributes_size: 10,
+        ..Default::default()
+    };
+    // "k"+"vvvv" is 5 bytes, "lk.k"+"vvvvvv" is 10 bytes, each at its own limit
+    let mut attrs = HashMap::from([
+        ("k".to_string(), "vvvv".to_string()),
+        ("lk.k".to_string(), "vvvvvv".to_string()),
+    ]);
+    assert!(l.check_attributes_size(&attrs));
+    assert!(l.check_lk_attributes_size(&attrs));
+
+    attrs.insert("k".to_string(), "vvvvv".to_string());
+    assert!(!l.check_attributes_size(&attrs));
+    assert!(l.check_lk_attributes_size(&attrs));
+
+    attrs.insert("k".to_string(), "vvvv".to_string());
+    attrs.insert("lk.k".to_string(), "vvvvvvv".to_string());
+    assert!(l.check_attributes_size(&attrs));
+    assert!(!l.check_lk_attributes_size(&attrs));
+
+    assert!(LimitConfig::default().check_lk_attributes_size(&attrs));
+}
+
 // TestConfig_PSRPCCompressionDefaults and TestConfig_PSRPCCompressionOverride are not
 // ported: the `psrpc` section is taken from a file and not read, so there are no values of
 // it to look at.
@@ -58,9 +89,10 @@ fn test_config_unknown_keys() {
     assert!(Config::new(content, true).is_err());
 }
 
-// TestGeneratedFlags and TestGeneratedDurationFlags are not ported: the flags generated for
-// every key of the configuration, and the environment variables that come with them, are
-// not ported.
+// TestGeneratedFlags, TestGeneratedDurationFlags, TestGeneratedNarrowNumericFlags,
+// TestNumericCLIFlagWidths and TestNumericCLIFlagUnsupportedKind are not ported: the flags
+// generated for every key of the configuration (with `numericCLIFlag`), and the environment
+// variables that come with them, are not ported.
 
 // TestYAMLTag is not ported: it looks, by reflection, for `yaml` tags without `omitempty`.
 
@@ -151,6 +183,9 @@ fn test_normalize_turn_ttls() {
     assert_eq!(0, conf.rtc.turn_servers[2].ttl);
     assert_eq!(600, conf.rtc.turn_servers[3].ttl);
 }
+
+// TestNewConfigNonPositiveStatsUpdateInterval is not ported: the `node_stats` section is
+// taken from a file and not read, so `NewConfig` has no update interval to put right.
 
 #[test]
 fn test_new_config_normalizes_turn_ttl() {
