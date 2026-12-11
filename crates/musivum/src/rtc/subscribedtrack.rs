@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscribedtrack.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/subscribedtrack.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewSubscribedTrack` is `SubscribedTrack::new` and gives an `Arc`; the track keeps a
@@ -24,17 +24,22 @@
 // - `for _, c := range codecs { c.RTCPFeedback = rtcpFeedback }` of the original writes to
 //   a copy of each codec and changes nothing; it is a comment here.
 // - `applySettings` takes a copy of the settings in its first locked part, computes the
-//   layers from the copy, and reads `disabled` again in the second. v1.13.11 read the
-//   settings without the lock between the two parts; upstream does as here since 7da670eef.
+//   layers from the copy, and reads the settings again in the second, where upstream checks
+//   that the copy is still the current one and reads it (that check came with FlexFEC, see
+//   below).
 // - `onSubscribeStreamStarted` (`atomic.Value` upstream) is behind a lock. `on_close(None)`
-//   takes the callback away; upstream a nil function would be stored and called, and an
-//   earlier close is not delivered to it.
+//   is upstream's nil function: it takes the callback away.
 // - The reporter (`roomobs`) is left out: the field, and in `on_stats_update` everything
 //   after the call on the telemetry listener, which only feeds it.
 // - A callback that is given an identifier gets it by reference; one that is shared with
 //   the media track's subscriptions is an `Arc`.
-// - Has upstream's fixes after v1.13.11: 8eb162f10 (livekit/livekit#5117), 7da670eef
-//   (livekit/livekit#5126), 46b81ee00 (livekit/livekit#5265).
+// - Not here yet: downstream FlexFEC (livekit/livekit#5195), which is ported across the
+//   package in a step of its own: `EnableFlexFEC` and `OnFECSent` of the down track's params
+//   in `NewSubscribedTrack`; in `Bound`, the clone of the settings before `Disabled` is
+//   cleared; in `UpdateSubscriberSettings`, keeping the merged settings as they are given;
+//   in `applySettings`, the check that the settings are still the ones it computed from, and
+//   `SetFECProtection`. Not taken: `DisableBlankVideoFrames` for an egress subscriber of
+//   LiveKit's Go SDK (livekit/livekit#5314), as musivum has no egress.
 
 use std::sync::{Arc, OnceLock, Weak};
 

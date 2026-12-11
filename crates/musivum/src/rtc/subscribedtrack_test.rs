@@ -1,6 +1,5 @@
-// New for musivum: upstream has no test of subscribedtrack.go at v1.13.11. The last test of
-// this file is upstream's own, from the subscribedtrack_test.go it added after v1.13.11
-// (7da670eef, livekit/livekit#5126).
+// New for musivum, but for the last test of this file, which is upstream's own: its header
+// is at its place.
 //
 // The steps of these tests were also run against the Go original (see the top of
 // wrappedreceiver_test.rs, which also has the helpers used here). Where a test says "the
@@ -609,14 +608,15 @@ async fn subscribed_track_chooses_its_first_settings_when_it_is_bound() {
     );
 }
 
-// Upstream's `TestSubscribedTrackConcurrentSettings`, from the subscribedtrack_test.go it
-// added after v1.13.11 (7da670eef, livekit/livekit#5126; copyright 2026 LiveKit, Inc.,
-// Apache License 2.0), translated from Go to Rust. The original makes the struct by hand
-// around a VP8 down track, with a debouncer that runs at once; here it is the video
-// subscription of `new_sub`, and the settings are applied at once (`isImmediate`) as there.
-// The goroutines are blocking tasks. What the original guards against is a data race that
-// `go test -race` reports; `apply_settings` here has always computed from a copy taken under
-// the lock, so this test cannot fail on it: it shows that concurrent updates end unmuted.
+// Ported from LiveKit, pkg/rtc/subscribedtrack_test.go at v1.14.0: the original's one test,
+// to the end of the file.
+// Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Changes: translated from Go to Rust. The original makes the struct by hand around a VP8
+// down track, with a debouncer that runs at once; here it is the video subscription of
+// `new_sub`, and the settings are applied at once (`isImmediate`) as there. The goroutines
+// are blocking tasks. What the original guards against is a data race that `go test -race`
+// reports; `apply_settings` here computes from a copy taken under the lock, so this test
+// cannot fail on it: it shows that concurrent updates end unmuted.
 //
 // applySettings computes video layers from the settings outside settingsLock,
 // so it must not read t.settings while UpdateSubscriberSettings replaces it.
