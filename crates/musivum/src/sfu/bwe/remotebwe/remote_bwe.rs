@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/bwe/remotebwe/remote_bwe.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/bwe/remotebwe/remote_bwe.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `NewRemoteBWE` is `RemoteBwe::new` and gives an `Arc`,
 // as the estimator is shared; the methods are the type's own, in the order of the original,
@@ -15,13 +15,13 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 
+use crate::debugw;
 use crate::go::time::{Duration, Time};
 use crate::protocol::logger::Logger;
 use crate::protocol::utils::mono;
 use crate::sfu::bwe;
 use crate::sfu::ccutils;
 use crate::webrtc::rtcp::transport_feedbacks::transport_layer_cc::TransportLayerCc;
-use crate::{debugw, infow};
 
 use super::channel_observer::{
     ChannelCongestionReason, ChannelObserver, ChannelObserverConfig, ChannelObserverParams,
@@ -274,7 +274,7 @@ impl RemoteBwe {
             return false;
         }
 
-        infow!(
+        debugw!(
             self.params.logger,
             "remote bwe: channel congestion detected, applying channel capacity update",
             "reason" => reason,
@@ -381,7 +381,7 @@ impl RemoteBwe {
         inner.congestion_state = bwe::CongestionState::None;
         let pco = self.new_channel_observer(&mut inner);
 
-        infow!(
+        debugw!(
             self.params.logger,
             "remote bwe: probe finalized",
             "lastReceived" => inner.last_received_estimate,
