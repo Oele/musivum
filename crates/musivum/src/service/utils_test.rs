@@ -1,11 +1,16 @@
-// Ported from LiveKit, pkg/service/utils_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/utils_test.go at v1.14.0, and the signal connection's
+// part of pkg/service/grantlimits_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `redisClientDocker` and `redisClient` (helpers for
 // the Redis store's tests) are not ported, nor is `TestRemoveDoubleSlashes`: there is no
-// `RemoveDoubleSlashes` (middleware of Go's net/http). The tests after
-// `test_decompress_gzip` are new; their expected values are what the original gave in a run
-// on the same inputs; but the last, which are upstream's after v1.13.11 and say so.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// `RemoveDoubleSlashes` (middleware of Go's net/http; its test is in musivum-server). The
+// tests after `test_decompress_gzip` are new, their expected values what the original gave
+// in a run on the same inputs; but those that say they are upstream's. Of grantlimits_test.go,
+// `TestConnectLimits` is here without its WHIP subtests (WHIP is not ported) and without the
+// case "room config agent invalid thread id" (agents' thread IDs are not checked);
+// `stubRoomAllocator` is `FakeRoomAllocator`, which answers `ValidateCreateRoom` with no
+// error. The subtest "signal/reject identity suffix" is at the end of
+// `test_validate_connect_request_refusals`.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -17,8 +22,8 @@ use http::Request;
 
 use super::*;
 use crate::config::Config;
-use crate::protocol::auth::{ClaimGrants, VideoGrant};
-use crate::service::{LocalStore, ObjectStore, new_room_allocator, with_grants};
+use crate::protocol::auth::{ClaimGrants, RoomConfiguration, VideoGrant};
+use crate::service::{FakeRoomAllocator, LocalStore, ObjectStore, new_room_allocator, with_grants};
 
 #[test]
 fn test_is_valid_domain() {
@@ -243,8 +248,10 @@ fn test_validate_connect_request_refusals() {
                 metadata: "m".into(),
                 ..Default::default()
             },
-            404,
-            "requested room does not exist",
+            // 404 "requested room does not exist" at v1.13.11, whose room allocator came
+            // first; the metadata is checked before it since e01a473d (livekit/livekit#5066)
+            401,
+            "no permissions to access the room",
         ),
         (
             "room from params",
@@ -399,8 +406,8 @@ fn test_validate_connect_request_refusals() {
         res.create_room_request
     );
 
-    // Upstream's subtest of grantlimits_test.go after v1.13.11 (042900449,
-    // livekit/livekit#5335), "signal/reject identity suffix", which replaced the
+    // Upstream's subtest of grantlimits_test.go (042900449, livekit/livekit#5335),
+    // "signal/reject identity suffix", which replaced the
     // publishing on a second connection under the identity with a suffix.
     let mut g = join("r");
     g.video.as_mut().unwrap().set_can_publish(true);
@@ -518,11 +525,10 @@ fn test_domain_ip_and_query() {
 
     for (header, value, ip) in [
         ("CF-Connecting-IP", "203.0.113.1", "203.0.113.1"),
-        (
-            "X-Forwarded-For",
-            "203.0.113.2, 10.0.0.1",
-            "203.0.113.2, 10.0.0.1",
-        ),
+        // the whole header at v1.13.11; its first entry since 5874f2f5 (livekit/livekit#5091)
+        ("X-Forwarded-For", "203.0.113.2, 10.0.0.1", "203.0.113.2"),
+        // an empty first entry is passed over for the next header
+        ("X-Forwarded-For", " , 10.0.0.1", "192.0.2.1"),
         ("X-Real-IP", "203.0.113.3", "203.0.113.3"),
     ] {
         assert_eq!(ip, get_client_ip(&request("/rtc", &[(header, value)])));
@@ -545,7 +551,7 @@ fn test_domain_ip_and_query() {
     assert!(!bool_value("True") && !bool_value("0") && !bool_value(""));
 }
 
-// Upstream's test of utils_test.go after v1.13.11 (042900449, livekit/livekit#5335).
+// Upstream's test (042900449, livekit/livekit#5335).
 #[test]
 fn test_user_agent_input_is_bounded() {
     let long = "x".repeat(100000);
@@ -578,7 +584,7 @@ fn a_user_agent_is_read_up_to_its_1024th_byte() {
     assert_eq!("Other", browser(&ua(1000)));
 }
 
-// Upstream's test of utils_test.go after v1.13.11 (042900449, livekit/livekit#5335).
+// Upstream's test (042900449, livekit/livekit#5335).
 #[test]
 fn test_augment_client_info_bounds_sdk() {
     let r = request("/rtc", &[]);
@@ -597,4 +603,384 @@ fn test_augment_client_info_bounds_sdk() {
         augment_client_info(&mut ci, &r);
         assert_eq!(want, ci.sdk, "sdk {sdk}");
     }
+}
+
+// Upstream's test (5874f2f5, livekit/livekit#5091).
+#[test]
+fn test_get_client_ip() {
+    let cases: Vec<(&str, Vec<(&str, &str)>, &str)> = vec![
+        ("remote address", vec![], "192.0.2.1"),
+        (
+            "cloudflare header wins",
+            vec![
+                ("CF-Connecting-IP", "203.0.113.7"),
+                ("X-Forwarded-For", "198.51.100.2"),
+            ],
+            "203.0.113.7",
+        ),
+        (
+            "single forwarded address",
+            vec![("X-Forwarded-For", "198.51.100.2")],
+            "198.51.100.2",
+        ),
+        (
+            "forwarded through two proxies",
+            vec![("X-Forwarded-For", "198.51.100.2, 10.0.0.5")],
+            "198.51.100.2",
+        ),
+        (
+            "forwarded list without spaces",
+            vec![("X-Forwarded-For", "198.51.100.2,10.0.0.5,10.0.0.6")],
+            "198.51.100.2",
+        ),
+        (
+            "forwarded ipv6",
+            vec![("X-Forwarded-For", "2001:db8::1, 10.0.0.5")],
+            "2001:db8::1",
+        ),
+        (
+            "real ip header",
+            vec![("X-Real-IP", "198.51.100.9")],
+            "198.51.100.9",
+        ),
+    ];
+
+    for (name, headers, want) in cases {
+        let mut r = request("/rtc", &headers);
+        r.extensions
+            .insert(RemoteAddr("192.0.2.1:54321".parse().unwrap()));
+        assert_eq!(want, get_client_ip(&r), "{name}");
+    }
+}
+
+// Upstream's test (0f229742, livekit/livekit#5199).
+#[test]
+fn test_augment_client_info_parses_user_agent() {
+    const IOS_SAFARI_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
+    let cases = [
+        ("js", Sdk::Js, true),
+        ("unity web", Sdk::UnityWeb, true),
+        ("swift", Sdk::Swift, false),
+    ];
+
+    for (name, sdk, parsed) in cases {
+        let r = request("/rtc", &[("User-Agent", IOS_SAFARI_UA)]);
+        let mut ci = livekit::ClientInfo {
+            sdk: sdk as i32,
+            ..Default::default()
+        };
+
+        augment_client_info(&mut ci, &r);
+
+        if parsed {
+            assert_eq!("Mobile Safari", ci.browser, "{name}");
+            assert_eq!("iOS", ci.os, "{name}");
+        } else {
+            assert!(ci.browser.is_empty(), "{name}");
+            assert!(ci.os.is_empty(), "{name}");
+        }
+    }
+}
+
+// grantlimits_test.go
+
+fn grant_request(grant: ClaimGrants) -> Parts {
+    let mut r = request("/", &[]);
+    with_grants(&mut r.extensions, Some(grant), "apikey");
+    r
+}
+
+// ConnectLimitCase is a join token that is over one limit. Every join path must reject it.
+struct ConnectLimitCase {
+    name: &'static str,
+    limit: LimitConfig,
+    grant: Box<dyn Fn() -> ClaimGrants>, // fresh grant per call, since a join path may change it
+    err: Error,
+}
+
+fn connect_limit_cases() -> Vec<ConnectLimitCase> {
+    let room_config = |c: livekit::RoomConfiguration| Some(RoomConfiguration(c));
+    vec![
+        ConnectLimitCase {
+            name: "identity exceeds",
+            limit: LimitConfig {
+                max_participant_identity_length: 5,
+                ..Default::default()
+            },
+            grant: grant_with(|g| g.identity = "toolongidentity".into()),
+            err: Error::ParticipantIdentityExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "room name exceeds",
+            limit: LimitConfig {
+                max_room_name_length: 3,
+                ..Default::default()
+            },
+            grant: grant_with(|g| g.video.as_mut().unwrap().room = "toolongroom".into()),
+            err: Error::RoomNameExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "name exceeds",
+            limit: LimitConfig {
+                max_participant_name_length: 5,
+                ..Default::default()
+            },
+            grant: grant_with(|g| g.name = "toolongname".into()),
+            err: Error::NameExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "metadata exceeds",
+            limit: LimitConfig {
+                max_metadata_size: 5,
+                ..Default::default()
+            },
+            grant: grant_with(|g| g.metadata = "abcdefg".into()),
+            err: Error::MetadataExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "attributes exceeds",
+            limit: LimitConfig {
+                max_attributes_size: 5,
+                ..Default::default()
+            },
+            grant: grant_with(|g| {
+                g.attributes = HashMap::from([("k".to_string(), "abcdefg".to_string())])
+            }),
+            err: Error::AttributeExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "room config metadata exceeds",
+            limit: LimitConfig {
+                max_metadata_size: 5,
+                ..Default::default()
+            },
+            grant: grant_with(move |g| {
+                g.room_config = room_config(livekit::RoomConfiguration {
+                    metadata: "abcdefg".into(),
+                    ..Default::default()
+                })
+            }),
+            err: Error::MetadataExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "room config agent metadata exceeds",
+            limit: LimitConfig {
+                max_metadata_size: 5,
+                ..Default::default()
+            },
+            grant: grant_with(move |g| {
+                g.room_config = room_config(livekit::RoomConfiguration {
+                    agents: vec![livekit::RoomAgentDispatch {
+                        metadata: "abcdefg".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+            }),
+            err: Error::MetadataExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "room config agent attributes exceeds",
+            limit: LimitConfig {
+                max_attributes_size: 5,
+                ..Default::default()
+            },
+            grant: grant_with(move |g| {
+                g.room_config = room_config(livekit::RoomConfiguration {
+                    agents: vec![livekit::RoomAgentDispatch {
+                        attributes: HashMap::from([("k".to_string(), "abcdefg".to_string())]),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+            }),
+            err: Error::AttributeExceedsLimits,
+        },
+        ConnectLimitCase {
+            name: "room config agent lk attributes exceeds",
+            limit: LimitConfig {
+                max_lk_attributes_size: 5,
+                ..Default::default()
+            },
+            grant: grant_with(move |g| {
+                g.room_config = room_config(livekit::RoomConfiguration {
+                    agents: vec![livekit::RoomAgentDispatch {
+                        attributes: HashMap::from([("lk.k".to_string(), "abcdefg".to_string())]),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+            }),
+            err: Error::AttributeExceedsLimits,
+        },
+        // Not here: "room config agent invalid thread id" (see the header).
+        ConnectLimitCase {
+            name: "lk attributes exceeds",
+            limit: LimitConfig {
+                max_attributes_size: 100,
+                max_lk_attributes_size: 5,
+                ..Default::default()
+            },
+            grant: grant_with(|g| {
+                g.attributes = HashMap::from([("lk.k".to_string(), "abcdefg".to_string())])
+            }),
+            err: Error::AttributeExceedsLimits,
+        },
+    ]
+}
+
+fn base_grant() -> ClaimGrants {
+    ClaimGrants {
+        identity: "id".into(),
+        name: "name".into(),
+        video: Some(VideoGrant {
+            room_join: true,
+            room: "room".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn grant_with(mutate: impl Fn(&mut ClaimGrants) + 'static) -> Box<dyn Fn() -> ClaimGrants> {
+    Box::new(move || {
+        let mut g = base_grant();
+        mutate(&mut g);
+        g
+    })
+}
+
+// TestConnectLimits checks that both HTTP join paths (WHIP ingest and the signal connection via
+// ValidateConnectRequest) reject every ConnectLimitCase.
+#[test]
+fn test_connect_limits() {
+    let stub_room_allocator = FakeRoomAllocator::default();
+    let validate = |grant: ClaimGrants, limit: &LimitConfig| {
+        // nil router skips the node-limit check, reaching the grant checks
+        let (_, code, err) = validate_connect_request(
+            &crate::protocol::logger::get_logger(),
+            &grant_request(grant),
+            limit,
+            ValidateConnectRequestParams::default(),
+            None,
+            &stub_room_allocator,
+        );
+        (code, err)
+    };
+
+    for tc in connect_limit_cases() {
+        // Not here: "WHIP/" (see the header).
+
+        // "signal/"
+        let (code, err) = validate((tc.grant)(), &tc.limit);
+        let err = err.unwrap_err();
+        assert!(err.is(&tc.err), "signal/{}: {err}", tc.name);
+        assert_eq!(StatusCode::BAD_REQUEST, code, "signal/{}", tc.name);
+    }
+
+    // "signal/reject identity suffix": in test_validate_connect_request_refusals
+
+    // "within limits"
+    let limit = LimitConfig {
+        max_participant_identity_length: 5,
+        max_room_name_length: 10,
+        max_participant_name_length: 5,
+        max_metadata_size: 5,
+        max_attributes_size: 5,
+        ..Default::default()
+    };
+    let (code, err) = validate(base_grant(), &limit);
+    assert_eq!(None, err.err());
+    assert_eq!(StatusCode::OK, code);
+
+    // "room config with a nil agent": an agent of the protocol's defaults here, as a nil one
+    // reads in Go
+    let mut g = base_grant();
+    g.room_config = Some(RoomConfiguration(livekit::RoomConfiguration {
+        agents: vec![livekit::RoomAgentDispatch::default()],
+        ..Default::default()
+    }));
+    let limit = LimitConfig {
+        max_metadata_size: 5,
+        max_attributes_size: 5,
+        ..Default::default()
+    };
+    let room_name = livekit::RoomName::from(g.video.as_ref().unwrap().room.as_str());
+    assert_eq!(
+        Ok(()),
+        check_connect_limits(
+            &crate::protocol::logger::get_logger(),
+            &limit,
+            &g.identity,
+            &room_name,
+            &g,
+        )
+    );
+
+    // "lk attributes do not count against attributes limit"
+    let mut g = base_grant();
+    g.attributes = HashMap::from([
+        ("k".to_string(), "abcd".to_string()),
+        ("lk.k".to_string(), "abcdefg".to_string()),
+    ]);
+    let limit = LimitConfig {
+        max_attributes_size: 5,
+        max_lk_attributes_size: 11,
+        ..Default::default()
+    };
+    let (code, err) = validate(g, &limit);
+    assert_eq!(None, err.err());
+    assert_eq!(StatusCode::OK, code);
+}
+
+// New for musivum: the errors of CheckConnectLimits keep the limit in their text, and the
+// warn-only switch lets a token's room configuration over its limits through.
+#[test]
+fn check_connect_limits_errors_and_warn_only() {
+    let lgr = crate::protocol::logger::get_logger();
+    let room = livekit::RoomName::from("room");
+    let mut g = base_grant();
+    g.attributes = HashMap::from([("lk.k".to_string(), "abcdefg".to_string())]);
+    let mut limit = LimitConfig {
+        max_lk_attributes_size: 5,
+        ..Default::default()
+    };
+    assert_eq!(
+        "attribute size exceeds limits: lk. attributes max size 5",
+        check_connect_limits(&lgr, &limit, "id", &room, &g)
+            .unwrap_err()
+            .to_string()
+    );
+
+    let mut g = base_grant();
+    g.room_config = Some(RoomConfiguration(livekit::RoomConfiguration {
+        metadata: "abcdefg".into(),
+        ..Default::default()
+    }));
+    limit.max_metadata_size = 5;
+    assert_eq!(
+        Err(Error::MetadataExceedsLimitsMaxSize(5)),
+        check_connect_limits(&lgr, &limit, "id", &room, &g)
+    );
+    limit.token_room_config_limits_warn_only = true;
+    assert_eq!(Ok(()), check_connect_limits(&lgr, &limit, "id", &room, &g));
+    // the participant's own metadata is checked still
+    g.metadata = "abcdefg".into();
+    assert_eq!(
+        Err(Error::MetadataExceedsLimitsMaxSize(5)),
+        check_connect_limits(&lgr, &limit, "id", &room, &g)
+    );
+}
+
+// New for musivum: Go's url.QueryEscape in the revocation identifier.
+#[test]
+fn test_gen_room_participant_revocation_identifier() {
+    assert_eq!(
+        "token_revocation:room:a+room%2F1:participant:b%3Ac%C3%A9~-_.",
+        gen_room_participant_revocation_identifier(
+            &livekit::ParticipantIdentity::from("b:cé~-_."),
+            &livekit::RoomName::from("a room/1"),
+        )
+    );
 }

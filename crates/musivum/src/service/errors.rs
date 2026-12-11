@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/errors.go at v1.13.11.
+// Ported from LiveKit, pkg/service/errors.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors are one enum, the one of the package, which
 // also has the errors that auth.go, roomallocator.go, utils.go, wsprotocol.go and
@@ -14,8 +14,9 @@
 // egress. For the room service (roomservice.rs) there are also an error made as a Twirp error,
 // an error that came back through psrpc (`routing::PsrpcError`), `psrpc_error`, which finds the
 // psrpc error in an error as Go's `errors.As` does, and the conversion of an error into what
-// psrpc carries to a client (`From<Error> for routing::PsrpcError`). Has upstream's fixes
-// after v1.13.11: 042900449 (livekit/livekit#5335), in the errors of utils.go.
+// psrpc carries to a client (`From<Error> for routing::PsrpcError`); `is` is Go's
+// `errors.Is` for an error that wraps one of the package's. `ErrInvalidAgentThreadID` is not
+// here: the thread IDs of agent dispatches are not checked (agents are left out).
 
 use std::io;
 
@@ -50,6 +51,8 @@ pub enum Error {
     OperationFailed,
     #[error("participant does not exist")]
     ParticipantNotFound,
+    #[error("revoke_token_ts must be within 60 seconds of current time")]
+    InvalidRevokeTokenTs,
     #[error("requested room does not exist")]
     RoomNotFound,
     #[error("could not lock room")]
@@ -73,12 +76,19 @@ pub enum Error {
     #[error("egress not connected (redis required)")]
     EgressNotConnected,
 
-    // ErrRoomNameExceedsLimits and ErrParticipantIdentityExceedsLimits as ValidateConnectRequest
-    // wraps them (utils.go)
+    // the errors of errors.go as CheckConnectLimits wraps them (utils.go)
     #[error("room name length exceeds limits: max length {0}")]
     RoomNameExceedsLimitsMaxLength(i64),
     #[error("participant identity length exceeds limits: max length {0}")]
     ParticipantIdentityExceedsLimitsMaxLength(i64),
+    #[error("name length exceeds limits: max length {0}")]
+    NameExceedsLimitsMaxLength(i64),
+    #[error("metadata size exceeds limits: max size {0}")]
+    MetadataExceedsLimitsMaxSize(u32),
+    #[error("attribute size exceeds limits: max size {0}")]
+    AttributeExceedsLimitsMaxSize(u32),
+    #[error("attribute size exceeds limits: lk. attributes max size {0}")]
+    AttributeExceedsLimitsLkMaxSize(u32),
 
     // roomallocator.go, an InvalidArgument of psrpc
     #[error("unknown room configuration in create room request")]
@@ -96,6 +106,11 @@ pub enum Error {
     InvalidAuthorizationTokenDetail(String),
     #[error("invalid API key")]
     InvalidApiKey,
+    /// `fmt.Errorf("could not check token revocation: %w", err)`, with the store's error.
+    #[error("could not check token revocation: {0}")]
+    CouldNotCheckTokenRevocation(String),
+    #[error("invalid token: revoked")]
+    InvalidTokenRevoked,
 
     // utils.go. ErrGzipReadFailed is only ever returned with the error of the decompressor
     // after it. ErrRequestBodyTooLarge, of RequestBodyLimiter, is not here.
@@ -249,6 +264,7 @@ impl Error {
             | Error::NoConnectRequest
             | Error::NoConnectResponse
             | Error::DestinationIdentityRequired
+            | Error::InvalidRevokeTokenTs
             | Error::UnknownRoomConfiguration => StatusCode::BAD_REQUEST,
             // psrpc.Internal
             Error::OperationFailed
@@ -290,6 +306,7 @@ impl Error {
             | Error::NoConnectRequest
             | Error::NoConnectResponse
             | Error::DestinationIdentityRequired
+            | Error::InvalidRevokeTokenTs
             | Error::UnknownRoomConfiguration => PsrpcErrorCode::InvalidArgument,
             // psrpc.Internal
             Error::OperationFailed
@@ -310,6 +327,15 @@ impl Error {
             }
             Error::ParticipantIdentityExceedsLimitsMaxLength(_) => {
                 return Error::ParticipantIdentityExceedsLimits.psrpc_error();
+            }
+            Error::NameExceedsLimitsMaxLength(_) => {
+                return Error::NameExceedsLimits.psrpc_error();
+            }
+            Error::MetadataExceedsLimitsMaxSize(_) => {
+                return Error::MetadataExceedsLimits.psrpc_error();
+            }
+            Error::AttributeExceedsLimitsMaxSize(_) | Error::AttributeExceedsLimitsLkMaxSize(_) => {
+                return Error::AttributeExceedsLimits.psrpc_error();
             }
 
             Error::Psrpc(err) => return Some(err.clone()),
@@ -351,6 +377,26 @@ impl Error {
             _ => return None,
         };
         Some(PsrpcError::new(code, self.to_string()))
+    }
+
+    /// Go's `errors.Is(err, target)`: the error is the target, or wraps it with a detail.
+    pub fn is(&self, target: &Error) -> bool {
+        if self == target {
+            return true;
+        }
+        let wrapped = match self {
+            Error::RoomNameExceedsLimitsMaxLength(_) => Error::RoomNameExceedsLimits,
+            Error::ParticipantIdentityExceedsLimitsMaxLength(_) => {
+                Error::ParticipantIdentityExceedsLimits
+            }
+            Error::NameExceedsLimitsMaxLength(_) => Error::NameExceedsLimits,
+            Error::MetadataExceedsLimitsMaxSize(_) => Error::MetadataExceedsLimits,
+            Error::AttributeExceedsLimitsMaxSize(_) | Error::AttributeExceedsLimitsLkMaxSize(_) => {
+                Error::AttributeExceedsLimits
+            }
+            _ => return false,
+        };
+        wrapped == *target
     }
 }
 

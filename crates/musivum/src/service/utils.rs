@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/utils.go at v1.13.11.
+// Ported from LiveKit, pkg/service/utils.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for any HTTP server: a request is the `http` crate's
 // `request::Parts`, the peer's address (Go's `r.RemoteAddr`) is a `RemoteAddr` the server
@@ -15,11 +15,13 @@
 // router is not a `routing.Router`; it returns the grants it changed as a copy, where the
 // original changes the grants in the request's context; its result has public fields, so
 // that a server can call it. `query_value` and `Values` are new: what Go's
-// `u.Query().Get` and `url.ParseQuery` do with a URL's query. The errors of the file are in errors.rs.
+// `u.Query().Get` and `url.ParseQuery` do with a URL's query; so is `query_escape`, Go's
+// `url.QueryEscape`. The errors of the file are in errors.rs.
 // `MaxClientSDK` is a static made at its first use. A user agent over 1024 bytes is cut at
 // the boundary of a character at or before its 1024th byte, where Go cuts at that byte (the
-// header is read as UTF-8 here). Has upstream's fixes after v1.13.11:
-// 042900449 (livekit/livekit#5335).
+// header is read as UTF-8 here). `checkTokenRoomConfigLimits` does not check the thread IDs
+// of the token's agent dispatches (`agent.ValidateThreadID`, livekit/livekit#5160, with
+// `ErrInvalidAgentThreadID`): musivum has no agents, nor the protocol's `agent` package.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -143,9 +145,16 @@ pub fn get_client_ip(r: &Parts) -> String {
     if !ip.is_empty() {
         return ip;
     }
-    let ip = header_value(&r.headers, "X-Forwarded-For");
-    if !ip.is_empty() {
-        return ip;
+    // each proxy appends to X-Forwarded-For, so the client is the first entry
+    let xff = header_value(&r.headers, "X-Forwarded-For");
+    if !xff.is_empty() {
+        let ip = xff
+            .split_once(',')
+            .map_or(xff.as_str(), |(ip, _)| ip)
+            .trim();
+        if !ip.is_empty() {
+            return ip.to_string();
+        }
     }
     let ip = header_value(&r.headers, "X-Real-IP");
     if !ip.is_empty() {
@@ -253,6 +262,7 @@ pub fn augment_client_info(ci: &mut livekit::ClientInfo, req: &Parts) {
     // attempt to parse types for SDKs that support browser as a platform
     let sdk = ci.sdk;
     if sdk == Sdk::Js as i32
+        || sdk == Sdk::UnityWeb as i32
         || sdk == Sdk::ReactNative as i32
         || sdk == Sdk::Flutter as i32
         || sdk == Sdk::Unity as i32
@@ -334,15 +344,6 @@ pub fn validate_connect_request(
     if claims.identity.is_empty() {
         return (res, StatusCode::BAD_REQUEST, Err(Error::IdentityEmpty));
     }
-    if !limit_config.check_participant_identity_length(&claims.identity) {
-        return (
-            res,
-            StatusCode::BAD_REQUEST,
-            Err(Error::ParticipantIdentityExceedsLimitsMaxLength(
-                limit_config.max_participant_identity_length,
-            )),
-        );
-    }
 
     if let Some(room_config) = &claims.room_config
         && room_config.check_credentials().is_err()
@@ -358,53 +359,6 @@ pub fn validate_connect_request(
     if res.room_name.is_empty() {
         return (res, StatusCode::BAD_REQUEST, Err(Error::NoRoomName));
     }
-    if !limit_config.check_room_name_length(res.room_name.as_str()) {
-        let max_length = limit_config.max_room_name_length;
-        return (
-            res,
-            StatusCode::BAD_REQUEST,
-            Err(Error::RoomNameExceedsLimitsMaxLength(max_length)),
-        );
-    }
-
-    // Token identities are authoritative; legacy client suffixes could select another session.
-    if !params.publish.is_empty() {
-        return (
-            res,
-            StatusCode::BAD_REQUEST,
-            Err(Error::PublishIdentitySuffixNotSupported),
-        );
-    }
-
-    // room allocator validations
-    if let Err(err) = room_allocator.validate_create_room(Some(&claims), &res.room_name) {
-        if err == Error::RoomNotFound {
-            return (res, StatusCode::NOT_FOUND, Err(err));
-        } else {
-            return (res, StatusCode::INTERNAL_SERVER_ERROR, Err(err));
-        }
-    }
-
-    // `if router, ok := router.(routing.Router)`: the region of the router's node, and the
-    // limits of the node the room is on, which for one node are this node's
-    if let Some(found_node) = node {
-        res.region = found_node.region.clone();
-        if selector::limits_reached(limit_config, found_node.stats.as_ref()) {
-            return (
-                res,
-                StatusCode::SERVICE_UNAVAILABLE,
-                Err(rtc::Error::LimitExceeded.into()),
-            );
-        }
-    }
-
-    let mut create_request = livekit::CreateRoomRequest {
-        name: res.room_name.to_string(),
-        room_preset: claims.room_preset.clone(),
-        ..Default::default()
-    };
-    set_room_configuration(&mut create_request, claims.get_room_configuration());
-    res.create_room_request = Some(create_request);
 
     if !params.metadata.is_empty() {
         // Make sure grant has GetCanUpdateOwnMetadata set
@@ -444,9 +398,141 @@ pub fn validate_connect_request(
         }
     }
 
+    // Token identities are authoritative; legacy client suffixes could select another session.
+    if !params.publish.is_empty() {
+        return (
+            res,
+            StatusCode::BAD_REQUEST,
+            Err(Error::PublishIdentitySuffixNotSupported),
+        );
+    }
+
+    let identity = claims.identity.clone();
+    if let Err(err) = check_connect_limits(lgr, limit_config, &identity, &res.room_name, &claims) {
+        return (res, StatusCode::BAD_REQUEST, Err(err));
+    }
+
+    // room allocator validations
+    if let Err(err) = room_allocator.validate_create_room(Some(&claims), &res.room_name) {
+        if err == Error::RoomNotFound {
+            return (res, StatusCode::NOT_FOUND, Err(err));
+        } else {
+            return (res, StatusCode::INTERNAL_SERVER_ERROR, Err(err));
+        }
+    }
+
+    // `if router, ok := router.(routing.Router)`: the region of the router's node, and the
+    // limits of the node the room is on, which for one node are this node's
+    if let Some(found_node) = node {
+        res.region = found_node.region.clone();
+        if selector::limits_reached(limit_config, found_node.stats.as_ref()) {
+            return (
+                res,
+                StatusCode::SERVICE_UNAVAILABLE,
+                Err(rtc::Error::LimitExceeded.into()),
+            );
+        }
+    }
+
+    let mut create_request = livekit::CreateRoomRequest {
+        name: res.room_name.to_string(),
+        room_preset: claims.room_preset.clone(),
+        ..Default::default()
+    };
+    set_room_configuration(&mut create_request, claims.get_room_configuration());
+    res.create_room_request = Some(create_request);
+
     res.grants = Some(claims);
     res.token_expires_at = get_token_expires_at(&r.extensions);
     (res, StatusCode::OK, Ok(()))
+}
+
+// CheckConnectLimits checks a join's identity, room name, participant name, metadata,
+// attributes and room configuration against the configured limits. Every join path runs it: the signal connection,
+// WHIP, and StartSession on the RTC node, which does not trust the caller's validation.
+// It is exported for servers that embed this package and run their own join paths.
+pub fn check_connect_limits(
+    lgr: &Logger,
+    limit_config: &LimitConfig,
+    identity: &str,
+    room_name: &livekit::RoomName,
+    grants: &ClaimGrants,
+) -> Result<(), Error> {
+    if !limit_config.check_participant_identity_length(identity) {
+        return Err(Error::ParticipantIdentityExceedsLimitsMaxLength(
+            limit_config.max_participant_identity_length,
+        ));
+    }
+    if !limit_config.check_room_name_length(room_name.as_str()) {
+        return Err(Error::RoomNameExceedsLimitsMaxLength(
+            limit_config.max_room_name_length,
+        ));
+    }
+    if !limit_config.check_participant_name_length(&grants.name) {
+        return Err(Error::NameExceedsLimitsMaxLength(
+            limit_config.max_participant_name_length,
+        ));
+    }
+    if !limit_config.check_metadata_size(&grants.metadata) {
+        return Err(Error::MetadataExceedsLimitsMaxSize(
+            limit_config.max_metadata_size,
+        ));
+    }
+    if !limit_config.check_attributes_size(&grants.attributes) {
+        return Err(Error::AttributeExceedsLimitsMaxSize(
+            limit_config.max_attributes_size,
+        ));
+    }
+    if !limit_config.check_lk_attributes_size(&grants.attributes) {
+        return Err(Error::AttributeExceedsLimitsLkMaxSize(
+            limit_config.max_lk_attributes_size,
+        ));
+    }
+    // the token's room configuration creates the room, so it gets the same limit checks as CreateRoom
+    if let Err(err) = check_token_room_config_limits(limit_config, grants.get_room_configuration())
+    {
+        if !limit_config.token_room_config_limits_warn_only {
+            return Err(err);
+        }
+        warnw!(lgr, "token room configuration exceeds limits", err,
+            "room" => room_name,
+            "participant" => identity,
+        );
+    }
+    Ok(())
+}
+
+fn check_token_room_config_limits(
+    limit_config: &LimitConfig,
+    room_config: Option<&livekit::RoomConfiguration>,
+) -> Result<(), Error> {
+    let Some(room_config) = room_config else {
+        return Ok(());
+    };
+    if !limit_config.check_metadata_size(&room_config.metadata) {
+        return Err(Error::MetadataExceedsLimitsMaxSize(
+            limit_config.max_metadata_size,
+        ));
+    }
+    for ad in &room_config.agents {
+        if !limit_config.check_metadata_size(&ad.metadata) {
+            return Err(Error::MetadataExceedsLimitsMaxSize(
+                limit_config.max_metadata_size,
+            ));
+        }
+        if !limit_config.check_attributes_size(&ad.attributes) {
+            return Err(Error::AttributeExceedsLimitsMaxSize(
+                limit_config.max_attributes_size,
+            ));
+        }
+        if !limit_config.check_lk_attributes_size(&ad.attributes) {
+            return Err(Error::AttributeExceedsLimitsLkMaxSize(
+                limit_config.max_lk_attributes_size,
+            ));
+        }
+        // agent.ValidateThreadID: not here (see the header)
+    }
+    Ok(())
 }
 
 pub fn is_rtc_path(path: &str) -> bool {
@@ -463,6 +549,19 @@ pub fn is_agent_worker_path(path: &str) -> bool {
 
 pub fn is_agent_path(path: &str) -> bool {
     path.starts_with("/agent")
+}
+
+const PARTICIPANT_REVOCATION_PREFIX: &str = "token_revocation";
+
+pub fn gen_room_participant_revocation_identifier(
+    identity: &livekit::ParticipantIdentity,
+    room: &livekit::RoomName,
+) -> String {
+    format!(
+        "{PARTICIPANT_REVOCATION_PREFIX}:room:{}:participant:{}",
+        query_escape(room.as_str()),
+        query_escape(identity.as_str())
+    )
 }
 
 /// Go's `u.Query().Get(key)`.
@@ -505,6 +604,22 @@ impl Values {
             .map(|(_, v)| v.as_str())
             .unwrap_or("")
     }
+}
+
+// Go's url.QueryEscape: what is not a letter, a digit or one of `-_.~` is escaped as `%XX`
+// (upper case), but a space, which is `+`.
+fn query_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 // Go's url.QueryUnescape: `+` is a space, `%` takes two hexadecimal digits; None where Go
