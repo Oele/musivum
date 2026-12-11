@@ -1,8 +1,7 @@
-// Ported from LiveKit's protocol, sdp/sdp_test.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, sdp/sdp_test.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the fuzz test runs its seeds, as `go test` does when
-// it is not asked to fuzz. Has upstream's fixes after v1.53.1-0.20261023175527-46332a036e25:
-// d88359424 (livekit/protocol#2028).
+// it is not asked to fuzz.
 
 use super::*;
 use crate::webrtc::peerconnection::{SdpType, SessionDescription};
@@ -153,6 +152,39 @@ fn test_extract_ice_credential() {
 }
 
 #[test]
+fn test_codecs_from_media_description_repeated_formats() {
+    let sd = SessionDescription {
+        r#type: SdpType::Offer,
+        sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97 96 96 97\r\na=mid:0\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 H264/90000\r\na=rtcp-fb:96 nack\r\n".to_string(),
+    };
+    let mut parsed = sd.unmarshal().unwrap();
+
+    let codecs = codecs_from_media_description(&parsed.media_descriptions[0]).unwrap();
+    assert_eq!(
+        vec![
+            sdp::Codec {
+                payload_type: 96,
+                name: "VP8".to_string(),
+                clock_rate: 90000,
+                rtcp_feedback: strings(&["nack"]),
+                ..Default::default()
+            },
+            sdp::Codec {
+                payload_type: 97,
+                name: "H264".to_string(),
+                clock_rate: 90000,
+                ..Default::default()
+            },
+        ],
+        codecs
+    );
+
+    // a payload type without an rtpmap is an error
+    parsed.media_descriptions[0].media_name.formats = strings(&["96", "98"]);
+    assert!(codecs_from_media_description(&parsed.media_descriptions[0]).is_err());
+}
+
+#[test]
 fn test_sdp_fragment() {
     let fragment = "a=ice-lite\r\na=ice-options:trickle ice2\r\na=group:BUNDLE 0 1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=ice-ufrag:ysXw\r\na=ice-pwd:vw5LmwG4y/e6dPP/zAP9Gp5k\r\na=candidate:1387637174 1 udp 2122260223 192.0.2.1 61764 typ host generation 0 ufrag EsAw network-id 1\r\na=candidate:3471623853 1 udp 2122194687 198.51.100.2 61765 typ host generation 0 ufrag EsAw network-id 2\r\na=candidate:473322822 1 tcp 1518280447 192.0.2.1 9 typ host tcptype active generation 0 ufrag EsAw network-id 1\r\na=candidate:2154773085 1 tcp 1518214911 198.51.100.2 9 typ host tcptype active generation 0 ufrag EsAw network-id 2\r\na=candidate:393455558 0 tcp 1518283007 [2401:4900:633c:959f:2037:680c:7c40:b3db] 9 typ host tcptype active\r\n";
 
@@ -265,6 +297,53 @@ fn test_sdp_fragment() {
     let marshalled_sdp_fragment3 = sdp_fragment3.marshal().unwrap();
     let expected_marshalled_sdp_fragment3 = "a=group:BUNDLE 0 1\r\na=ice-options:trickle ice2\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\na=ice-ufrag:ysXw\r\na=ice-pwd:vw5LmwG4y/e6dPP/zAP9Gp5k\r\na=candidate:1387637174 1 udp 2122260223 192.0.2.1 61764 typ host generation 0 ufrag EsAw network-id 1\r\na=candidate:3471623853 1 udp 2122194687 198.51.100.2 61765 typ host generation 0 ufrag EsAw network-id 2\r\na=candidate:473322822 1 tcp 1518280447 192.0.2.1 9 typ host tcptype active generation 0 ufrag EsAw network-id 1\r\na=candidate:2154773085 1 tcp 1518214911 198.51.100.2 9 typ host tcptype active generation 0 ufrag EsAw network-id 2\r\na=candidate:393455558 0 tcp 1518283007 [2401:4900:633c:959f:2037:680c:7c40:b3db] 9 typ host tcptype active\r\n";
     assert_eq!(expected_marshalled_sdp_fragment3, marshalled_sdp_fragment3);
+}
+
+#[test]
+fn test_sdp_fragment_patch_candidates_into_matching_mid_only() {
+    let section = |mid: &str| {
+        format!(
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:{mid}\r\na=ice-ufrag:old\r\na=ice-pwd:oldpwd\r\na=candidate:1 1 udp 1 192.0.2.9 9 typ host\r\n"
+        )
+    };
+    // the repeated mid 0 must not get a second copy of the candidates
+    let sd = SessionDescription {
+        r#type: SdpType::Offer,
+        sdp: format!(
+            "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n{}{}{}",
+            section("0"),
+            section("1"),
+            section("0")
+        ),
+    };
+    let mut parsed = sd.unmarshal().unwrap();
+
+    let mut fragment = SdpFragment::default();
+    fragment
+        .unmarshal("a=group:BUNDLE 0 1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=ice-ufrag:new\r\na=ice-pwd:newpwd\r\na=candidate:1 1 udp 2122260223 192.0.2.1 61764 typ host\r\na=candidate:2 1 udp 2122194687 198.51.100.2 61765 typ host\r\n")
+        .unwrap();
+    fragment
+        .patch_ice_credential_and_candidates_into_sdp(&mut parsed)
+        .unwrap();
+
+    for (i, md) in parsed.media_descriptions.iter().enumerate() {
+        let ufrag = sdp::attribute(&md.attributes, "ice-ufrag").unwrap_or("");
+        assert_eq!("new", ufrag, "{i}");
+        let pwd = sdp::attribute(&md.attributes, "ice-pwd").unwrap_or("");
+        assert_eq!("newpwd", pwd, "{i}");
+
+        let mut candidates = Vec::new();
+        for a in &md.attributes {
+            if a.is_ice_candidate() {
+                candidates.push(a.value.clone().unwrap_or_default());
+            }
+        }
+        if i == 0 {
+            assert_eq!(fragment.candidates(), candidates, "{i}");
+        } else {
+            assert!(candidates.is_empty(), "{i}: {candidates:?}");
+        }
+    }
 }
 
 #[test]

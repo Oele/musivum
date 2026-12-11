@@ -7,7 +7,11 @@
 //
 // It runs inside a copy of livekit/protocol at the pin, with the change of d883594245dd
 // (livekit/protocol#2028, after the pin) to sdp/sdp.go applied to the copy before the run, as
-// sdp.rs has it. From the root of the repository, or of a git worktree of it (`reference` is
+// sdp.rs had it. sdp.rs is now at the protocol version of LiveKit v1.14.0
+// (v1.56.1-0.20261208141146-21c02abf2b6c); the lines of reference_output.txt that version
+// changes were changed by hand, not printed: a patched fragment's candidates are only in the
+// first section of its mid (livekit/protocol#1941), and the error of a payload type that is
+// not found names it. From the root of the repository, or of a git worktree of it (`reference` is
 // in the main checkout), with the cap on memory and time that docs/porting-guide.md asks for:
 //
 //	d=$PWD/crates/musivum/src/protocol/sdp/testdata

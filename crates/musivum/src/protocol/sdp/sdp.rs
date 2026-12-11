@@ -1,19 +1,20 @@
-// Ported from LiveKit's protocol, sdp/sdp.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, sdp/sdp.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the parsed description is the one of the WebRTC
 // library's SDP crate (`crate::webrtc::sdp`), whose attributes hold their value as an
 // `Option`: they are read with `sdp::attribute`, which is pion's `Attribute`, and written
 // with `new_attribute` here, so that a value that is empty is no value, as pion marshals it;
-// the errors are an enum, with those of pion's `webrtc` and `sdp` packages and of
-// `strconv.ParseUint` that the original returns among them; a string and a flag that say
+// the errors are an enum, with those of pion's `webrtc` package and of `strconv.ParseUint`
+// that the original returns among them; a string and a flag that say
 // whether it was found are an `Option`, two strings and an error a `Result` of a pair; the
 // helpers return strings of their own, the accessors of `SdpFragment` borrow; the codecs of
 // a media description are asked from it directly, where the original builds a session
 // description around it; the pointers of the fragments are `Option`s, and one that the
 // original dereferences without looking is made when it is not there; the fragments are
 // built as strings, not as bytes; a condition inside a case of a switch is the guard of
-// the match's arm where clippy asks for it. Has upstream's fixes after
-// v1.53.1-0.20261023175527-46332a036e25: d88359424 (livekit/protocol#2028).
+// the match's arm where clippy asks for it.
+
+use std::collections::HashMap;
 
 use crate::webrtc::peerconnection::DtlsRole;
 use crate::webrtc::sdp;
@@ -56,11 +57,10 @@ pub enum Error {
     PayloadTypeSyntax(String),
     #[error("strconv.ParseUint: parsing {0:?}: value out of range")]
     PayloadTypeRange(String),
-    /// The errors of pion's `sdp` package: a payload type that no codec is known for.
-    #[error(transparent)]
-    Sdp(#[from] sdp::Error),
 
     // The errors the original makes where it returns them.
+    #[error("payload type {0} not found")]
+    PayloadTypeNotFound(u8),
     #[error("invalid media section")]
     InvalidMediaSection,
     #[error("too many media sections")]
@@ -273,23 +273,56 @@ pub fn codecs_from_media_description(m: &sdp::MediaDescription) -> Result<Vec<sd
     let mut out = Vec::new();
     let s = std::slice::from_ref(m);
 
+    // each build walks every attribute of the section, so build once instead of per format
+    let codec_map = sdp::get_codec_map(s);
+    // a format repeated on the m= line resolves to the same codec
+    let mut seen = [false; 256];
     for payload_str in &m.media_name.formats {
         let payload_type = parse_payload_type(payload_str)?;
+        if seen[payload_type as usize] {
+            continue;
+        }
+        seen[payload_type as usize] = true;
 
-        let codec = match sdp::get_codec_for_payload_type(s, payload_type) {
-            Ok(codec) => codec,
-            Err(err) => {
-                if payload_type == 0 {
-                    continue;
-                }
-                return Err(err.into());
+        let Some(codec) = codec_map.get(&payload_type) else {
+            if payload_type == 0 {
+                continue;
             }
+            return Err(Error::PayloadTypeNotFound(payload_type));
         };
 
-        out.push(codec);
+        out.push(codec.clone());
     }
 
     Ok(out)
+}
+
+pub fn codecs_from_session_description(
+    parsed: &sdp::SessionDescription,
+    media_type: &str,
+) -> Result<Vec<sdp::Codec>, Error> {
+    let mut out = Vec::new();
+    for m in &parsed.media_descriptions {
+        if m.media_name.media != media_type {
+            continue;
+        }
+        let codecs = codecs_from_media_description(m)?;
+        out.extend(codecs);
+    }
+    Ok(out)
+}
+
+// Keys are lowercased (RFC 6838 §4.3). Params without a value, like "0-16", map to "".
+pub fn parse_fmtp(fmtp: &str) -> HashMap<String, String> {
+    let mut params = HashMap::new();
+    for param in fmtp.split(';') {
+        let (key, value) = param.split_once('=').unwrap_or((param, ""));
+        let key = key.trim().to_lowercase();
+        if !key.is_empty() {
+            params.insert(key, value.trim().to_string());
+        }
+    }
+    params
 }
 
 pub fn get_bundle_mid(parsed: &sdp::SessionDescription) -> Option<String> {
@@ -742,6 +775,7 @@ impl SdpFragment {
         }
 
         if let Some(media) = &self.media {
+            let mut candidates_patched = false;
             for md in parsed.media_descriptions.iter_mut() {
                 if let Some(ice) = &media.ice {
                     for a in md.attributes.iter_mut() {
@@ -761,6 +795,13 @@ impl SdpFragment {
                 md.attributes.retain(|a| {
                     !(a.is_ice_candidate() || a.key == sdp::ATTR_KEY_END_OF_CANDIDATES)
                 });
+
+                // candidates go only to the first section with the fragment's mid, copying to every section multiplies them
+                let mid = sdp::attribute(&md.attributes, sdp::ATTR_KEY_MID);
+                if candidates_patched || mid != Some(media.mid.as_str()) {
+                    continue;
+                }
+                candidates_patched = true;
 
                 for ic in &media.candidates {
                     md.attributes
