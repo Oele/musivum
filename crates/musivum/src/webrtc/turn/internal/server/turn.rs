@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/server/turn.go at v5.0.13.
+// Ported from pion/turn, internal/server/turn.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust, on tokio: the handlers are async (they send).
 // - The attributes are the WebRTC library's (`rtc-stun`, `rtc-turn`); an IPv4 address in an
@@ -87,12 +87,15 @@ pub(crate) async fn handle_allocate_request(
     let bad_request_msg = build_msg(
         stun_msg.transaction_id,
         MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE),
-        vec![error_code(CODE_BAD_REQUEST)],
+        vec![error_code(CODE_BAD_REQUEST), message_integrity.clone()],
     );
     let insufficient_capacity_msg = build_msg(
         stun_msg.transaction_id,
         MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE),
-        vec![error_code(CODE_INSUFFICIENT_CAPACITY)],
+        vec![
+            error_code(CODE_INSUFFICIENT_CAPACITY),
+            message_integrity.clone(),
+        ],
     );
     let conn = req.conn.as_ref();
 
@@ -105,7 +108,7 @@ pub(crate) async fn handle_allocate_request(
             let msg = build_msg(
                 stun_msg.transaction_id,
                 MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE),
-                vec![error_code(CODE_ALLOC_MISMATCH)],
+                vec![error_code(CODE_ALLOC_MISMATCH), message_integrity.clone()],
             );
 
             return Err(build_and_send_err(
@@ -117,7 +120,7 @@ pub(crate) async fn handle_allocate_request(
             .await);
         }
         // A retry allocation
-        attrs.push(message_integrity);
+        attrs.push(message_integrity.clone());
         let msg = build_msg(
             stun_msg.transaction_id,
             MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE),
@@ -142,7 +145,10 @@ pub(crate) async fn handle_allocate_request(
         let msg = build_msg(
             stun_msg.transaction_id,
             MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE),
-            vec![error_code(CODE_UNSUPPORTED_TRANS_PROTO)],
+            vec![
+                error_code(CODE_UNSUPPORTED_TRANS_PROTO),
+                message_integrity.clone(),
+            ],
         );
 
         return Err(build_and_send_err(
@@ -166,6 +172,7 @@ pub(crate) async fn handle_allocate_request(
             vec![
                 error_code(CODE_UNKNOWN_ATTRIBUTE),
                 Arc::new(UnknownAttributes(vec![ATTR_DONT_FRAGMENT])),
+                message_integrity.clone(),
             ],
         );
 
@@ -257,7 +264,10 @@ pub(crate) async fn handle_allocate_request(
             let msg = build_msg(
                 stun_msg.transaction_id,
                 MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE),
-                vec![error_code(CODE_ADDR_FAMILY_NOT_SUPPORTED)],
+                vec![
+                    error_code(CODE_ADDR_FAMILY_NOT_SUPPORTED),
+                    message_integrity.clone(),
+                ],
             );
 
             return Err(build_and_send_err(
@@ -276,7 +286,10 @@ pub(crate) async fn handle_allocate_request(
         let msg = build_msg(
             stun_msg.transaction_id,
             MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE),
-            vec![error_code(CODE_ADDR_FAMILY_NOT_SUPPORTED)],
+            vec![
+                error_code(CODE_ADDR_FAMILY_NOT_SUPPORTED),
+                message_integrity.clone(),
+            ],
         );
 
         return Err(
@@ -308,7 +321,10 @@ pub(crate) async fn handle_allocate_request(
         let quota_reached_msg = build_msg(
             stun_msg.transaction_id,
             MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE),
-            vec![error_code(CODE_ALLOC_QUOTA_REACHED)],
+            vec![
+                error_code(CODE_ALLOC_QUOTA_REACHED),
+                message_integrity.clone(),
+            ],
         );
 
         return build_and_send(conn, req.src_addr, quota_reached_msg).await;
@@ -409,6 +425,7 @@ pub(crate) async fn handle_refresh_request(
     else {
         return Ok(());
     };
+    let message_integrity = message_integrity(&message_integrity_key);
     let conn = req.conn.as_ref();
 
     let lifetime_duration = super::allocation_life_time(req, stun_msg);
@@ -433,7 +450,7 @@ pub(crate) async fn handle_refresh_request(
     let bad_request_msg = build_msg(
         stun_msg.transaction_id,
         MessageType::new(METHOD_REFRESH, CLASS_ERROR_RESPONSE),
-        vec![error_code(CODE_BAD_REQUEST)],
+        vec![error_code(CODE_BAD_REQUEST), message_integrity.clone()],
     );
     match requested_family.get_from(stun_msg) {
         Err(err) => {
@@ -446,7 +463,10 @@ pub(crate) async fn handle_refresh_request(
                 let msg = build_msg(
                     stun_msg.transaction_id,
                     MessageType::new(METHOD_REFRESH, CLASS_ERROR_RESPONSE),
-                    vec![error_code(CODE_PEER_ADDR_FAMILY_MISMATCH)],
+                    vec![
+                        error_code(CODE_PEER_ADDR_FAMILY_MISMATCH),
+                        message_integrity.clone(),
+                    ],
                 );
 
                 return Err(build_and_send_err(
@@ -462,7 +482,10 @@ pub(crate) async fn handle_refresh_request(
             let msg = build_msg(
                 stun_msg.transaction_id,
                 MessageType::new(METHOD_REFRESH, CLASS_ERROR_RESPONSE),
-                vec![error_code(CODE_PEER_ADDR_FAMILY_MISMATCH)],
+                vec![
+                    error_code(CODE_PEER_ADDR_FAMILY_MISMATCH),
+                    message_integrity.clone(),
+                ],
             );
 
             return Err(build_and_send_err(
@@ -490,7 +513,7 @@ pub(crate) async fn handle_refresh_request(
             MessageType::new(METHOD_REFRESH, CLASS_SUCCESS_RESPONSE),
             vec![
                 Arc::new(Lifetime(lifetime_duration.to_std())),
-                message_integrity(&message_integrity_key),
+                message_integrity,
             ],
         ),
     )
@@ -623,8 +646,26 @@ pub(crate) async fn handle_send_indication(
     peer_address.get_from(stun_msg)?;
 
     let msg_dst = Addr::Udp(SocketAddr::new(peer_address.ip, peer_address.port));
+    // RFC 8656 Section 11.2: the permission check comes before any
+    // address/port restrictions, and a Send indication never refreshes the
+    // permission.
     if alloc.get_permission(msg_dst).is_none() {
         return Err(Error::NoPermission(msg_dst.to_string()));
+    }
+
+    // RFC 8656 Section 11.2: the server MAY impose restrictions on the peer
+    // address; the peer address family must match the allocation's address
+    // family (see Section 10.2). A Send indication carries no response, so
+    // mismatched data is silently discarded.
+    if !ip_matches_family(peer_address.ip, &alloc.address_family()) {
+        debugf!(
+            req.log,
+            "peer address family mismatch for client {} to peer {}",
+            req.src_addr,
+            peer_address.ip
+        );
+
+        return Err(Error::PeerAddressFamilyMismatch);
     }
 
     match alloc.write_to(&data_attr.0, msg_dst).await {
@@ -640,11 +681,6 @@ pub(crate) async fn handle_channel_bind_request(
 ) -> Result<(), Error> {
     debugf!(req.log, "Received ChannelBindRequest from {}", req.src_addr);
 
-    let bad_request_msg = build_msg(
-        stun_msg.transaction_id,
-        MessageType::new(METHOD_CHANNEL_BIND, CLASS_ERROR_RESPONSE),
-        vec![error_code(CODE_BAD_REQUEST)],
-    );
     let conn = req.conn.as_ref();
 
     let Some((message_integrity_key, user_id)) =
@@ -652,6 +688,13 @@ pub(crate) async fn handle_channel_bind_request(
     else {
         return Ok(());
     };
+    let message_integrity = message_integrity(&message_integrity_key);
+
+    let bad_request_msg = build_msg(
+        stun_msg.transaction_id,
+        MessageType::new(METHOD_CHANNEL_BIND, CLASS_ERROR_RESPONSE),
+        vec![error_code(CODE_BAD_REQUEST), message_integrity.clone()],
+    );
 
     let Some(alloc) = req
         .allocation_manager
@@ -682,7 +725,10 @@ pub(crate) async fn handle_channel_bind_request(
         let peer_addr_family_mismatch_msg = build_msg(
             stun_msg.transaction_id,
             MessageType::new(METHOD_CHANNEL_BIND, CLASS_ERROR_RESPONSE),
-            vec![error_code(CODE_PEER_ADDR_FAMILY_MISMATCH)],
+            vec![
+                error_code(CODE_PEER_ADDR_FAMILY_MISMATCH),
+                message_integrity.clone(),
+            ],
         );
 
         return Err(build_and_send_err(
@@ -708,7 +754,7 @@ pub(crate) async fn handle_channel_bind_request(
         let unauthorized_request_msg = build_msg(
             stun_msg.transaction_id,
             MessageType::new(METHOD_CHANNEL_BIND, CLASS_ERROR_RESPONSE),
-            vec![error_code(CODE_UNAUTHORIZED)],
+            vec![error_code(CODE_UNAUTHORIZED), message_integrity.clone()],
         );
 
         return Err(
@@ -768,7 +814,7 @@ pub(crate) async fn handle_channel_bind_request(
         build_msg(
             stun_msg.transaction_id,
             MessageType::new(METHOD_CHANNEL_BIND, CLASS_SUCCESS_RESPONSE),
-            vec![message_integrity(&message_integrity_key)],
+            vec![message_integrity],
         ),
     )
     .await

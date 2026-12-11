@@ -1,4 +1,4 @@
-// Ported from pion/turn, internal/server/turn_test.go at v5.0.13.
+// Ported from pion/turn, internal/server/turn_test.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The managers, requests and messages the tests make one
 // by one are made by helpers here (`new_manager`, `new_request`, `new_msg`); a STUN message
@@ -7,7 +7,9 @@
 // captured warnings are LiveKit's log as `testutils::LogCapture` sees it (TestHandleChannelBindRequest
 // runs on one thread for that). Where a test relays a packet to a peer for real ("Success" of
 // TestHandleSendIndication and TestHandleChannelData), the peer is 192.0.2.1 (TEST-NET-1)
-// instead of 192.168.1.1, so that nothing is sent to a host of a local network.
+// instead of 192.168.1.1, so that nothing is sent to a host of a local network. The relay of the
+// TestHandleSendIndication* tests of v5.1.3 is the blocking relay conn (nothing is sent), and
+// their managers are made by `new_blocking_relay_manager`.
 // Not ported, with what they test (RFC 6062, not ported): TestConnectRequest,
 // TestConnectionBindRequest and TestConnectRequestPermissionDenied.
 
@@ -1380,3 +1382,241 @@ async fn test_handle_channel_data() {
 }
 
 // Not here: TestConnectRequestPermissionDenied, see the header.
+
+// blockingRelayConn is a PacketConn used as the relay socket of an
+// allocation. ReadFrom blocks until the conn is closed so the relay read
+// goroutine stays idle, while WriteTo records relayed payloads.
+struct BlockingRelayConn {
+    capture_packet_conn: CapturePacketConn,
+    done: tokio_util::sync::CancellationToken,
+}
+
+impl BlockingRelayConn {
+    fn new(local_addr: Addr) -> BlockingRelayConn {
+        BlockingRelayConn {
+            capture_packet_conn: CapturePacketConn::new(local_addr),
+            done: tokio_util::sync::CancellationToken::new(),
+        }
+    }
+}
+
+impl PacketConn for BlockingRelayConn {
+    fn read_from<'a>(&'a self, _: &'a mut [u8]) -> BoxFuture<'a, std::io::Result<(usize, Addr)>> {
+        Box::pin(async {
+            self.done.cancelled().await;
+
+            Err(err_closed())
+        })
+    }
+
+    fn write_to<'a>(&'a self, p: &'a [u8], addr: Addr) -> BoxFuture<'a, std::io::Result<usize>> {
+        self.capture_packet_conn.write_to(p, addr)
+    }
+
+    // Close is idempotent: the allocation teardown and the deferred test cleanup
+    // may both close this conn.
+    fn close(&self) -> std::io::Result<()> {
+        if self.done.is_cancelled() {
+            return Ok(());
+        }
+        let err = self.capture_packet_conn.close();
+        self.done.cancel();
+
+        err
+    }
+
+    fn local_addr(&self) -> Addr {
+        self.capture_packet_conn.local_addr()
+    }
+}
+
+// The manager of the Send indication tests below, with relayConn as the relay socket.
+fn new_blocking_relay_manager(relay_conn: Arc<BlockingRelayConn>) -> Arc<Manager> {
+    Manager::new(ManagerConfig {
+        allocate_packet_conn: Some(Arc::new(move |_: AllocateListenerConfig| {
+            let addr = relay_conn.local_addr();
+
+            Ok((relay_conn.clone() as Arc<dyn PacketConn>, addr))
+        })),
+        leveled_logger: Some(Logger::default().with_name("turn")),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+// TestHandleSendIndicationAddressFamilyMismatch verifies that a Send
+// indication addressed to a peer of a different address family than the
+// allocation is not relayed, matching the RFC 8656 model where the relayed
+// transport address family constrains every peer it communicates with.
+//
+// CreatePermission and ChannelBind already enforce this (443 Peer Address
+// Family Mismatch), but handleSendIndication historically relayed the data
+// whenever a matching permission existed.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_handle_send_indication_address_family_mismatch() {
+    let turn_conn = Arc::new(CapturePacketConn::new(udp("127.0.0.1:3478")));
+    let relay_conn = Arc::new(BlockingRelayConn::new(udp("127.0.0.1:50000")));
+
+    let allocation_manager = new_blocking_relay_manager(relay_conn.clone());
+
+    let (nonce_hash, _) = nonce_and_key();
+    let req = new_request(
+        allocation_manager.clone(),
+        nonce_hash,
+        turn_conn,
+        udp("192.0.2.1:50000"),
+        None,
+    );
+
+    let alloc = req
+        .allocation_manager
+        .create_allocation(
+            Some(&five_tuple(&req)),
+            Some(req.conn.clone()),
+            PROTO_UDP,
+            0,
+            HOUR,
+            "",
+            "",
+            REQUESTED_FAMILY_IPV4,
+        )
+        .unwrap();
+
+    // The STUN handlers refuse to create cross-family permissions (443), but
+    // an allocation with a stale or manually injected permission must still
+    // not relay cross-family data.
+    let ipv6_peer = udp("[2001:db8::1]:8080");
+    alloc.add_permission(Permission::new(ipv6_peer, Logger::default(), 5 * MINUTE));
+
+    let mut m = new_msg(MessageType::new(METHOD_SEND, CLASS_INDICATION));
+    add(&mut m, &Data(b"test data".to_vec()));
+    add(
+        &mut m,
+        &PeerAddress {
+            ip: "2001:db8::1".parse().unwrap(),
+            port: 8080,
+        },
+    );
+
+    let r = handle_send_indication(&req, &m).await;
+    assert!(matches!(r, Err(Error::PeerAddressFamilyMismatch)), "{r:?}");
+    assert!(
+        relay_conn.capture_packet_conn.last_write().is_empty(),
+        "cross-family data must not be relayed"
+    );
+
+    let _ = allocation_manager.close();
+    let _ = relay_conn.close();
+}
+
+// TestHandleSendIndicationSameFamilyStillRelays guards the fix against
+// over-rejection: same-family Send indications must keep relaying.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_handle_send_indication_same_family_still_relays() {
+    let turn_conn = Arc::new(CapturePacketConn::new(udp("127.0.0.1:3478")));
+    let relay_conn = Arc::new(BlockingRelayConn::new(udp("127.0.0.1:50001")));
+
+    let allocation_manager = new_blocking_relay_manager(relay_conn.clone());
+
+    let (nonce_hash, _) = nonce_and_key();
+    let req = new_request(
+        allocation_manager.clone(),
+        nonce_hash,
+        turn_conn,
+        udp("192.0.2.2:50000"),
+        None,
+    );
+
+    let alloc = req
+        .allocation_manager
+        .create_allocation(
+            Some(&five_tuple(&req)),
+            Some(req.conn.clone()),
+            PROTO_UDP,
+            0,
+            HOUR,
+            "",
+            "",
+            REQUESTED_FAMILY_IPV4,
+        )
+        .unwrap();
+
+    let ipv4_peer = udp("192.168.1.1:8080");
+    alloc.add_permission(Permission::new(ipv4_peer, Logger::default(), 5 * MINUTE));
+
+    let mut m = new_msg(MessageType::new(METHOD_SEND, CLASS_INDICATION));
+    add(&mut m, &Data(b"test data".to_vec()));
+    add(
+        &mut m,
+        &PeerAddress {
+            ip: "192.168.1.1".parse().unwrap(),
+            port: 8080,
+        },
+    );
+
+    let r = handle_send_indication(&req, &m).await;
+    assert!(r.is_ok(), "{r:?}");
+    assert!(
+        !relay_conn.capture_packet_conn.last_write().is_empty(),
+        "same-family data must be relayed"
+    );
+
+    let _ = allocation_manager.close();
+    let _ = relay_conn.close();
+}
+
+// TestHandleSendIndicationPermissionBeforeFamily locks the RFC 8656
+// Section 11.2 ordering: the permission check runs before the address
+// family restriction, so a cross-family peer without a permission is
+// dropped as "no permission", not as a family mismatch.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_handle_send_indication_permission_before_family() {
+    let turn_conn = Arc::new(CapturePacketConn::new(udp("127.0.0.1:3478")));
+    let relay_conn = Arc::new(BlockingRelayConn::new(udp("127.0.0.1:50002")));
+
+    let allocation_manager = new_blocking_relay_manager(relay_conn.clone());
+
+    let (nonce_hash, _) = nonce_and_key();
+    let req = new_request(
+        allocation_manager.clone(),
+        nonce_hash,
+        turn_conn,
+        udp("192.0.2.3:50000"),
+        None,
+    );
+
+    req.allocation_manager
+        .create_allocation(
+            Some(&five_tuple(&req)),
+            Some(req.conn.clone()),
+            PROTO_UDP,
+            0,
+            HOUR,
+            "",
+            "",
+            REQUESTED_FAMILY_IPV4,
+        )
+        .unwrap();
+
+    // No permission installed: the permission check must fail first, even
+    // though the peer address family also mismatches the allocation.
+    let mut m = new_msg(MessageType::new(METHOD_SEND, CLASS_INDICATION));
+    add(&mut m, &Data(b"test data".to_vec()));
+    add(
+        &mut m,
+        &PeerAddress {
+            ip: "2001:db8::1".parse().unwrap(),
+            port: 8080,
+        },
+    );
+
+    let r = handle_send_indication(&req, &m).await;
+    assert!(matches!(r, Err(Error::NoPermission(_))), "{r:?}");
+    assert!(
+        relay_conn.capture_packet_conn.last_write().is_empty(),
+        "data without permission must not be relayed"
+    );
+
+    let _ = allocation_manager.close();
+    let _ = relay_conn.close();
+}
