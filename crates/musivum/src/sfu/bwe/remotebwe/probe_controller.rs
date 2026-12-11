@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/bwe/remotebwe/probe_controller.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/bwe/remotebwe/probe_controller.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `probeControllerState` is an enum and its `String()` is
 // `Display`; the `*ccutils.ProbeRegulator` the original embeds is the field `probe_regulator`,
@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use crate::go::time::{self, Duration, Time};
+use crate::go::time::{Duration, Time};
 use crate::protocol::logger::Logger;
 use crate::protocol::utils::mono;
 use crate::sfu::bwe;
@@ -161,7 +161,7 @@ impl ProbeController {
         if settle_wait > self.params.config.settle_wait_max {
             settle_wait = self.params.config.settle_wait_max;
         }
-        if time::since(self.state_switched_at) < settle_wait {
+        if mono::now().sub(self.state_switched_at) < settle_wait {
             return (ccutils::PROBE_CLUSTER_INFO_INVALID, false);
         }
 
@@ -184,6 +184,7 @@ impl ProbeController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::go::time;
 
     fn new_controller() -> ProbeController {
         ProbeController::new(ProbeControllerParams {

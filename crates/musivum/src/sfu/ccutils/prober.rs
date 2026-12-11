@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/ccutils/prober.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/ccutils/prober.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the worker goroutine is a task, started by
 // `add_cluster`, which for that takes the prober as the `Arc` that `new` returns; its ticker
@@ -623,7 +623,7 @@ impl Cluster {
                 c.start_time = mono::now();
                 bytes_to_send = C_BYTES_PER_PROBE;
             } else {
-                let since_start = time::since(c.start_time);
+                let since_start = mono::now().sub(c.start_time);
                 if since_start > c.buckets[c.bucket_idx].expected_elapsed_duration {
                     c.bucket_idx += 1;
                     let mut overflow = false;
@@ -667,7 +667,7 @@ impl fmt::Debug for Cluster {
             .field("bucket_idx", &c.bucket_idx)
             .field("probe_bytes_sent", &c.probe_bytes_sent)
             .field("start_time", &c.start_time)
-            .field("elapsed", &time::since(c.start_time))
+            .field("elapsed", &mono::now().sub(c.start_time))
             .field("is_complete", &c.is_complete)
             .finish()
     }

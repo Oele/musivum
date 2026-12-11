@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/bwe/sendsidebwe/probe_packet_group.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/bwe/sendsidebwe/probe_packet_group.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the `*packetGroup` the original embeds is the field
 // `packet_group`, through which the methods are called that the original has from it
@@ -115,7 +115,7 @@ impl ProbePacketGroup {
         if settle_wait > self.params.config.settle_wait_max {
             settle_wait = self.params.config.settle_wait_max;
         }
-        if time::since(self.done_at) < settle_wait {
+        if mono::now().sub(self.done_at) < settle_wait {
             return (ccutils::PROBE_CLUSTER_INFO_INVALID, false);
         }
 
