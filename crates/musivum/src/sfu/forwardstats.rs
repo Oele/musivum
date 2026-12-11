@@ -144,7 +144,7 @@ fn pack_forward_sample(transit_ns: i64, processing_per_subscriber_ns: i64) -> i6
         processing = ((processing_per_subscriber_ns as u64) >> FORWARD_PROCESSING_SHIFT)
             .min(FORWARD_NO_PROCESSING - 1);
     }
-    ((transit_ns.max(0).min(FORWARD_MAX_TRANSIT_NS) as u64) << FORWARD_PROCESSING_BITS | processing)
+    ((transit_ns.clamp(0, FORWARD_MAX_TRANSIT_NS) as u64) << FORWARD_PROCESSING_BITS | processing)
         as i64
 }
 
