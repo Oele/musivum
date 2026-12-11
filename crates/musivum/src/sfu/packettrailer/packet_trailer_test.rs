@@ -1,9 +1,8 @@
-// Ported from LiveKit, pkg/sfu/packettrailer/packet_trailer_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/packettrailer/packet_trailer_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are a loop over the table. pion's
 // `codecs.H264Packet` and `codecs.H265Depacketizer` are rtc's `H264Packet` and `H265Packet`,
-// whose depacketizers check the sizes of aggregated NAL units as pion's do. Has upstream's
-// fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125).
+// whose depacketizers check the sizes of aggregated NAL units as pion's do.
 
 use bytes::Bytes;
 use rtc::rtp::codec::h264::H264Packet;

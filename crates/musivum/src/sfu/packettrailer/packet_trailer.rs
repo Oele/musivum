@@ -1,7 +1,7 @@
-// Ported from LiveKit, pkg/sfu/packettrailer/packet_trailer.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/packettrailer/packet_trailer.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `switch` of `shrink_last_aggregated_nalu` is a
-// chain of `if`s. Has upstream's fixes after v1.13.11: 4cbf2d3eb (livekit/livekit#5125).
+// chain of `if`s.
 
 use crate::protocol::codecs::mime;
 
