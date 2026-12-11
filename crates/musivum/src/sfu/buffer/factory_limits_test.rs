@@ -1,9 +1,8 @@
-// Ported from LiveKit, pkg/sfu/buffer/factory_limits_test.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/factory_limits_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `require.IsType` is a match on the variant of
 // `ReadWriteCloser`. The buffers are taken out of the factory's maps before they are closed,
 // as closing one takes the factory's lock. The test at the end is new and says so.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

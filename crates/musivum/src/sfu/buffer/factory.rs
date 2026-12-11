@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/factory.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/factory.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; pion's `packetio.BufferPacketType` is the enum
 // `BufferPacketType`, and the `io.ReadWriteCloser` that `GetOrNew` returns, which is a
@@ -8,8 +8,10 @@
 // `Arc`, and the buffers and readers it makes point back to it weakly from their `OnClose`;
 // what the lock guards is `FactoryInner`. `rejectedPacketBuffer` is the variant `Rejected` of
 // `ReadWriteCloser` (its `Read` is not there, as above), and `go fn()` of the overflow
-// callbacks is `time::spawn`.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// callbacks is `time::spawn`. Not here yet: the switch of upstream FlexFEC that the factories
+// hand to their buffers (`flexFECEnabled`, `WithFlexFEC`, `SetFlexFECEnabled`,
+// `IsFlexFECEnabled`, and the `SetFlexFECEnabled` of a new buffer in `GetOrNew`), which comes
+// with the downstream FlexFEC of livekit/livekit#5195 and is ported with it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
