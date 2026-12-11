@@ -1,8 +1,7 @@
-// Ported from LiveKit, pkg/rtc/participant_data_blob_handler_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_data_blob_handler_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Upstream's tests make a whole participant
-// (`newParticipantForTest`, participant_internal_test.go), which is not ported yet. Here
-// the participant is `TestParticipant`, which has what the methods use of it: the
+// (`newParticipantForTest`, participant_internal_test.go). Here the participant is `TestParticipant`, which has what the methods use of it: the
 // parameters the tests set, a store of blobs, a fake listener, and responses written to a
 // fake sink as participant_signal.go writes them (through `Signalling`, with the checks of
 // `sendRequestResponse` left out: they pass for the client of upstream's test, which has no
@@ -14,7 +13,8 @@
 // `SetPermission` does. `TestDataBlobUnknownFields` sets unknown fields on the messages it
 // hands in; prost's messages have none to set, so the test decodes requests that carry
 // them, as the signal connection decodes what a client sends.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// `TestHandleStoreDataBlobRequest_ReplacementLimit` is ignored until `CanAddDataBlob` of
+// config.go counts a replaced blob once (livekit/livekit#5183, in config.rs).
 
 use std::sync::Arc;
 
@@ -399,6 +399,81 @@ fn test_handle_store_data_blob_request() {
         let (got_participant, got_blob) = listener.on_store_data_blob_args_for_call(0);
         assert!(p.is(&got_participant), "{name}");
         assert_eq!(blob, got_blob, "{name}");
+    }
+}
+
+#[test]
+#[ignore = "needs LimitConfig::can_add_data_blob of livekit/livekit#5183 (config.rs)"]
+fn test_handle_store_data_blob_request_replacement_limit() {
+    struct Test {
+        name: &'static str,
+        contents: &'static str,
+        allowed: bool,
+    }
+    for test in [
+        Test {
+            name: "replacement within limit",
+            contents: "5678",
+            allowed: true,
+        },
+        Test {
+            name: "replacement over limit",
+            contents: "56789",
+            allowed: false,
+        },
+    ] {
+        let name = test.name;
+        let p = new_participant_with_data_blob(true, 0, 5);
+        let sink = &p.params.sink;
+        let key = generic_key("a");
+        let original = b"1234";
+
+        p.handle_store_data_blob_request(&livekit::StoreDataBlobRequest {
+            request_id: 1,
+            blob: Some(blob(Some(key.clone()), original)),
+        });
+
+        assert_eq!(1, sink.write_message_call_count(), "{name}");
+        let msg = response_message(sink, 0);
+        assert!(
+            matches!(msg, signal_response::Message::StoreDataBlobResponse(_)),
+            "{name}: {msg:?}"
+        );
+        assert_eq!(
+            &original[..],
+            &p.data_blob.get(Some(&key)).unwrap().contents[..],
+            "{name}"
+        );
+
+        p.handle_store_data_blob_request(&livekit::StoreDataBlobRequest {
+            request_id: 2,
+            blob: Some(blob(Some(generic_key("a")), test.contents.as_bytes())),
+        });
+
+        assert_eq!(2, sink.write_message_call_count(), "{name}");
+        if test.allowed {
+            let msg = response_message(sink, 1);
+            let signal_response::Message::StoreDataBlobResponse(response) = msg else {
+                panic!("{name}: expected SignalResponse_StoreDataBlobResponse, got {msg:?}");
+            };
+            assert_eq!(2, response.request_id, "{name}");
+            assert_eq!(Some(key.clone()), response.key, "{name}");
+            assert_eq!(
+                test.contents.as_bytes(),
+                &p.data_blob.get(Some(&key)).unwrap().contents[..],
+                "{name}"
+            );
+        } else {
+            let rr = last_request_response(sink, 1);
+            assert_eq!(2, rr.request_id, "{name}");
+            assert_eq!(Reason::LimitExceeded, rr.reason(), "{name}");
+            assert_eq!(
+                &original[..],
+                &p.data_blob.get(Some(&key)).unwrap().contents[..],
+                "{name}"
+            );
+        }
+        assert_eq!(1, p.data_blob.get_all().len(), "{name}");
     }
 }
 

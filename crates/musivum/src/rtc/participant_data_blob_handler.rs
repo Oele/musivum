@@ -1,8 +1,7 @@
-// Ported from LiveKit, pkg/rtc/participant_data_blob_handler.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_data_blob_handler.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The functions of the original are methods of
-// `ParticipantImpl` (participant.go), which is not ported yet. Here they are the provided
-// methods of the trait `ParticipantDataBlobHandler`, whose required methods are what they
+// `ParticipantImpl` (participant.go). Here they are the provided methods of the trait `ParticipantDataBlobHandler`, whose required methods are what they
 // use of the participant: its parameters (`EnableParticipantDataBlob`, `LimitConfig`), its
 // `pubLogger` and store of blobs (`dataBlob`), its `listener()`, the participant itself as
 // the listener is handed it, and the three responses of participant_signal.go. The
@@ -10,12 +9,11 @@
 // call these (`ParticipantDataBlobHandler::handle_store_data_blob_request(self, req)`).
 // The blob of a request is stored as a copy in an `Arc` (`add_data_blob` takes the message
 // by reference, as `types::LocalParticipant` has it), where the original stores the pointer
-// it was given. The errors of the responses are dropped, as upstream. A request is logged
-// by its `Debug`, where the original logs it through `logger.Proto`. `discardUnknownFields`
-// has no counterpart: prost keeps no unknown fields of a message it decodes, so a blob or key
-// that a client sends never has any here. A participant without a `VideoGrant`, a nil
-// dereference upstream, may not store a blob.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// it was given. The errors of the responses are dropped, as upstream. A request or a key is
+// logged by its `Debug`, where the original logs it through `logger.Proto`.
+// `discardUnknownFields` has no counterpart: prost keeps no unknown fields of a message it
+// decodes, so a blob or key that a client sends never has any here. A participant without a
+// `VideoGrant`, a nil dereference upstream, may not store a blob.
 
 use std::sync::Arc;
 
@@ -27,7 +25,7 @@ use crate::protocol::logger::{self, Logger};
 use crate::rtc::Error;
 use crate::rtc::ParticipantDataBlob;
 use crate::rtc::types::{LocalParticipant, LocalParticipantListener, Participant};
-use crate::warnw;
+use crate::{infow, warnw};
 
 /// The methods of participant_data_blob_handler.go, on the participant they are methods of
 /// upstream. New for musivum: see the header.
@@ -154,6 +152,7 @@ pub trait ParticipantDataBlobHandler: Send + Sync {
         }
 
         ParticipantDataBlobHandler::add_data_blob(self, blob);
+        infow!(self.pub_logger(), "stored data blob", "key" => blob.key, "size" => blob.contents.len());
         self.listener()
             .on_store_data_blob(self.data_blob_participant(), blob);
         let _ = self.send_store_data_blob_response(req.request_id, blob.key.clone());
