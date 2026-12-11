@@ -97,10 +97,6 @@
 // - Not taken from v1.14.0, and why:
 //   - `EnableDTLSPQC` (livekit/livekit#5310) orders the DTLS curves, which `rtc` cannot set
 //     (see above): the switch is not carried, as `DisableNominationFollower` is not.
-//   - `SendDataMessageUnlabeled(data)` (livekit/livekit#5113) leaves the conversion of an
-//     unlabeled message to a `UserPacket` on the reliable channel to the participant, whose
-//     part of that change participant.rs does not have yet: the v1.13.11 form, with `use_raw`
-//     and `sender`, is kept.
 //   - Downstream FlexFEC (livekit/livekit#5195, not taken now): the union of the FlexFEC
 //     settings of both directions on a sending transport (`newPeerConnection`), and
 //     `keepFlexFEC` in `queueOrConfigureSender` and `restrictReceiverCodecsToPublishList`.
@@ -1989,41 +1985,12 @@ impl PcTransport {
         self.send_data_message_to(dc.as_deref(), data)
     }
 
-    pub fn send_data_message_unlabeled(
-        &self,
-        data: &[u8],
-        use_raw: bool,
-        sender: &livekit::ParticipantIdentity,
-    ) -> Result<(), Error> {
-        let mut convert_to_user_packet = false;
+    pub fn send_data_message_unlabeled(&self, data: &[u8]) -> Result<(), Error> {
         let dc = {
             let inner = self.lock.read();
-            if self.params.use_one_shot_signalling_mode || use_raw {
-                // use the first unlabeled to send
-                inner.unlabeled_data_channels.first().cloned()
-            } else {
-                convert_to_user_packet = true;
-                if inner.reliable_dc.is_some() {
-                    inner.reliable_dc.clone()
-                } else {
-                    inner.lossy_dc.clone()
-                }
-            }
+            // use the first unlabeled to send
+            inner.unlabeled_data_channels.first().cloned()
         };
-
-        if convert_to_user_packet {
-            use musivum_protocol::Message;
-            let dp_data = livekit::DataPacket {
-                participant_identity: sender.to_string(),
-                value: Some(livekit::data_packet::Value::User(livekit::UserPacket {
-                    payload: data.to_vec(),
-                    ..Default::default()
-                })),
-                ..Default::default()
-            }
-            .encode_to_vec();
-            return self.send_data_message_to(dc.as_deref(), &dp_data);
-        }
 
         self.send_data_message_to(dc.as_deref(), data)
     }

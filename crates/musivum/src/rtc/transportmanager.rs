@@ -47,10 +47,8 @@
 //   `Arc<std::sync::Once>`.
 // - `canUseICETCP` asks whether the node has a TCP listener, where upstream asks the
 //   configuration for its `TCPMuxListener`.
-// - Not taken from v1.14.0, as in transport_impl.rs: `SendDataMessageUnlabeled(data)`
-//   (livekit/livekit#5113) keeps its v1.13.11 form with `use_raw` and `sender`, until
-//   participant.rs has its part of that change; `EnableDTLSPQC` (livekit/livekit#5310) and
-//   `DisableNominationFollower` are not carried.
+// - Not taken from v1.14.0, as in transport_impl.rs: `EnableDTLSPQC` (livekit/livekit#5310)
+//   and `DisableNominationFollower` are not carried.
 //
 // Who holds whom: the participant holds the manager. The manager holds its transports, its
 // media loss proxy and, in its params, the participant's two handlers. Each transport holds
@@ -611,16 +609,10 @@ impl TransportManager {
         )
     }
 
-    pub fn send_data_message_unlabeled(
-        &self,
-        data: &[u8],
-        use_raw: bool,
-        sender: &livekit::ParticipantIdentity,
-    ) -> Result<(), Error> {
+    pub fn send_data_message_unlabeled(&self, data: &[u8]) -> Result<(), Error> {
         // downstream data is sent via primary peer connection
         self.handle_send_data_result(
-            self.get_transport(true)
-                .send_data_message_unlabeled(data, use_raw, sender),
+            self.get_transport(true).send_data_message_unlabeled(data),
             "unlabeled",
             data.len(),
         )

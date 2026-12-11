@@ -5702,12 +5702,7 @@ impl ParticipantImpl {
             if self.state() != livekit::participant_info::State::Active {
                 return Err(Error::DataChannelUnavailable);
             }
-            // `p.TransportManager.SendDataMessageUnlabeled(data)`: the transport manager here
-            // still takes the two arguments it had before livekit/livekit#5113, and with
-            // `useRaw` set it takes the raw path, the only one it has upstream now.
-            return self
-                .transport_manager
-                .send_data_message_unlabeled(data, true, sender);
+            return self.transport_manager.send_data_message_unlabeled(data);
         }
 
         // Unlabeled messages come from participants, including relays without a
