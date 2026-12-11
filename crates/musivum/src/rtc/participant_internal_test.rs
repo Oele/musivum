@@ -60,9 +60,7 @@
 //   TestMigrationTimerShutsDownPublisherICE (`PublisherShutdownICE`, livekit/livekit#5301,
 //   transportmanager.rs), the failure counter and `livekit_pubsub_outcome_ms` in
 //   TestReleasePendingTrackOnUnknownCodec and TestCloseRecordsUnfinishedPublishesAndSessionStart
-//   (livekit/livekit#5311, telemetry/prometheus), and the two relayed cases of
-//   TestUnlabeledParticipantMessagesDoNotFillServerJoinQueue (`BroadcastDataMessageForRoomFrom`,
-//   room.rs).
+//   (livekit/livekit#5311, telemetry/prometheus).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -77,7 +75,8 @@ use crate::rtc::types::{
     FakeLocalParticipantListener, FakeMediaTrack, FakeParticipantTelemetryListener, FakeRoom,
 };
 use crate::rtc::{
-    DirectionConfig, broadcast_data_message_for_room, create_media_engine, logger_with_participant,
+    DirectionConfig, broadcast_data_message_for_room_from, create_media_engine,
+    logger_with_participant,
 };
 use crate::testutils::{eventually_async, fakes, with_timeout_async};
 use crate::webrtc::peerconnection::{
@@ -3608,21 +3607,18 @@ async fn test_participant_unsequenced_messages_do_not_fill_server_join_queue() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_unlabeled_participant_messages_do_not_fill_server_join_queue() {
-    // `BroadcastDataMessageForRoomFrom(room, sourceID, identity, ...)` is in room.go, which
-    // room.rs does not have yet: the case of a local source is `broadcast_data_message_for_room`
-    // with a source of that ID and identity; the two relayed ones, which have no local source,
-    // are not here yet.
-    #[allow(clippy::single_element_loop)]
-    for (name, source_id, identity) in [("local", "publisher", "alice")] {
+    for (name, source_id, identity) in [
+        ("local", "publisher", "alice"),
+        ("relayed", "", "alice"),
+        ("relayed without identity", "", ""),
+    ] {
         let p = new_participant_for_test("joining");
         let room = Arc::new(FakeRoom::default());
         room.get_local_participants_returns(vec![p.clone() as Arc<dyn LocalParticipant>]);
-        let source = Arc::new(FakeLocalParticipant::default());
-        source.id_returns(source_id.into());
-        source.identity_returns(identity.into());
-        broadcast_data_message_for_room(
+        broadcast_data_message_for_room_from(
             room.as_ref(),
-            source.as_ref(),
+            &source_id.into(),
+            &identity.into(),
             &vec![0; 60000],
             &logger::get_logger(),
         );
