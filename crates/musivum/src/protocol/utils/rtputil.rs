@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/rtputil/rtpconverter.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the Go package `rtputil` has this one file, so the
 // module is the file.
@@ -29,10 +29,17 @@ impl RtpConverter {
     }
 
     pub fn to_duration(&self, rtp_ticks: u32) -> Duration {
+        // a remote SDP can negotiate a clock rate of 0
+        if self.rtp == 0 {
+            return Duration::ZERO;
+        }
         Duration(((rtp_ticks as u64).wrapping_mul(self.ts) / self.rtp) as i64)
     }
 
     pub fn to_duration_ext(&self, rtp_ext_ticks: u64) -> Duration {
+        if self.rtp == 0 {
+            return Duration::ZERO;
+        }
         Duration((rtp_ext_ticks.wrapping_mul(self.ts) / self.rtp) as i64)
     }
 

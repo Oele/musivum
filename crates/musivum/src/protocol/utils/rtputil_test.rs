@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/rtputil/rtpconverter_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
@@ -24,4 +24,13 @@ fn test_rtp_converter() {
     let r = RtpConverter::new(8000);
     assert_eq!(8000u64, r.to_rtp_ext(time::SECOND));
     assert_eq!(24 * 60 * 60 * 10 * 8000u64, r.to_rtp_ext(240 * time::HOUR));
+}
+
+#[test]
+fn test_rtp_converter_zero_clock_rate() {
+    let r = RtpConverter::new(0);
+    assert_eq!(Duration::ZERO, r.to_duration(960));
+    assert_eq!(Duration::ZERO, r.to_duration_ext(960));
+    assert_eq!(0, r.to_rtp(time::SECOND));
+    assert_eq!(0, r.to_rtp_ext(time::SECOND));
 }
