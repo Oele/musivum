@@ -1,10 +1,8 @@
 // Ported from LiveKit's mediatransportutil, pkg/codec/keyframe.go at
-// v0.0.0-20261014192331-dd8e31a0adc0.
+// v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the VP9 packet that `is_vp9_key_frame` may be given is
 // an `Option<&Vp9Packet>`.
-// Has the fix of a VP9 packet given without frame bytes from v0.0.0-20261116220501-6af81419a977, the
-// version LiveKit's main uses after v1.13.11.
 
 use super::Vp8;
 use crate::debugw;

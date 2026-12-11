@@ -1,9 +1,29 @@
-//! New for musivum: the original has no tests for keyframe.go. Every payload here was given to
-//! the original, at the version the header of keyframe.rs names, and what it answered is what
-//! is expected, also where the answer looks wrong (those places say so).
+// Ported from LiveKit's mediatransportutil, pkg/codec/keyframe_test.go at
+// v0.0.0-20261116220501-6af81419a977.
+// Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Changes: translated from Go to Rust. The original has one test; the ones after it are new
+// and say so.
 
 use crate::mediatransportutil::codec::*;
 use crate::webrtc::rtp::codecs::Vp9Packet;
+
+#[test]
+fn test_is_vp9_key_frame_empty_payload() {
+    // B bit set, no optional fields, no VP9 frame bytes
+    let payload = [0x08];
+
+    let mut vp9 = Vp9Packet::default();
+    vp9.unmarshal(&payload).unwrap();
+    assert!(vp9.payload.is_empty());
+
+    assert!(!is_vp9_key_frame(Some(&vp9), &payload));
+    assert!(!is_vp9_key_frame(None, &payload));
+}
+
+// New for musivum from here on: the original's one test is all it has for keyframe.go. Every
+// payload below was given to the original, at v0.0.0-20261014192331-dd8e31a0adc0, and what it
+// answered is what is expected, also where the answer looks wrong (those places say so). The
+// fix of a VP9 packet without frame bytes, which the version above has, changes none of them.
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)
@@ -217,18 +237,4 @@ fn vp9_key_frame_of_a_packet_that_is_parsed_already() {
         assert_eq!(want, is_vp9_key_frame(Some(&vp9), &p), "{payload}");
         assert_eq!(want, is_vp9_key_frame(None, &p), "{payload}");
     }
-}
-
-// Upstream's own, from the keyframe_test.go of v0.0.0-20261116220501-6af81419a977.
-#[test]
-fn test_is_vp9_key_frame_empty_payload() {
-    // B bit set, no optional fields, no VP9 frame bytes
-    let payload = [0x08];
-
-    let mut vp9 = Vp9Packet::default();
-    vp9.unmarshal(&payload).unwrap();
-    assert!(vp9.payload.is_empty());
-
-    assert!(!is_vp9_key_frame(Some(&vp9), &payload));
-    assert!(!is_vp9_key_frame(None, &payload));
 }
