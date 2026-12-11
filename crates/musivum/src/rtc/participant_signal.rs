@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_signal.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_signal.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The methods are those of `ParticipantImpl`
 // (participant.rs), in an `impl` block of their own; the traits it implements hand on to them.
@@ -10,7 +10,6 @@
 // pion's `ToJSON` cannot fail. A participant update is logged by the `Debug` of the cache's
 // entry, which writes what its `String()` writes upstream. `withoutServerAttributes` stands
 // where the original has it, between the methods, which are in two `impl` blocks around it.
-// Has upstream's fixes after v1.13.11: 8af97efcf (livekit/livekit#5180).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -262,13 +261,10 @@ impl ParticipantImpl {
 
     pub fn handle_reconnect_and_send_response(
         &self,
-        reconnect_reason: livekit::ReconnectReason,
         reconnect_response: &livekit::ReconnectResponse,
         recently_disconnected_participants: &[livekit::ParticipantInfo], // when migrating in, these are the participants disconnected received from migrate out node
+        last_pong_timestamp: i64, // `timestamp` of the last Pong the client processed, 0 if not known
     ) -> Result<(), Error> {
-        self.transport_manager
-            .handle_client_reconnect(reconnect_reason);
-
         if !self.params.client_info.can_handle_reconnect_response() {
             // no ReconnectResponse opens this connection, so nothing to hold back
             return self.reconnect_response_sent_and_flush();
@@ -294,7 +290,7 @@ impl ParticipantImpl {
                         .signal_participant_update(recently_disconnected_participants.to_vec()),
                 )?;
             }
-            return self.send_disconnect_updates_for_reconnect();
+            return self.send_disconnect_updates_for_reconnect(last_pong_timestamp);
         }
 
         Ok(())
@@ -339,8 +335,9 @@ impl ParticipantImpl {
         }
     }
 
-    fn send_disconnect_updates_for_reconnect(&self) -> Result<(), Error> {
-        let recently_disconnected_participants = self.get_recently_disconnected_participants();
+    fn send_disconnect_updates_for_reconnect(&self, last_pong_timestamp: i64) -> Result<(), Error> {
+        let recently_disconnected_participants =
+            self.get_recently_disconnected_participants(last_pong_timestamp);
         if !recently_disconnected_participants.is_empty() {
             return Ok(self.signaller.write_message(
                 self.signalling
@@ -350,14 +347,29 @@ impl ParticipantImpl {
         Ok(())
     }
 
-    pub fn get_recently_disconnected_participants(&self) -> Vec<livekit::ParticipantInfo> {
+    pub fn get_recently_disconnected_participants(
+        &self,
+        last_pong_timestamp: i64,
+    ) -> Vec<livekit::ParticipantInfo> {
         // look back a little more than last signal receive time as WebSocket close
         // on client side might have flushed messages and client application may have
         // lost connectivity earlier.
-        let last_signal_at = self
+        let mut last_signal_at = self
             .transport_manager
             .last_seen_signal_at()
             .add(Duration::from_secs(-3));
+        // requests buffered by an offline client move last signal receive time to just before the resume, the last Pong
+        // it processed does not move. The look back covers clock difference with the node that stamped the Pong.
+        if last_pong_timestamp > 0 {
+            // `time.UnixMilli`: past the nanoseconds a time holds here it saturates, a time
+            // that is after any signal time as it is upstream
+            let last_pong_at =
+                time::Time::from_unix_nano(last_pong_timestamp.saturating_mul(1_000_000))
+                    .add(Duration::from_secs(-1));
+            if last_pong_at.before(last_signal_at) {
+                last_signal_at = last_pong_at;
+            }
+        }
         let mut recently_disconnected_participants = Vec::new();
         let updates = self.update_lock.lock();
         let keys = updates.update_cache.keys();

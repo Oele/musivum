@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_internal_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant_internal_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Every participant is made by
 // `new_participant_for_test_with_opts`, as upstream, on a node of its own (on the loopback
@@ -47,12 +47,22 @@
 // - The psrpc code of the limit errors of `UpdateMetadata` (`psrpc.InvalidArgument`,
 //   TestUpdateMetadataLimitErrors) is the code the signalling error maps to
 //   (`signalling::Error::psrpc_code`), as psrpc is not ported.
-// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
-//   (livekit/livekit#5102), 996b5bfb9 (livekit/livekit#5106), b7af480c2
-//   (livekit/livekit#5115), beee7b0ea (livekit/livekit#5147), 401ddb143
-//   (livekit/livekit#5154), 2ff5c83ec (livekit/livekit#5158), fc8104b41
-//   (livekit/livekit#5166), 8af97efcf (livekit/livekit#5180), 5713a57a6
-//   (livekit/livekit#5275), 042900449 (livekit/livekit#5335).
+// - `require.Same` on the disconnect timer compares the timer's number (see the header of
+//   participant.rs); `disconnectExpiry(p)` is a function that is given the participant.
+// - The metrics are shared by every test of the crate, which run at the same time:
+//   TestCloseRecordsUnfinishedPublishesAndSessionStart asserts what the close adds with "at
+//   least".
+// - Not here yet, as what they test is not in this port yet (a comment stands at the place of
+//   each): TestCheckMetadataLimitsLKAttributes and the `lk.` parts of
+//   TestUpdateMetadataChecksMergedAttributes (`MaxLKAttributesSize`, livekit/livekit#5130,
+//   config.rs), TestICEConfigChangedReportsOnlyLearned (the `learned` argument of
+//   livekit/livekit#5267, transportmanager.rs, and an ICE/TCP listener),
+//   TestMigrationTimerShutsDownPublisherICE (`PublisherShutdownICE`, livekit/livekit#5301,
+//   transportmanager.rs), the failure counter and `livekit_pubsub_outcome_ms` in
+//   TestReleasePendingTrackOnUnknownCodec and TestCloseRecordsUnfinishedPublishesAndSessionStart
+//   (livekit/livekit#5311, telemetry/prometheus), and the two relayed cases of
+//   TestUnlabeledParticipantMessagesDoNotFillServerJoinQueue (`BroadcastDataMessageForRoomFrom`,
+//   room.rs).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration as StdDuration;
@@ -63,10 +73,12 @@ use crate::protocol::logger;
 use crate::protocol::sdp as lksdp;
 use crate::routing::{self, FakeMessageSink};
 use crate::rtc::types::{
-    FakeLocalMediaTrack, FakeLocalParticipantHelper, FakeLocalParticipantListener, FakeMediaTrack,
-    FakeParticipantTelemetryListener,
+    FakeLocalMediaTrack, FakeLocalParticipant, FakeLocalParticipantHelper,
+    FakeLocalParticipantListener, FakeMediaTrack, FakeParticipantTelemetryListener, FakeRoom,
 };
-use crate::rtc::{DirectionConfig, create_media_engine, logger_with_participant};
+use crate::rtc::{
+    DirectionConfig, broadcast_data_message_for_room, create_media_engine, logger_with_participant,
+};
 use crate::testutils::{eventually_async, fakes, with_timeout_async};
 use crate::webrtc::peerconnection::{
     Configuration, MediaEngine, NodeConfig, PeerConnection, RtpTransceiverDirection,
@@ -150,6 +162,50 @@ fn test_publish_codec_fallback_skips_rtx() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_supports_transceiver_reuse() {
+    // Browser / Os values are what the server's user agent parser sets for desktop Safari
+    let safari = livekit::ClientInfo {
+        browser: "Safari".to_string(),
+        os: "Mac OS X".to_string(),
+        ..Default::default()
+    };
+    let track: Arc<dyn types::MediaTrack> = Arc::new(FakeMediaTrack::default());
+
+    // a one shot client, i. e. WHIP, cannot negotiate again, so the transceivers of its offer are
+    // the only place for a subscribed track, also on a client that does not re-use otherwise
+    {
+        // one shot signalling re-uses on Safari
+        let p = new_participant_for_test_with_opts(
+            "test",
+            Some(ParticipantOpts {
+                client_info: Some(safari.clone()),
+                one_shot: true,
+                ..Default::default()
+            }),
+        );
+        assert!(
+            p.supports_transceiver_reuse(track.clone()),
+            "one shot signalling re-uses on Safari"
+        );
+    }
+
+    {
+        // regular signalling does not re-use on Safari
+        let p = new_participant_for_test_with_opts(
+            "test",
+            Some(ParticipantOpts {
+                client_info: Some(safari.clone()),
+                ..Default::default()
+            }),
+        );
+        assert!(
+            !p.supports_transceiver_reuse(track.clone()),
+            "regular signalling does not re-use on Safari"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_supports_moving() {
     {
         // current protocol version
@@ -157,6 +213,7 @@ async fn test_supports_moving() {
             "test",
             Some(ParticipantOpts {
                 protocol_version: types::ProtocolVersion(types::CURRENT_PROTOCOL),
+                client_info: Some(livekit::ClientInfo::default()),
                 ..Default::default()
             }),
         );
@@ -911,7 +968,7 @@ async fn test_recently_disconnected_keeps_update_order() {
         );
     }
 
-    let disconnected = p.get_recently_disconnected_participants();
+    let disconnected = p.get_recently_disconnected_participants(0);
     assert_eq!(1, disconnected.len());
     assert_eq!("PA_127", disconnected[0].sid);
 
@@ -928,9 +985,63 @@ async fn test_recently_disconnected_keeps_update_order() {
         }])
     );
 
-    let disconnected = p.get_recently_disconnected_participants();
+    let disconnected = p.get_recently_disconnected_participants(0);
     assert_eq!(1, disconnected.len());
     assert_eq!("PA_127", disconnected[0].sid);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_recently_disconnected_since_last_pong() {
+    let p = new_participant_for_test("test");
+
+    assert_eq!(
+        Ok(()),
+        p.send_participant_update(&[livekit::ParticipantInfo {
+            sid: "PA_before".to_string(),
+            identity: "before".to_string(),
+            version: 1,
+            state: livekit::participant_info::State::Disconnected as i32,
+            ..Default::default()
+        }])
+    );
+
+    // the disconnect is 10 seconds old when requests buffered by the offline client
+    // arrive and move last signal receive time to just before the resume
+    let info = {
+        let mut updates = p.update_lock.lock();
+        let key = livekit::ParticipantId::from("PA_before");
+        let mut info = updates.update_cache.peek(&key).cloned().unwrap();
+        info.updated_at = info.updated_at.add(Duration::from_secs(-10));
+        updates.update_cache.add(key, info.clone());
+        info
+    };
+    p.update_last_seen_signal();
+
+    assert!(p.get_recently_disconnected_participants(0).is_empty());
+
+    // the client processed its last pong 500 ms after the disconnect, which is within the look back
+    let disconnected = p.get_recently_disconnected_participants(
+        info.updated_at.add(Duration::from_millis(500)).unix_milli(),
+    );
+    assert_eq!(1, disconnected.len());
+    assert_eq!("PA_before", disconnected[0].sid);
+
+    // a last pong time later than last signal receive time does not shorten the look back
+    assert_eq!(
+        Ok(()),
+        p.send_participant_update(&[livekit::ParticipantInfo {
+            sid: "PA_now".to_string(),
+            identity: "now".to_string(),
+            version: 1,
+            state: livekit::participant_info::State::Disconnected as i32,
+            ..Default::default()
+        }])
+    );
+    let disconnected = p.get_recently_disconnected_participants(
+        time::now().add(Duration::from_secs(60)).unix_milli(),
+    );
+    assert_eq!(1, disconnected.len());
+    assert_eq!("PA_now", disconnected[0].sid);
 }
 
 // after disconnection, things should continue to function and not panic
@@ -960,6 +1071,84 @@ async fn test_disconnect_timing() {
         msg.close();
         let _ = reader.join();
     }
+}
+
+// a second Close returns while the first runs the close callbacks; CloseDone waits for them
+#[tokio::test(flavor = "multi_thread")]
+async fn test_close_done() {
+    let p = new_participant_for_test("test");
+    let (in_callback_tx, in_callback) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release) = std::sync::mpsc::channel::<()>();
+    let release = Mutex::new(release);
+    p.add_on_close(
+        "test",
+        Some(Box::new(move |_| {
+            let _ = in_callback_tx.send(());
+            let _ = release.lock().recv();
+        })),
+    );
+    let first_close = {
+        let p = p.clone();
+        std::thread::spawn(move || {
+            let _ = p.close(
+                false,
+                types::ParticipantCloseReason::ClientRequestLeave,
+                false,
+            );
+        })
+    };
+    in_callback.recv().unwrap();
+
+    assert_eq!(
+        Ok(()),
+        p.close(false, types::ParticipantCloseReason::RoomClosed, false)
+    );
+    assert!(
+        !p.close_done().is_cancelled(),
+        "close done before its callbacks finished"
+    );
+
+    drop(release_tx);
+    tokio::time::timeout(StdDuration::from_secs(1), p.close_done().cancelled())
+        .await
+        .expect("close not done after its callbacks finished");
+    first_close.join().unwrap();
+}
+
+// `TestCheckMetadataLimitsLKAttributes`: not here yet. It tests `errLKAttributesExceedsLimits`
+// and `LimitConfig.MaxLKAttributesSize` of livekit/livekit#5130, which config/config.rs does not
+// have yet (see the header of participant.rs).
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_update_metadata_checks_merged_attributes() {
+    let p = new_participant_for_test_with_opts(
+        "test",
+        Some(ParticipantOpts {
+            // `MaxLKAttributesSize: 10`: not here yet, as above
+            limit_config: config::LimitConfig {
+                max_attributes_size: 5,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    );
+    let update = |pairs: &[(&str, &str)]| livekit::UpdateParticipantMetadata {
+        attributes: attributes(pairs),
+        ..Default::default()
+    };
+
+    // Not here yet: the two parts on `lk.` attributes ("each update fits the lk. limit alone,
+    // but the stored total would not" and "replacing a key counts its new value only, and an
+    // empty value deletes the key"), which count against the limit of livekit/livekit#5130.
+
+    // customer attributes accumulate against their own limit the same way
+    assert_eq!(Ok(()), p.update_metadata(&update(&[("a", "vv")]), true));
+    let err = p.update_metadata(&update(&[("b", "vv")]), true);
+    assert_eq!(
+        Err(Error::from(signalling::Error::AttributesExceedsLimits)),
+        err
+    );
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1995,6 +2184,9 @@ pub(in crate::rtc) struct ParticipantOpts {
     // `p.params.LimitConfig.X = ...` of the tests of 042900449, which set it after the
     // participant is made: as `enable_data_tracks`
     pub(in crate::rtc) limit_config: config::LimitConfig,
+    // `p.params.ReceiveFilter = ...` of the tests of livekit/livekit#5285: as
+    // `enable_data_tracks`
+    pub(in crate::rtc) receive_filter: Option<Arc<dyn types::ReceiveFilter>>,
 }
 
 pub(in crate::rtc) fn new_participant_for_test_with_opts(
@@ -2107,6 +2299,11 @@ pub(in crate::rtc) fn new_participant_for_test_with_opts(
         exclude_ipv6_local_candidates: false,
         enable_warp: false,
         media_batch_io_enabled: false,
+        api_key: String::new(),
+        candidate_protocol: livekit::CandidateProtocol::Udp,
+        enable_dtls_pqc: false,
+        disable_nomination_follower: false,
+        receive_filter: opts.receive_filter,
     })
     .unwrap();
     p.is_publisher.store(opts.publisher);
@@ -2233,6 +2430,108 @@ async fn test_unsequenced_reliable_data_buffered_while_joining() {
             "lossy is not buffered"
         );
     }
+
+    {
+        // unlabeled data is not buffered once writable
+        let p = new_participant_for_test("test");
+        p.replay_joining_reliable_messages();
+
+        // No data channel in this test: delivery is attempted and fails.
+        assert!(
+            p.send_data_message_unlabeled(b"one", false, &"alice".into())
+                .is_err(),
+            "unlabeled data is not buffered once writable"
+        );
+        assert!(
+            p.reliable_data_info
+                .joining_message_lock
+                .lock()
+                .unsequenced_messages
+                .is_empty(),
+            "unlabeled data is not buffered once writable"
+        );
+        let _ = p.close(false, types::ParticipantCloseReason::None, false);
+    }
+}
+
+struct DenySequence(u32);
+
+impl types::ReceiveFilter for DenySequence {
+    fn can_receive_data_packet(&self, _: &auth::ClaimGrants, dp: &livekit::DataPacket) -> bool {
+        dp.sequence != self.0
+    }
+}
+
+struct RequireMetricsGrant;
+
+impl types::ReceiveFilter for RequireMetricsGrant {
+    fn can_receive_data_packet(&self, grants: &auth::ClaimGrants, _: &livekit::DataPacket) -> bool {
+        grants
+            .video
+            .as_ref()
+            .is_some_and(|video| video.get_can_subscribe_metrics())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_receive_filter_sees_permission_updates() {
+    let p = new_participant_for_test_with_opts(
+        "receiver",
+        Some(ParticipantOpts {
+            receive_filter: Some(Arc::new(RequireMetricsGrant)),
+            ..Default::default()
+        }),
+    );
+    let mut granted = video_grant(&p.claim_grants()).to_permission();
+    granted.can_subscribe_metrics = true;
+    let mut revoked = video_grant(&p.claim_grants()).to_permission();
+    revoked.can_subscribe_metrics = false;
+
+    assert!(p.set_permission(Some(&granted)));
+    assert!(p.can_receive_data_packet(&livekit::DataPacket::default()));
+    assert!(p.set_permission(Some(&revoked)));
+    assert!(!p.can_receive_data_packet(&livekit::DataPacket::default()));
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_joining_replay_skips_packets_the_receive_filter_denies() {
+    let sender = livekit::ParticipantId::from("PA_sender");
+    let mut cached = Vec::new();
+    for seq in 1..=2u32 {
+        let data = livekit::DataPacket {
+            sequence: seq,
+            ..Default::default()
+        }
+        .encode_to_vec();
+        cached.push(Arc::new(types::DataMessageCache {
+            sender_id: sender.clone(),
+            seq,
+            data: data.into(),
+            ..Default::default()
+        }));
+    }
+    let p = new_participant_for_test_with_opts(
+        "joiner",
+        Some(ParticipantOpts {
+            receive_filter: Some(Arc::new(DenySequence(2))),
+            ..Default::default()
+        }),
+    );
+    fakes::downcast::<FakeLocalParticipantHelper>(p.params.participant_helper.clone().unwrap())
+        .get_cached_reliable_data_message_returns(cached);
+
+    p.replay_joining_reliable_messages();
+
+    assert_eq!(
+        Some(&1),
+        p.reliable_data_info
+            .joining_message_lock
+            .lock()
+            .last_written_seqs
+            .get(&sender)
+    );
+    let _ = p.close(false, types::ParticipantCloseReason::None, false);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2266,12 +2565,12 @@ async fn test_migrating_in_participant_waits_for_reconnect_response() {
         assert_eq!(
             Ok(()),
             p.handle_reconnect_and_send_response(
-                livekit::ReconnectReason::RrUnknown,
                 &livekit::ReconnectResponse {
                     last_message_seq: 21,
                     ..Default::default()
                 },
                 &[],
+                0,
             )
         );
         assert!(p.is_ready(), "{name}");
@@ -2311,11 +2610,7 @@ async fn test_migrating_in_participant_waits_for_reconnect_response() {
 
         assert_eq!(
             Ok(()),
-            p.handle_reconnect_and_send_response(
-                livekit::ReconnectReason::RrUnknown,
-                &livekit::ReconnectResponse::default(),
-                &[],
-            )
+            p.handle_reconnect_and_send_response(&livekit::ReconnectResponse::default(), &[], 0,)
         );
 
         assert_eq!(2, sink.write_message_call_count(), "{name}");
@@ -2355,11 +2650,7 @@ async fn test_migrating_in_participant_waits_for_reconnect_response() {
 
         assert_eq!(
             Ok(()),
-            p.handle_reconnect_and_send_response(
-                livekit::ReconnectReason::RrUnknown,
-                &livekit::ReconnectResponse::default(),
-                &[],
-            )
+            p.handle_reconnect_and_send_response(&livekit::ReconnectResponse::default(), &[], 0,)
         );
         assert!(p.is_ready(), "{name}");
         assert_eq!(0, sink.write_message_call_count(), "{name}");
@@ -2427,12 +2718,12 @@ async fn test_resumed_participant_waits_for_reconnect_response() {
         assert_eq!(
             Ok(()),
             p.handle_reconnect_and_send_response(
-                livekit::ReconnectReason::RrSignalDisconnected,
                 &livekit::ReconnectResponse {
                     last_message_seq: 7,
                     ..Default::default()
                 },
                 &[],
+                0,
             )
         );
 
@@ -2483,11 +2774,7 @@ async fn test_resumed_participant_waits_for_reconnect_response() {
 
         assert_eq!(
             Ok(()),
-            p.handle_reconnect_and_send_response(
-                livekit::ReconnectReason::RrSignalDisconnected,
-                &livekit::ReconnectResponse::default(),
-                &[],
-            )
+            p.handle_reconnect_and_send_response(&livekit::ReconnectResponse::default(), &[], 0,)
         );
         assert_eq!(0, sink.write_message_call_count(), "{name}");
 
@@ -2550,12 +2837,17 @@ async fn test_leave_join_session() {
     assert_eq!(1, tl.on_track_published_call_count());
     let (_, _, _, should_send) = tl.on_track_published_args_for_call(0);
     assert!(should_send);
+    // each re-report pairs with a publish request that sends no event
+    assert_eq!(1, tl.on_track_publish_requested_call_count());
+    let (_, _, _, should_send) = tl.on_track_publish_requested_args_for_call(0);
+    assert!(!should_send);
 
     // nil callbacks are fine
     p.leave_session(None);
     p.join_session(None);
     assert_eq!(2, tl.on_track_unpublished_call_count());
     assert_eq!(2, tl.on_track_published_call_count());
+    assert_eq!(2, tl.on_track_publish_requested_call_count());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2624,7 +2916,10 @@ async fn test_release_pending_track_on_unknown_codec() {
         ));
         assert!(pt.pending_tracks.contains_key("camera"));
 
-        // a codec the track does not list releases it and tells the client
+        // a codec the track does not list releases it, counts a failed publish and tells the client
+        //
+        // Not here yet: the failure counter and `livekit_pubsub_outcome_ms` of
+        // livekit/livekit#5311, which telemetry/prometheus does not have yet (see the header).
         let written = sink.write_message_call_count();
         assert!(p.release_pending_track_on_unknown_codec_locked(
             &mut pt,
@@ -3221,6 +3516,12 @@ async fn test_perform_rpc_forwarded_response_timeout() {
     }
 }
 
+// `TestICEConfigChangedReportsOnlyLearned`: not here yet. It tests the `learned` argument of
+// the transport manager's ICE config callback (livekit/livekit#5267), which
+// transportmanager.rs does not give yet, through `TransportManager.configureICE`, and
+// `SimulateICEFallback` with an ICE/TCP listener (`Config.TCPMuxListener`), which the node here
+// does not open.
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_joining_reliable_packets_respect_destination_sids() {
     let p = new_participant_for_test("joiner");
@@ -3305,10 +3606,48 @@ async fn test_participant_unsequenced_messages_do_not_fill_server_join_queue() {
     let _ = p.close(false, types::ParticipantCloseReason::None, false);
 }
 
-// `TestUnlabeledParticipantMessagesDoNotFillServerJoinQueue`: not here. It tests
-// `BroadcastDataMessageForRoomFrom` and the holding of unlabeled messages while the reliable
-// channel opens, which came after v1.13.11 with livekit/livekit#5113, not taken: unlabeled
-// messages are not held here, so they cannot fill the queue.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_unlabeled_participant_messages_do_not_fill_server_join_queue() {
+    // `BroadcastDataMessageForRoomFrom(room, sourceID, identity, ...)` is in room.go, which
+    // room.rs does not have yet: the case of a local source is `broadcast_data_message_for_room`
+    // with a source of that ID and identity; the two relayed ones, which have no local source,
+    // are not here yet.
+    for (name, source_id, identity) in [("local", "publisher", "alice")] {
+        let p = new_participant_for_test("joining");
+        let room = Arc::new(FakeRoom::default());
+        room.get_local_participants_returns(vec![p.clone() as Arc<dyn LocalParticipant>]);
+        let source = Arc::new(FakeLocalParticipant::default());
+        source.id_returns(source_id.into());
+        source.identity_returns(identity.into());
+        broadcast_data_message_for_room(
+            room.as_ref(),
+            source.as_ref(),
+            &vec![0; 60000],
+            &logger::get_logger(),
+        );
+
+        {
+            let joining = p.reliable_data_info.joining_message_lock.lock();
+            assert!(joining.unsequenced_messages.is_empty(), "{name}");
+            assert_eq!(0, joining.unsequenced_bytes, "{name}");
+        }
+        assert_eq!(
+            Ok(()),
+            p.send_data_message(
+                livekit::data_packet::Kind::Reliable,
+                &vec![0; C_MAX_JOINING_UNSEQUENCED_RELIABLE_BYTES],
+                &livekit::ParticipantId::default(),
+                0
+            ),
+            "{name}"
+        );
+        let joining = p.reliable_data_info.joining_message_lock.lock();
+        assert_eq!(1, joining.unsequenced_messages.len(), "{name}");
+        assert_eq!(0, joining.unsequenced_dropped, "{name}");
+        drop(joining);
+        let _ = p.close(false, types::ParticipantCloseReason::None, false);
+    }
+}
 
 fn attributes(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs
@@ -3629,6 +3968,349 @@ async fn test_close_callback_registration_during_close() {
     // the participant was not closed, only marked so
     p.is_closed.store(false);
     let _ = p.close(false, types::ParticipantCloseReason::None, false);
+}
+
+// `capturedClientLogs` is the log capture of `testutils`, as in uptrackmanager_test.rs: the
+// warnings are the lines it captured, and the bytes those of the lines.
+#[test]
+fn test_signal_dispatch_diagnostics_are_bounded() {
+    let p = Arc::new(FakeLocalParticipant::default());
+    p.update_audio_track_returns(Err(Error::TrackNotFound));
+    let participant: Arc<dyn LocalParticipant> = p.clone();
+    let handler = signalling::SignalHandler::new(signalling::SignalHandlerParams {
+        logger: logger::get_logger(),
+        participant: Arc::downgrade(&participant),
+    });
+    let capture = crate::testutils::capture_log(tracing::Level::WARN, || {
+        assert_eq!(
+            Ok(()),
+            handler.handle_message(
+                livekit::SignalRequest {
+                    message: Some(livekit::signal_request::Message::UpdateAudioTrack(
+                        livekit::UpdateLocalAudioTrack {
+                            track_sid: "\x01".repeat(200000),
+                            ..Default::default()
+                        }
+                    )),
+                }
+                .into()
+            )
+        );
+    });
+    assert_eq!(1, capture.lines().count());
+    assert!(capture.len() < 16 * 1024);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_disconnect_timer_waits_for_migration_out() {
+    const CLEANUP_DURATION: Duration = Duration::from_millis(20);
+
+    let setup = || {
+        let p = new_participant_for_test("test");
+        let helper = fakes::downcast::<FakeLocalParticipantHelper>(
+            p.params.participant_helper.clone().unwrap(),
+        );
+        helper.is_migrating_out_returns(true);
+        (p, helper)
+    };
+    // `t.Cleanup(func() { _ = p.Close(false, types.ParticipantCloseReasonNone, false) })`
+    let cleanup = |p: &Arc<ParticipantImpl>| {
+        let _ = p.close(false, types::ParticipantCloseReason::None, false);
+    };
+    // the wait spans more than one timer period
+    let require_waiting = async |p: &Arc<ParticipantImpl>, helper: &FakeLocalParticipantHelper| {
+        eventually_async(
+            || helper.is_migrating_out_call_count() >= 3,
+            StdDuration::from_secs(1),
+            StdDuration::from_millis(5),
+        )
+        .await;
+        assert!(!p.is_closed());
+    };
+    let require_disconnected = async |p: &Arc<ParticipantImpl>| {
+        eventually_async(
+            || p.close_reason() == types::ParticipantCloseReason::PeerConnectionDisconnected,
+            StdDuration::from_secs(1),
+            StdDuration::from_millis(5),
+        )
+        .await;
+    };
+
+    {
+        // no migration out closes after the cleanup duration
+        let (p, helper) = setup();
+        helper.is_migrating_out_returns(false);
+
+        p.setup_disconnect_timer(CLEANUP_DURATION, Duration::from_secs(60), disconnect_expiry);
+        require_disconnected(&p).await;
+        cleanup(&p);
+    }
+
+    {
+        // closes when the migration out ends without a close
+        let (p, helper) = setup();
+
+        p.setup_disconnect_timer(CLEANUP_DURATION, Duration::from_secs(60), disconnect_expiry);
+        require_waiting(&p, &helper).await;
+
+        helper.is_migrating_out_returns(false);
+        require_disconnected(&p).await;
+        cleanup(&p);
+    }
+
+    {
+        // closes when the migration out outlasts the longest wait
+        let (p, helper) = setup();
+
+        p.setup_disconnect_timer(CLEANUP_DURATION, CLEANUP_DURATION * 5, disconnect_expiry);
+        require_disconnected(&p).await;
+        assert!(
+            helper.is_migrating_out_call_count() >= 2,
+            "closes when the migration out outlasts the longest wait"
+        );
+        cleanup(&p);
+    }
+
+    {
+        // a cleared timer stays cleared
+        let (p, helper) = setup();
+
+        p.setup_disconnect_timer(CLEANUP_DURATION, Duration::from_secs(60), disconnect_expiry);
+        require_waiting(&p, &helper).await;
+
+        p.clear_disconnect_timer();
+        helper.is_migrating_out_returns(false);
+        tokio::time::sleep((CLEANUP_DURATION * 5).to_std()).await;
+        assert!(!p.is_closed(), "a cleared timer stays cleared");
+        cleanup(&p);
+    }
+
+    {
+        // a timer cleared during the migration check stays cleared
+        let (p, helper) = setup();
+        let (checking_tx, checking) = std::sync::mpsc::channel::<()>();
+        let (cleared_tx, cleared) = std::sync::mpsc::channel::<()>();
+        let checking_tx = Mutex::new(checking_tx);
+        let cleared = Mutex::new(cleared);
+        helper.is_migrating_out_calls(move |_| {
+            let _ = checking_tx.lock().send(());
+            let _ = cleared.lock().recv();
+            false
+        });
+
+        p.setup_disconnect_timer(CLEANUP_DURATION, Duration::from_secs(60), disconnect_expiry);
+        tokio::task::block_in_place(|| checking.recv()).unwrap();
+        p.clear_disconnect_timer();
+        drop(cleared_tx);
+
+        tokio::time::sleep((CLEANUP_DURATION * 5).to_std()).await;
+        assert!(
+            !p.is_closed(),
+            "a timer cleared during the migration check stays cleared"
+        );
+        cleanup(&p);
+    }
+
+    {
+        // a running timer keeps its longest wait and expiry
+        let (p, _) = setup();
+
+        p.setup_disconnect_timer(CLEANUP_DURATION, CLEANUP_DURATION * 5, disconnect_expiry);
+        p.setup_disconnect_timer(CLEANUP_DURATION, Duration::from_secs(60), |p| {
+            let _ = p.close(true, types::ParticipantCloseReason::NegotiateFailed, false);
+        });
+        require_disconnected(&p).await;
+        cleanup(&p);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_negotiation_failed_while_migrating_out() {
+    let setup = |migrating_out: bool| {
+        let p = new_participant_for_test_with_opts(
+            "test",
+            Some(ParticipantOpts {
+                protocol_version: types::ProtocolVersion(types::CURRENT_PROTOCOL),
+                client_info: Some(livekit::ClientInfo::default()),
+                ..Default::default()
+            }),
+        );
+        let helper = fakes::downcast::<FakeLocalParticipantHelper>(
+            p.params.participant_helper.clone().unwrap(),
+        );
+        helper.is_migrating_out_returns(migrating_out);
+        (p, helper)
+    };
+    // `t.Cleanup(...)`, as above
+    let cleanup = |p: &Arc<ParticipantImpl>| {
+        let _ = p.close(false, types::ParticipantCloseReason::None, false);
+    };
+    // `p.disconnectTimer`: whether there is one and which it is (see the header of
+    // participant.rs)
+    let disconnect_timer = |p: &ParticipantImpl| {
+        let inner = p.lock.read();
+        inner
+            .disconnect_timer
+            .as_ref()
+            .map(|_| inner.disconnect_timer_seq)
+    };
+    let require_reconnect_leave = |sink: &FakeMessageSink, name: &str| {
+        let mut leave = None;
+        for i in 0..sink.write_message_call_count() {
+            if let Some(livekit::signal_response::Message::Leave(l)) =
+                response_message(&sink.write_message_args_for_call(i))
+            {
+                leave = Some(l.clone());
+            }
+        }
+        let leave = leave.unwrap_or_else(|| panic!("{name}: no leave request"));
+        assert_eq!(
+            livekit::leave_request::Action::Reconnect as i32,
+            leave.action,
+            "{name}"
+        );
+    };
+
+    {
+        let name = "no migration out issues a full reconnect";
+        let (p, _) = setup(false);
+
+        p.on_any_transport_negotiation_failed();
+        assert_eq!(
+            types::ParticipantCloseReason::NegotiateFailed,
+            p.close_reason(),
+            "{name}"
+        );
+        require_reconnect_leave(&fake_sink(&p), name);
+        cleanup(&p);
+    }
+
+    {
+        let name = "a migration out that ends without a close issues a full reconnect";
+        let (p, helper) = setup(true);
+        // the migration out detaches the signal connection
+        p.close_signal_connection(types::SignallingCloseReason::Migration);
+
+        p.on_any_transport_negotiation_failed();
+        assert!(!p.is_closed(), "{name}");
+        assert!(disconnect_timer(&p).is_some(), "{name}");
+
+        // the client signals this node again and the migration out ends
+        let sink = Arc::new(FakeMessageSink::default());
+        p.swap_response_sink(Some(sink.clone()), types::SignallingCloseReason::Unknown);
+        helper.is_migrating_out_returns(false);
+        eventually_async(
+            || p.close_reason() == types::ParticipantCloseReason::NegotiateFailed,
+            (DISCONNECT_CLEANUP_DURATION * 2).to_std(),
+            StdDuration::from_millis(50),
+        )
+        .await;
+        require_reconnect_leave(&sink, name);
+        cleanup(&p);
+    }
+
+    {
+        let name = "a migration out keeps a running disconnect timer";
+        let (p, helper) = setup(true);
+        p.setup_disconnect_timer(
+            Duration::from_millis(20),
+            Duration::from_secs(60),
+            disconnect_expiry,
+        );
+        let timer = disconnect_timer(&p);
+
+        p.on_any_transport_negotiation_failed();
+        assert!(!p.is_closed(), "{name}");
+        assert!(timer.is_some(), "{name}");
+        assert_eq!(timer, disconnect_timer(&p), "{name}");
+
+        helper.is_migrating_out_returns(false);
+        eventually_async(
+            || p.close_reason() == types::ParticipantCloseReason::PeerConnectionDisconnected,
+            StdDuration::from_secs(1),
+            StdDuration::from_millis(5),
+        )
+        .await;
+        cleanup(&p);
+    }
+}
+
+// `disconnectExpiry(p)`: the timer gives the participant to its expiry here (see the header of
+// participant.rs)
+fn disconnect_expiry(p: &Arc<ParticipantImpl>) {
+    let _ = p.close(
+        true,
+        types::ParticipantCloseReason::PeerConnectionDisconnected,
+        false,
+    );
+}
+
+// `TestMigrationTimerShutsDownPublisherICE`: not here yet. It tests
+// `TransportManager.PublisherShutdownICE` (livekit/livekit#5301), which transportmanager.rs
+// does not have yet (see the header of participant.rs).
+
+// The metrics are shared by every test of the crate, which run at the same time: what the close
+// adds is compared with "at least", as in transport_test.rs.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_close_records_unfinished_publishes_and_session_start() {
+    use crate::telemetry::prometheus::{PROM_PUB_SUB_TIME, PROM_SESSION_START_TIME};
+
+    let p = new_participant_for_test("close-unfinished");
+    // Not here yet: `livekit_track_publish_counter` with state "failure" and
+    // `livekit_pubsub_outcome_ms` of livekit/livekit#5311, which telemetry/prometheus does not
+    // have yet (see the header of participant.rs).
+    // `promSum(t, "livekit_session_start_time_ms", nil)`
+    let start_samples = || -> u64 {
+        PROM_SESSION_START_TIME
+            .children()
+            .iter()
+            .map(|(_, h)| h.snapshot().count)
+            .sum()
+    };
+    // `promSum(t, "livekit_pubsubtime_ms", {"direction": "publish", "type": "VIDEO"})`
+    let legacy_samples = || -> u64 {
+        PROM_PUB_SUB_TIME
+            .children()
+            .iter()
+            .filter(|(labels, _)| labels[0] == "publish" && labels[2] == "VIDEO")
+            .map(|(_, h)| h.snapshot().count)
+            .sum()
+    };
+    let start = start_samples();
+    let legacy = legacy_samples();
+
+    // a pending camera with a queued request behind it, and a migrated track that never published again
+    assert!(
+        p.add_pending_track(&add_track_request("camera", "camera"))
+            .is_some()
+    );
+    assert!(
+        p.add_pending_track(&add_track_request("camera", "camera"))
+            .is_none()
+    );
+    p.pending_tracks_lock.write().pending_tracks.insert(
+        "migrated".to_string(),
+        PendingTrackInfo {
+            track_infos: vec![livekit::TrackInfo {
+                sid: "TR_migrated".to_string(),
+                r#type: livekit::TrackType::Video as i32,
+                ..Default::default()
+            }],
+            migrated: true,
+            created_at: time::now(),
+            ..Default::default()
+        },
+    );
+
+    // a close that is not a cancel, before the connection came up
+    assert_eq!(
+        Ok(()),
+        p.close(false, types::ParticipantCloseReason::JoinTimeout, false)
+    );
+
+    // each pending request is one failure and one sample, and the session start is recorded once
+    assert!(start_samples() > start);
+    assert!(legacy_samples() >= legacy + 3);
 }
 
 // Upstream's tests of a failed media bind, from mediatrack_test.go (see the header).

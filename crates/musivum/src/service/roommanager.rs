@@ -599,6 +599,7 @@ impl RoomManager {
                 subscribe_enabled_codecs: enabled_codecs,
                 grants: pi.grants.clone().map(Arc::new),
                 token_expires_at: pi.token_expires_at,
+                api_key: pi.api_key.clone(),
                 reconnect: pi.reconnect,
                 logger: p_logger.clone(),
                 // `Reporter`: LiveKit's observability, not ported
@@ -671,6 +672,12 @@ impl RoomManager {
                 enable_start_at_desired_quality: false,
                 migration_wait_duration: Duration::ZERO,
                 exclude_ipv6_local_candidates: false,
+                disable_nomination_follower: false,
+                receive_filter: None,
+                // set by the original at v1.14.0 (`pi.CandidateProtocol`, `EnableDTLSPQC: true`):
+                // zero here until this file and the transport manager take them
+                candidate_protocol: livekit::CandidateProtocol::Udp,
+                enable_dtls_pqc: false,
             }) {
                 Ok(participant) => participant,
                 Err(err) => {
@@ -1804,6 +1811,10 @@ impl types::LocalParticipantHelper for RoomManagerParticipantHelper {
             Some(room) => room.get_cached_reliable_data_message(seqs),
             None => Vec::new(),
         }
+    }
+
+    fn is_migrating_out(&self, _lp: Arc<dyn types::LocalParticipant>) -> bool {
+        false
     }
 }
 

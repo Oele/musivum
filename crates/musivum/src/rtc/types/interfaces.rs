@@ -1,7 +1,8 @@
-// Ported from LiveKit, pkg/rtc/types/interfaces.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/types/interfaces.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. The seventeen interfaces are traits, each with a fake
-// for tests (also `ChangeNotifier` and `OperationMonitor`, which upstream has no fake of).
+// Changes: translated from Go to Rust. The eighteen interfaces are traits, each with a fake
+// for tests (also `ChangeNotifier` and `OperationMonitor`, which upstream has no fake of) but
+// `ReceiveFilter`, which has none upstream either.
 // Everything of `pkg/rtc` is written against these signatures, so they follow rules, the
 // same ones everywhere:
 // - Names, order and comments are the original's; receivers are `&self`. An embedded
@@ -84,7 +85,6 @@
 // - `NullLocalParticipantListener` embeds `NullParticipantListener` upstream and has its
 //   methods written out here. The three null listeners implement their traits.
 // - A parameter the original leaves unnamed has the name it has in the implementation.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -534,6 +534,11 @@ pub struct MoveToRoomParams {
     pub helper: Option<Arc<dyn LocalParticipantHelper>>,
 }
 
+pub trait ReceiveFilter: Send + Sync {
+    fn can_receive_data_packet(&self, grants: &auth::ClaimGrants, dp: &livekit::DataPacket)
+    -> bool;
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DataMessageCache {
     pub data: Bytes,
@@ -569,6 +574,8 @@ pub trait LocalParticipantHelper: Any + Send + Sync {
         &self,
         seqs: &HashMap<livekit::ParticipantId, u32>,
     ) -> Vec<Arc<DataMessageCache>>;
+    // IsMigratingOut reports whether another node is taking over the participant
+    fn is_migrating_out(&self, p: Arc<dyn LocalParticipant>) -> bool;
 }
 
 #[cfg_attr(test, musivum_fakes::fake)]
@@ -593,6 +600,7 @@ pub trait LocalParticipant: Participant {
     fn is_ready(&self) -> bool;
     fn active_at(&self) -> Time;
     fn disconnected(&self) -> CancellationToken;
+    fn close_done(&self) -> CancellationToken;
     fn is_connection_canceled(&self, close_reason: ParticipantCloseReason) -> bool;
     fn is_idle(&self) -> bool;
     fn subscriber_as_primary(&self) -> bool;
@@ -632,11 +640,13 @@ pub trait LocalParticipant: Participant {
     // permissions
     fn claim_grants(&self) -> Arc<auth::ClaimGrants>;
     fn token_expires_at(&self) -> Time;
+    fn api_key(&self) -> String;
     fn set_permission(&self, permission: Option<&livekit::ParticipantPermission>) -> bool;
     fn can_publish(&self) -> bool;
     fn can_publish_source(&self, source: livekit::TrackSource) -> bool;
     fn can_subscribe(&self) -> bool;
     fn can_publish_data(&self) -> bool;
+    fn can_receive_data_packet(&self, dp: &livekit::DataPacket) -> bool;
 
     // PeerConnection
     fn handle_ice_trickle(&self, trickle_request: &livekit::TrickleRequest);
@@ -654,6 +664,8 @@ pub trait LocalParticipant: Participant {
     fn handle_answer(&self, sd: &livekit::SessionDescription);
     fn negotiate(&self, force: bool);
     fn ice_restart(&self, ice_config: Option<&livekit::IceConfig>);
+    fn simulate_ice_fallback(&self, ice_config: Option<&livekit::IceConfig>);
+    fn handle_client_reconnect(&self, reason: livekit::ReconnectReason);
     #[allow(clippy::type_complexity)]
     fn add_track_local(
         &self,
@@ -749,9 +761,9 @@ pub trait LocalParticipant: Participant {
     fn send_refresh_token(&self, token: &str) -> Result<(), Error>;
     fn handle_reconnect_and_send_response(
         &self,
-        reconnect_reason: livekit::ReconnectReason,
         reconnect_response: &livekit::ReconnectResponse,
         recently_disconnected_participants: &[livekit::ParticipantInfo],
+        last_pong_timestamp: i64,
     ) -> Result<(), Error>;
     fn issue_full_reconnect(&self, reason: ParticipantCloseReason);
     fn send_room_moved_response(&self, moved: &livekit::RoomMovedResponse) -> Result<(), Error>;
@@ -759,7 +771,10 @@ pub trait LocalParticipant: Participant {
         &self,
         handles: &HashMap<u32, livekit::data_track_subscriber_handles::PublishedDataTrack>,
     ) -> Result<(), Error>;
-    fn get_recently_disconnected_participants(&self) -> Vec<livekit::ParticipantInfo>;
+    fn get_recently_disconnected_participants(
+        &self,
+        last_pong_timestamp: i64,
+    ) -> Vec<livekit::ParticipantInfo>;
 
     #[allow(clippy::type_complexity)]
     fn add_on_close(
@@ -815,6 +830,9 @@ pub trait LocalParticipant: Participant {
 
     fn set_ice_config(&self, ice_config: Option<&livekit::IceConfig>);
     fn get_ice_config(&self) -> Option<livekit::IceConfig>;
+    // client preferred candidate protocol from join
+    fn get_candidate_protocol(&self) -> livekit::CandidateProtocol;
+    // called when the transport learns a fallback ICE config after a failure
     #[allow(clippy::type_complexity)]
     fn on_ice_config_changed(
         &self,

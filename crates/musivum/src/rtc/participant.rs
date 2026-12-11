@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/participant.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. participant_signal.go, participant_sdp.go and
 // participant_data_track.go are methods of the same type: they are `impl ParticipantImpl`
@@ -84,11 +84,19 @@
 //   `webrtc::Error::ClosedPipe` (the layer returns no `io.EOF`).
 // - `PingIntervalSeconds` and `PingTimeoutSeconds` are `i32`, as `JoinResponse` has them; the
 //   transport manager converts.
-// - Has upstream's fixes after v1.13.11: 2f7337b75 (livekit/livekit#5087), ebc71a6d1
-// (livekit/livekit#5102), 8eb162f10 (livekit/livekit#5117), 0dd174b3e (livekit/livekit#5146),
-// beee7b0ea (livekit/livekit#5147), 401ddb143 (livekit/livekit#5154), 2ff5c83ec
-// (livekit/livekit#5158), fc8104b41 (livekit/livekit#5166), 5713a57a6 (livekit/livekit#5275),
-// 042900449 (livekit/livekit#5335).
+// - `CloseDone()` is a `CancellationToken`, as `Disconnected()` is. The disconnect timer's
+//   check that it is still the current timer compares a number (`disconnect_timer_seq`), as
+//   its closure cannot hold the timer; its `expire` is given the participant. The type of an
+//   unsupported data packet is logged as `%T` writes it (`data_packet_payload_type`).
+// - Not here yet, as what they call is not in the files they live in here (a comment stands at
+//   the place of each): `TransportManager.PublisherShutdownICE` in the migration timer
+//   (livekit/livekit#5301), the `learned` argument of the transport manager's ICE config
+//   callback (livekit/livekit#5267), `EnableDTLSPQC` and `DisableNominationFollower` for the
+//   transport manager (livekit/livekit#5310, #5333), `LimitConfig.CheckLKAttributesSize` and its
+//   error (livekit/livekit#5130), and `prometheus.RecordTrackPublishFailures` and
+//   `RecordPubSubOutcome` (livekit/livekit#5311). `SimulateICEFallback` never reports a TCP
+//   config: there is no ICE/TCP listener (`Config.TCPMuxListener`). The data track's name for
+//   its byte statistics (livekit/livekit#5313) is for LiveKit's observability, left out.
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -161,6 +169,7 @@ const PUBLISHER_ANSWER_DYNACAST_RESEND_DELAY: Duration = Duration::from_secs(2);
 const PUBLISHER_ANSWER_DYNACAST_RESEND_MAX_DELAY: Duration = Duration::from_secs(8);
 
 const DISCONNECT_CLEANUP_DURATION: Duration = Duration::from_secs(5);
+const DISCONNECT_MIGRATION_WAIT_MAX: Duration = Duration::from_secs(75);
 const MIGRATION_WAIT_DURATION: Duration = Duration::from_secs(3);
 // `migrationWaitContinuousMsgDuration` (2 s): only for the data cache of a participant that
 // migrates in from another node, which is left out (see the header)
@@ -178,6 +187,10 @@ pub const PING_TIMEOUT_SECONDS: i32 = 15;
 
 // `ErrMoveOldClientVersion`, a `FailedPrecondition` of psrpc upstream, is
 // `Error::MoveOldClientVersion` (errors.rs).
+//
+// Not here yet: `errLKAttributesExceedsLimits` of livekit/livekit#5130, which only
+// `LimitConfig.CheckLKAttributesSize` gives and config/config.rs does not have yet (see
+// `check_metadata_limits`).
 
 // -------------------------------------------------
 
@@ -281,6 +294,7 @@ pub struct ParticipantParams {
     pub sim_tracks: HashMap<u32, SimulcastTrackInfo>,
     pub grants: Option<Arc<auth::ClaimGrants>>,
     pub token_expires_at: Time,
+    pub api_key: String,
     pub initial_version: u32,
     pub client_conf: Option<livekit::ClientConfiguration>,
     pub client_info: ClientInfo,
@@ -322,6 +336,7 @@ pub struct ParticipantParams {
     pub country: String,
     pub prefer_video_size_from_media: bool,
     pub use_single_peer_connection: bool,
+    pub candidate_protocol: livekit::CandidateProtocol,
     pub enable_data_tracks: bool,
     pub enable_rtp_stream_restart_detection: bool,
     pub force_backup_codec_policy_simulcast: bool,
@@ -331,7 +346,10 @@ pub struct ParticipantParams {
     pub migration_wait_duration: Duration,
     pub exclude_ipv6_local_candidates: bool,
     pub enable_warp: bool,
+    pub enable_dtls_pqc: bool,
+    pub disable_nomination_follower: bool,
     pub media_batch_io_enabled: bool,
+    pub receive_filter: Option<Arc<dyn types::ReceiveFilter>>,
 
     // New: the node the participant's peer connections are on (see the header).
     pub node: Node,
@@ -351,6 +369,7 @@ pub struct ParticipantImpl {
     // livekit.ParticipantInfo_State, as its number
     pub(super) state: atomic::Int32,
     disconnected: CancellationToken,
+    close_done: CancellationToken,
 
     // a migrating in participant resumes on a reconnect response, the client takes it
     // only as the first message on the resumed signal connection
@@ -455,6 +474,9 @@ pub(super) struct ParticipantImplInner {
 
     // timer that's set when disconnect is detected on primary PC
     disconnect_timer: Option<Timer>,
+    // which `disconnect_timer` is current: `p.disconnectTimer != timer` of the original, as
+    // the closure of a timer here cannot hold the timer itself
+    disconnect_timer_seq: u64,
     migration_timer: Option<Timer>,
     // re-send of the subscribed qualities pending after publisher answers
     dynacast_resend_timer: Option<Timer>,
@@ -586,6 +608,7 @@ impl ParticipantImpl {
                 close_reason: RwLock::new(types::ParticipantCloseReason::None),
                 state: atomic::Int32::new(livekit::participant_info::State::Joining as i32),
                 disconnected: CancellationToken::new(),
+                close_done: CancellationToken::new(),
                 reconnect_response_sent: atomic::Bool::new(false),
                 grants: RwLock::new(grants),
                 is_publisher: atomic::Bool::new(false),
@@ -621,6 +644,7 @@ impl ParticipantImpl {
                 lock: RwLock::new(ParticipantImplInner {
                     timed_version,
                     disconnect_timer: None,
+                    disconnect_timer_seq: 0,
                     migration_timer: None,
                     dynacast_resend_timer: None,
                     dynacast_resend_deadline: Time::ZERO,
@@ -824,6 +848,11 @@ impl ParticipantImpl {
         self.disconnected.clone()
     }
 
+    // CloseDone is closed after Close runs its close callbacks, which a second Close does not wait for
+    pub fn close_done(&self) -> CancellationToken {
+        self.close_done.clone()
+    }
+
     pub fn is_idle(&self) -> bool {
         // check if there are any published tracks that are subscribed
         for t in self.up_track_manager.get_published_tracks() {
@@ -882,6 +911,11 @@ impl ParticipantImpl {
             return Err(signalling::Error::AttributesExceedsLimits);
         }
 
+        // Not here yet: `if !p.params.LimitConfig.CheckLKAttributesSize(attributes) { return
+        // errLKAttributesExceedsLimits }` of livekit/livekit#5130, and the case of
+        // `UpdateMetadata` for it ("exceeds lk. attributes size limit"): config/config.rs does
+        // not have the limit yet.
+
         Ok(())
     }
 
@@ -924,9 +958,12 @@ impl ParticipantImpl {
             );
         }
 
-        if let Err(err) =
-            self.check_metadata_limits(&update.name, &update.metadata, &update.attributes)
-        {
+        // shortcut: two concurrent updates can each pass before either is stored, serialize check and store if that matters
+        if let Err(err) = self.check_metadata_limits(
+            &update.name,
+            &update.metadata,
+            &self.merged_attributes(&update.attributes),
+        ) {
             match err {
                 signalling::Error::NameExceedsLimits => {
                     request_response.reason =
@@ -1019,6 +1056,25 @@ impl ParticipantImpl {
         }
     }
 
+    // mergedAttributes returns the attributes that SetAttributes(update) would store, so limits check the result
+    //
+    // (nil for an empty update is the empty map here)
+    fn merged_attributes(&self, update: &HashMap<String, String>) -> HashMap<String, String> {
+        if update.is_empty() {
+            return HashMap::new();
+        }
+
+        let mut merged = self.grants.read().attributes.clone();
+        for (k, v) in update {
+            if v.is_empty() {
+                merged.remove(k);
+            } else {
+                merged.insert(k.clone(), v.clone());
+            }
+        }
+        merged
+    }
+
     pub fn set_attributes(&self, attrs: &HashMap<String, String>) {
         let _ = self.set_attributes_internal(attrs);
     }
@@ -1075,6 +1131,10 @@ impl ParticipantImpl {
 
     pub fn token_expires_at(&self) -> Time {
         self.params.token_expires_at
+    }
+
+    pub fn api_key(&self) -> String {
+        self.params.api_key.clone()
     }
 
     pub fn set_permission(&self, permission: Option<&livekit::ParticipantPermission>) -> bool {
@@ -1955,11 +2015,22 @@ impl ParticipantImpl {
     }
 
     fn record_rtc_state(&self, close_reason: types::ParticipantCloseReason) {
+        let canceled = self.is_connection_canceled(close_reason);
+        // a session that never reached primary transport connected records its time at close
+        if !canceled && !self.session_start_recorded.swap(true) {
+            prometheus::record_session_start_time(
+                &self.protocol_version().metric_label(),
+                self.params.enable_warp,
+                self.client_sdk(),
+                time::since(self.params.session_start_time),
+            );
+        }
+
         if self.has_ice_connected() {
             return;
         }
 
-        if self.is_connection_canceled(close_reason) {
+        if canceled {
             prometheus::increment_participant_rtc_canceled(
                 1,
                 self.params.enable_warp,
@@ -2052,17 +2123,23 @@ impl ParticipantImpl {
                 // this will inflate publish time and can signal a node wide issue if
                 // enough participants are closing without publishing tracks.
                 for pti in pt.pending_tracks.values() {
-                    if pti.track_infos.is_empty() || pti.migrated {
+                    if pti.track_infos.is_empty() {
                         continue;
                     }
-                    prometheus::record_publish_time(
-                        &self.params.country,
-                        pti.track_infos[0].source(),
-                        pti.track_infos[0].r#type(),
-                        time::since(pti.created_at),
-                        sdk,
-                        self.kind(),
-                    );
+                    // Not here yet: `prometheus.RecordTrackPublishFailures(...)` of
+                    // livekit/livekit#5311, which telemetry/prometheus does not have yet.
+                    for ti in &pti.track_infos {
+                        // Not here yet: `prometheus.RecordPubSubOutcome("publish", ti.Type,
+                        // false, ...)` of livekit/livekit#5311, the same.
+                        prometheus::record_publish_time(
+                            &self.params.country,
+                            ti.source(),
+                            ti.r#type(),
+                            time::since(pti.created_at),
+                            sdk,
+                            self.kind(),
+                        );
+                    }
                 }
             }
             pt.pending_tracks = HashMap::new();
@@ -2097,6 +2174,7 @@ impl ParticipantImpl {
         for cb in on_close {
             cb(p.clone());
         }
+        self.close_done.cancel();
 
         // Close peer connections without blocking participant Close. If peer connections are gathering candidates
         // Close will block.
@@ -2146,20 +2224,17 @@ impl ParticipantImpl {
     }
 
     fn setup_migration_timer_locked(&self, inner: &mut ParticipantImplInner) {
-        if self.params.use_single_peer_connection {
-            return;
-        }
-
         //
-        // On subscriber peer connection, remote side will try ICE on both
-        // pre- and post-migration ICE candidates as the migrating out
-        // peer connection leaves itself open to enable transition of
-        // media with as less disruption as possible.
+        // The remote side will try ICE on both pre- and post-migration ICE
+        // candidates as the migrating out peer connections leave themselves
+        // open to enable transition of media with as less disruption as possible.
         //
         // But, sometimes clients could delay the migration because of
-        // pinging the incorrect ICE candidates. Give the remote some time
-        // to try and succeed. If not, close the subscriber peer connection
-        // and help the remote side to narrow down its ICE candidate pool.
+        // pinging the incorrect ICE candidates, or keep using a pair to this
+        // node as it keeps answering. Give the remote some time to try and
+        // succeed. If not, stop ICE on the publisher peer connection and close
+        // the subscriber peer connection to help the remote side to narrow
+        // down its ICE candidate pool.
         //
         let weak = self.this.clone();
         inner.migration_timer = Some(time::after_func(
@@ -2175,6 +2250,15 @@ impl ParticipantImpl {
                 if p.is_closed() || p.is_disconnected() {
                     return;
                 }
+
+                // Not here yet: `p.pubLogger.Debugw("shutting down publisher ICE to aid
+                // migration")` and `p.TransportManager.PublisherShutdownICE()`, which
+                // transportmanager.rs does not have yet (see the header).
+
+                if p.params.use_single_peer_connection {
+                    return;
+                }
+
                 debugw!(
                     p.sub_logger,
                     "closing subscriber peer connection to aid migration"
@@ -2365,6 +2449,41 @@ impl ParticipantImpl {
         }
     }
 
+    // SimulateICEFallback restarts ICE with the config and reports it like a learned fallback, so the rejoin that follows keeps it.
+    pub fn simulate_ice_fallback(&self, ice_config: Option<&livekit::IceConfig>) {
+        if self.params.use_one_shot_signalling_mode {
+            return;
+        }
+
+        self.ice_restart(ice_config);
+
+        // only a transport the node offers stays for the rejoin
+        let Some(ice_config) = ice_config else {
+            // `iceConfig.GetPreferenceSubscriber()` of nil: the default, which returns
+            return;
+        };
+        match ice_config.preference_subscriber() {
+            livekit::IceCandidateType::IctTcp => {
+                // `p.params.Config.TCPMuxListener == nil`: the node opens no ICE/TCP listener
+                // (rtcconfig/webrtc_config.rs)
+                return;
+            }
+            livekit::IceCandidateType::IctTls => {
+                if !self.params.turns_enabled {
+                    return;
+                }
+            }
+            _ => {
+                return;
+            }
+        }
+
+        let on_ice_config_changed = self.lock.read().on_ice_config_changed.clone();
+        if let Some(on_ice_config_changed) = on_ice_config_changed {
+            on_ice_config_changed(self.arc(), ice_config);
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn on_ice_config_changed(
         &self,
@@ -2439,6 +2558,13 @@ impl ParticipantImpl {
 
     pub fn can_subscribe(&self) -> bool {
         video_grant(&self.grants.read()).get_can_subscribe()
+    }
+
+    pub fn can_receive_data_packet(&self, dp: &livekit::DataPacket) -> bool {
+        self.params
+            .receive_filter
+            .as_ref()
+            .is_none_or(|filter| filter.can_receive_data_packet(&self.claim_grants(), dp))
     }
 
     pub fn can_publish_data(&self) -> bool {
@@ -2971,6 +3097,9 @@ impl ParticipantImpl {
             enable_data_tracks: params.enable_data_tracks,
             exclude_ipv6_local_candidates: params.exclude_ipv6_local_candidates,
             enable_warp: params.enable_warp,
+            // Not here yet: `EnableDTLSPQC` (livekit/livekit#5310) and
+            // `DisableNominationFollower` (livekit/livekit#5333), which
+            // `TransportManagerParams` (transportmanager.rs) does not have yet.
             node: params.node.clone(),
         };
         if params.sync_streams
@@ -3009,6 +3138,11 @@ impl ParticipantImpl {
                     on_ice_config_changed
                 };
 
+                // only learned fallbacks are reported, an explicit config comes from the client preference
+                //
+                // Not here yet: the `learned` argument of livekit/livekit#5267, which the
+                // transport manager (transportmanager.rs) does not give yet; until it does, every
+                // config it reports is reported on.
                 if let Some(on_ice_config_changed) = on_ice_config_changed {
                     on_ice_config_changed(p.clone(), ice_config);
                 }
@@ -3364,9 +3498,17 @@ impl ParticipantImpl {
             dp.kind = kind as i32;
         }
 
+        // An agent may name the participant it is sending on behalf of in either participant_identity
+        // or data_stream_on_behalf_of_identity. Treat the latter as the former when participant_identity
+        // is empty, so it goes through the same checks below; the field itself is always recomputed.
+        if self.is_agent() && dp.participant_identity.is_empty() {
+            dp.participant_identity = dp.data_stream_on_behalf_of_identity.clone();
+        }
+
         let mut should_forward_data = true;
         let mut should_forward_metrics = false;
         let mut override_sender_identity = true;
+        let mut sent_on_behalf = false;
         let identity = self.params.identity.as_str();
         // only forward on user payloads
         //
@@ -3400,6 +3542,7 @@ impl ParticipantImpl {
                     && identity != dp.participant_identity
                 {
                     override_sender_identity = false;
+                    sent_on_behalf = true;
                     chat_message.generated = true;
                 }
             }
@@ -3474,6 +3617,7 @@ impl ParticipantImpl {
                         )) => {
                             text_header.generated = true;
                             override_sender_identity = false;
+                            sent_on_behalf = true;
                         }
                         _ => {
                             override_sender_identity = true;
@@ -3483,13 +3627,40 @@ impl ParticipantImpl {
             }
             Some(livekit::data_packet::Value::StreamChunk(_)) => {}
             Some(livekit::data_packet::Value::StreamTrailer(_)) => {}
-            Some(livekit::data_packet::Value::EncryptedPacket(_)) => {}
+            Some(livekit::data_packet::Value::EncryptedPacket(_)) => {
+                // The payload can't be inspected, so an agent's encrypted packet sent on another
+                // participant's behalf (e.g. an end-to-end encrypted transcription stream) still has
+                // its identity overwritten with the agent's, and the participant it was sent on
+                // behalf of is recorded below.
+                if self.is_agent()
+                    && !dp.participant_identity.is_empty()
+                    && identity != dp.participant_identity
+                {
+                    sent_on_behalf = true;
+                }
+            }
             Some(livekit::data_packet::Value::Speaker(_)) => {
                 // speaker updates are sent by the server only
                 return;
             }
             payload => {
-                warnw!(self.pub_logger, "received unsupported data packet", nil, "payload" => payload);
+                warnw!(self.pub_logger, "received unsupported data packet", nil, "payloadType" => data_packet_payload_type(payload));
+            }
+        }
+
+        // The data stream on-behalf-of fields are only ever set by the SFU, so they are cleared
+        // on every packet, replacing anything the client sent (an agent's
+        // data_stream_on_behalf_of_identity was already folded into participant_identity above).
+        // When an agent sends a packet on
+        // behalf of another participant, they record who it was sent on behalf of and who
+        // actually sent it. This is recorded before the identity is overwritten below, which
+        // still happens for encrypted packets.
+        dp.data_stream_on_behalf_of_identity = String::new();
+        dp.data_stream_actual_sender_identity = String::new();
+        if sent_on_behalf {
+            dp.data_stream_on_behalf_of_identity = dp.participant_identity.clone();
+            if !self.hidden() {
+                dp.data_stream_actual_sender_identity = identity.to_string();
             }
         }
 
@@ -3604,25 +3775,54 @@ impl ParticipantImpl {
         }
     }
 
-    fn setup_disconnect_timer(&self) {
-        self.clear_disconnect_timer();
+    // `expire` is given the participant, which the timer holds weakly.
+    fn setup_disconnect_timer(
+        &self,
+        cleanup_duration: Duration,
+        migration_wait_max: Duration,
+        expire: impl Fn(&Arc<ParticipantImpl>) + Send + Sync + 'static,
+    ) {
+        // the longest wait counts from the first failure, not from the first check
+        let migration_wait_deadline = time::now() + migration_wait_max;
 
         let mut inner = self.lock.write();
+        // a running timer keeps its longest wait and its expiry
+        if inner.disconnect_timer.is_some() {
+            return;
+        }
+        inner.disconnect_timer_seq += 1;
+        let timer_seq = inner.disconnect_timer_seq;
         let weak = self.this.clone();
-        inner.disconnect_timer = Some(time::after_func(DISCONNECT_CLEANUP_DURATION, move || {
+        inner.disconnect_timer = Some(time::after_func(cleanup_duration, move || {
             let Some(p) = weak.upgrade() else {
                 return;
             };
-            p.clear_disconnect_timer();
-
             if p.is_closed() || p.is_disconnected() {
+                p.clear_disconnect_timer();
                 return;
             }
-            let _ = p.close(
-                true,
-                types::ParticipantCloseReason::PeerConnectionDisconnected,
-                false,
-            );
+
+            // a completed migration closes the participant
+            let wait =
+                p.helper().is_migrating_out(p.clone()) && time::now() < migration_wait_deadline;
+
+            let mut inner = p.lock.write();
+            // a timer cleared during the check above stays cleared
+            let Some(timer) = inner
+                .disconnect_timer
+                .clone()
+                .filter(|_| inner.disconnect_timer_seq == timer_seq)
+            else {
+                return;
+            };
+            if wait {
+                timer.reset(cleanup_duration);
+                return;
+            }
+            inner.disconnect_timer = None;
+            drop(inner);
+
+            expire(&p);
         }));
     }
 
@@ -3648,7 +3848,17 @@ impl ParticipantImpl {
         self.close_signal_connection(types::SignallingCloseReason::TransportFailure);
 
         // detect when participant has actually left.
-        self.setup_disconnect_timer();
+        self.setup_disconnect_timer(
+            DISCONNECT_CLEANUP_DURATION,
+            DISCONNECT_MIGRATION_WAIT_MAX,
+            |p| {
+                let _ = p.close(
+                    true,
+                    types::ParticipantCloseReason::PeerConnectionDisconnected,
+                    false,
+                );
+            },
+        );
     }
 
     // subscriberRTCPWorker sends SenderReports periodically when the participant is subscribed to
@@ -3946,6 +4156,9 @@ impl ParticipantImpl {
             "mime" => mime_type,
             "trackInfo" => ti,
         );
+        // Not here yet: `prometheus.RecordTrackPublishFailures(ti.Type.String(), 1)` and, for a
+        // pending track, `prometheus.RecordPubSubOutcome("publish", ti.Type, false, ...)` of
+        // livekit/livekit#5311, which telemetry/prometheus does not have yet.
         // later layers of this webrtc track must not claim another pending track, a new request
         // for the track clears the webrtc track id along with its other cids
         self.release_pending_track_locked(
@@ -4670,6 +4883,8 @@ impl ParticipantImpl {
                     p.client_sdk(),
                     p.kind(),
                 );
+                // Not here yet: `prometheus.RecordPubSubOutcome("publish", mt.Kind(), true,
+                // pubTime)` of livekit/livekit#5311, which telemetry/prometheus does not have yet.
 
                 p.handle_track_published(mt, is_migrated, false);
             });
@@ -4825,7 +5040,8 @@ impl ParticipantImpl {
                 enable_rtp_stream_restart_detection: self
                     .params
                     .enable_rtp_stream_restart_detection,
-                update_track_info_by_video_size_change: self.params.use_one_shot_signalling_mode,
+                update_track_info_by_video_size_change: self.params.use_one_shot_signalling_mode
+                    || ti.source() == livekit::TrackSource::ScreenShare,
                 force_backup_codec_policy_simulcast: self
                     .params
                     .force_backup_codec_policy_simulcast,
@@ -5301,6 +5517,22 @@ impl ParticipantImpl {
     }
 
     fn on_any_transport_negotiation_failed(&self) {
+        // the client signals the node taking over, so no answer can arrive here
+        if self.helper().is_migrating_out(self.arc()) {
+            infow!(
+                self.params.logger,
+                "negotiation failed while migrating out, waiting for migration"
+            );
+            self.setup_disconnect_timer(
+                DISCONNECT_CLEANUP_DURATION,
+                DISCONNECT_MIGRATION_WAIT_MAX,
+                |p| {
+                    p.issue_full_reconnect(types::ParticipantCloseReason::NegotiateFailed);
+                },
+            );
+            return;
+        }
+
         if self.transport_manager.since_last_signal() < NEGOTIATION_FAILED_TIMEOUT / 2 {
             infow!(
                 self.params.logger,
@@ -5367,12 +5599,15 @@ impl ParticipantImpl {
     }
 
     pub fn supports_transceiver_reuse(&self, mt: Arc<dyn types::MediaTrack>) -> bool {
-        if !self.params.client_info.supports_transceiver_reuse() {
-            return false;
-        }
-
+        // ONE-SHOT-SIGNALLING-MODE: the client cannot negotiate again, so the transceivers of its offer
+        // are the only place for a subscribed track. This holds for every client, also for one that
+        // does not re-use transceivers in regular signalling.
         if self.params.use_one_shot_signalling_mode {
             return self.protocol_version().supports_transceiver_reuse();
+        }
+
+        if !self.params.client_info.supports_transceiver_reuse() {
+            return false;
         }
 
         self.protocol_version().supports_transceiver_reuse()
@@ -5452,12 +5687,45 @@ impl ParticipantImpl {
         use_raw: bool,
         sender: &livekit::ParticipantIdentity,
     ) -> Result<(), Error> {
-        if self.state() != livekit::participant_info::State::Active {
-            return Err(Error::DataChannelUnavailable);
+        if use_raw || self.params.use_one_shot_signalling_mode {
+            if self.state() != livekit::participant_info::State::Active {
+                return Err(Error::DataChannelUnavailable);
+            }
+            // `p.TransportManager.SendDataMessageUnlabeled(data)`: the transport manager here
+            // still takes the two arguments it had before livekit/livekit#5113, and with
+            // `useRaw` set it takes the raw path, the only one it has upstream now.
+            return self
+                .transport_manager
+                .send_data_message_unlabeled(data, true, sender);
         }
 
-        self.transport_manager
-            .send_data_message_unlabeled(data, use_raw, sender)
+        // Unlabeled messages come from participants, including relays without a
+        // sender identity, so they must not consume the server join queue.
+        let can_write_reliable = self
+            .reliable_data_info
+            .joining_message_lock
+            .lock()
+            .can_write_reliable;
+        if !can_write_reliable {
+            return Ok(());
+        }
+
+        // `proto.Marshal`, which cannot fail here
+        let dp_data = livekit::DataPacket {
+            participant_identity: sender.to_string(),
+            value: Some(livekit::data_packet::Value::User(livekit::UserPacket {
+                payload: data.to_vec(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        self.send_data_message(
+            livekit::data_packet::Kind::Reliable,
+            &dp_data,
+            &livekit::ParticipantId::default(),
+            0,
+        )
     }
 
     fn on_data_send_error(&self, err: Error) {
@@ -5545,6 +5813,12 @@ impl ParticipantImpl {
                 && !msg_cache.dest_sids.contains(&self.id())
             {
                 continue;
+            }
+            if self.params.receive_filter.is_some() {
+                match livekit::DataPacket::decode(msg_cache.data.as_ref()) {
+                    Ok(dp) if self.can_receive_data_packet(&dp) => {}
+                    _ => continue,
+                }
             }
             match joining.last_written_seqs.get(&msg_cache.sender_id) {
                 Some(&last_seq) if last_seq >= msg_cache.seq => {}
@@ -5767,10 +6041,18 @@ impl ParticipantImpl {
         }
 
         for track in self.up_track_manager.get_published_tracks() {
+            let ti = track.to_proto();
+            // no AddTrack on a re-report, so record a synthetic publish request to pair with the success
+            self.get_telemetry_listener().on_track_publish_requested(
+                &self.id(),
+                &self.identity(),
+                &ti,
+                false,
+            );
             self.get_telemetry_listener().on_track_published(
                 &self.id(),
                 &self.identity(),
-                &track.to_proto(),
+                &ti,
                 true,
             );
         }
@@ -5878,6 +6160,10 @@ impl ParticipantImpl {
 
     pub fn is_using_single_peer_connection(&self) -> bool {
         self.params.use_single_peer_connection
+    }
+
+    pub fn get_candidate_protocol(&self) -> livekit::CandidateProtocol {
+        self.params.candidate_protocol
     }
 
     #[allow(clippy::type_complexity)]
@@ -6473,6 +6759,19 @@ fn telemetry_listener_of(cell: &ParticipantCell) -> Arc<dyn types::ParticipantTe
 }
 
 // Go's `time.Now().Truncate(time.Millisecond)`.
+// `fmt.Sprintf("%T", payload)` of a data packet's payload: the Go type of the oneof's wrapper,
+// `*livekit.DataPacket_<Field>`, or `<nil>` for none.
+fn data_packet_payload_type(payload: &Option<livekit::data_packet::Value>) -> String {
+    match payload {
+        None => "<nil>".to_string(),
+        Some(value) => {
+            let debug = format!("{value:?}");
+            let name = debug.split(['(', ' ', '{']).next().unwrap_or_default();
+            format!("*livekit.DataPacket_{name}")
+        }
+    }
+}
+
 fn truncate_to_millisecond(t: Time) -> Time {
     let n = t.unix_nano();
     Time::from_unix_nano(n - n.rem_euclid(time::MILLISECOND.0))
@@ -6834,6 +7133,10 @@ impl types::LocalParticipant for ParticipantImpl {
         ParticipantImpl::disconnected(self)
     }
 
+    fn close_done(&self) -> CancellationToken {
+        ParticipantImpl::close_done(self)
+    }
+
     fn is_connection_canceled(&self, close_reason: types::ParticipantCloseReason) -> bool {
         ParticipantImpl::is_connection_canceled(self, close_reason)
     }
@@ -6962,6 +7265,10 @@ impl types::LocalParticipant for ParticipantImpl {
         ParticipantImpl::token_expires_at(self)
     }
 
+    fn api_key(&self) -> String {
+        ParticipantImpl::api_key(self)
+    }
+
     fn set_permission(&self, permission: Option<&livekit::ParticipantPermission>) -> bool {
         ParticipantImpl::set_permission(self, permission)
     }
@@ -6980,6 +7287,10 @@ impl types::LocalParticipant for ParticipantImpl {
 
     fn can_publish_data(&self) -> bool {
         ParticipantImpl::can_publish_data(self)
+    }
+
+    fn can_receive_data_packet(&self, dp: &livekit::DataPacket) -> bool {
+        ParticipantImpl::can_receive_data_packet(self, dp)
     }
 
     fn handle_ice_trickle(&self, trickle_request: &livekit::TrickleRequest) {
@@ -7026,6 +7337,15 @@ impl types::LocalParticipant for ParticipantImpl {
 
     fn ice_restart(&self, ice_config: Option<&livekit::IceConfig>) {
         ParticipantImpl::ice_restart(self, ice_config);
+    }
+
+    fn simulate_ice_fallback(&self, ice_config: Option<&livekit::IceConfig>) {
+        ParticipantImpl::simulate_ice_fallback(self, ice_config);
+    }
+
+    // `HandleClientReconnect` of the embedded `*TransportManager`
+    fn handle_client_reconnect(&self, reason: livekit::ReconnectReason) {
+        self.transport_manager.handle_client_reconnect(reason);
     }
 
     fn add_track_local(
@@ -7210,15 +7530,15 @@ impl types::LocalParticipant for ParticipantImpl {
 
     fn handle_reconnect_and_send_response(
         &self,
-        reconnect_reason: livekit::ReconnectReason,
         reconnect_response: &livekit::ReconnectResponse,
         recently_disconnected_participants: &[livekit::ParticipantInfo],
+        last_pong_timestamp: i64,
     ) -> Result<(), Error> {
         ParticipantImpl::handle_reconnect_and_send_response(
             self,
-            reconnect_reason,
             reconnect_response,
             recently_disconnected_participants,
+            last_pong_timestamp,
         )
     }
 
@@ -7237,8 +7557,11 @@ impl types::LocalParticipant for ParticipantImpl {
         ParticipantImpl::send_data_track_subscriber_handles(self, handles)
     }
 
-    fn get_recently_disconnected_participants(&self) -> Vec<livekit::ParticipantInfo> {
-        ParticipantImpl::get_recently_disconnected_participants(self)
+    fn get_recently_disconnected_participants(
+        &self,
+        last_pong_timestamp: i64,
+    ) -> Vec<livekit::ParticipantInfo> {
+        ParticipantImpl::get_recently_disconnected_participants(self, last_pong_timestamp)
     }
 
     fn add_on_close(
@@ -7347,6 +7670,10 @@ impl types::LocalParticipant for ParticipantImpl {
 
     fn get_ice_config(&self) -> Option<livekit::IceConfig> {
         self.transport_manager.get_ice_config()
+    }
+
+    fn get_candidate_protocol(&self) -> livekit::CandidateProtocol {
+        ParticipantImpl::get_candidate_protocol(self)
     }
 
     fn on_ice_config_changed(
@@ -7565,3 +7892,7 @@ pub(super) mod participant_internal_test;
 #[cfg(test)]
 #[path = "participant_sdp_test.rs"]
 mod participant_sdp_test;
+
+#[cfg(test)]
+#[path = "participant_data_on_behalf_test.rs"]
+mod participant_data_on_behalf_test;

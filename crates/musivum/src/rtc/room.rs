@@ -663,8 +663,10 @@ impl Room {
             }
         }
 
+        // (the reconnect handling and the 0 for the last Pong time keep what this did before
+        // livekit/livekit#5268 and #5291, which room.rs takes in its own step)
+        p.handle_client_reconnect(reason);
         p.handle_reconnect_and_send_response(
-            reason,
             &livekit::ReconnectResponse {
                 ice_servers: ice_servers.to_vec(),
                 client_configuration: p.get_client_configuration(),
@@ -672,6 +674,7 @@ impl Room {
                 last_message_seq: p.get_last_reliable_sequence(false),
             },
             &[],
+            0,
         )?;
 
         // include the local participant's info as well, since metadata could have been changed
