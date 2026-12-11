@@ -1,8 +1,7 @@
-// Ported from LiveKit, pkg/rtc/clientinfo_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/clientinfo_test.go at v1.14.0.
 // Copyright 2022 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the version that the original sets through the
-// embedded pointer is set through `Arc::make_mut`. The two tests at the end are new. Has
-// upstream's fixes after v1.13.11: 2d4bd8af5 (livekit/livekit#5133).
+// embedded pointer is set through `Arc::make_mut`. The two tests at the end are new.
 
 use super::*;
 
@@ -117,6 +116,30 @@ fn test_client_info_web_kit_features() {
             Sdk::Js,
             "Chrome Mobile",
             "Android",
+            true,
+            true,
+        ),
+        tc(
+            "Unity WebGL iOS Safari",
+            Sdk::UnityWeb,
+            "Mobile Safari",
+            "iOS",
+            false,
+            false,
+        ),
+        tc(
+            "Unity WebGL iOS Chrome",
+            Sdk::UnityWeb,
+            "Chrome Mobile iOS",
+            "iOS",
+            false,
+            false,
+        ),
+        tc(
+            "Unity WebGL desktop Chrome",
+            Sdk::UnityWeb,
+            "Chrome",
+            "Mac OS X",
             true,
             true,
         ),

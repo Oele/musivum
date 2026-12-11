@@ -1,12 +1,11 @@
-// Ported from LiveKit, pkg/rtc/clientinfo.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/clientinfo.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the message of the protocol that the original embeds
 // as a pointer is the field `client_info`, an `Option<Arc<..>>`: its fields are reached
 // through that field, not through the wrapper. The SDK and the capabilities are compared as
 // the numbers they are in the message, as the original does, so that a value this version of
 // the protocol does not name is not taken for `UNKNOWN`. `strings.EqualFold` is the function
-// `equal_fold` at the end, `strconv.Atoi` with its error dropped the function `atoi`. Has
-// upstream's fixes after v1.13.11: 2d4bd8af5 (livekit/livekit#5133).
+// `equal_fold` at the end, `strconv.Atoi` with its error dropped the function `atoi`.
 
 use std::num::IntErrorKind;
 use std::sync::Arc;
@@ -36,9 +35,10 @@ impl ClientInfo {
         if self.is_safari() {
             return true;
         }
-        self.client_info
-            .as_ref()
-            .is_some_and(|c| c.sdk == Sdk::Js as i32 && equal_fold(&c.os, "ios"))
+        // Unity WebGL runs livekit-client in the browser, so it is subject to the same WebKit limitations as JS
+        self.client_info.as_ref().is_some_and(|c| {
+            (c.sdk == Sdk::Js as i32 || c.sdk == Sdk::UnityWeb as i32) && equal_fold(&c.os, "ios")
+        })
     }
 
     fn is_go(&self) -> bool {
@@ -137,6 +137,11 @@ impl ClientInfo {
     pub fn supports_sctp_zero_checksum(&self) -> bool {
         self.get_sdk() != Sdk::Unknown as i32
             && (!self.is_go() || self.compare_version("2.4.0") >= 0)
+    }
+
+    pub fn supports_answer_dtls_role_server(&self) -> bool {
+        let sdk = self.get_sdk();
+        sdk != Sdk::Unknown as i32 && sdk != Sdk::Esp32 as i32
     }
 
     pub fn supports_transceiver_reuse(&self) -> bool {
