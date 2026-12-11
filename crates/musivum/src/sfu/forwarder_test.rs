@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/forwarder_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/forwarder_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - What the original's tests reach of the forwarder (`f.vls`, `f.lastAllocation`,
@@ -17,8 +17,6 @@
 //   400 starts and durations of Go's `rand.New(rand.NewSource(1))` are written out, taken
 //   from a run of a Go program that draws them as the test does.
 // - The subtests are blocks or loops that name themselves in their assertions.
-// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), d5508f68f
-//   (livekit/livekit#5217).
 
 use super::*;
 use crate::mediatransportutil;

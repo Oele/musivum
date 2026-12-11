@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/forwarder.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/forwarder.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - What the lock guards is `ForwarderInner`, in an `RwLock`; the kind, the logger, the flag
@@ -28,7 +28,8 @@
 //   that give a transition return a copy of the available layers, where the original
 //   returns the slice it keeps; a slice that is nil and one that is empty are the same here.
 // - `determine_codec` takes the codec by reference. `set_ref_sender_report` takes the report
-//   by reference and keeps a copy; `get_sender_report_params` gives a copy.
+//   by reference and keeps a copy, so the original's return on a nil report has no
+//   counterpart; `get_sender_report_params` gives a copy.
 // - `get_state`: the sender reports are a list of messages, which cannot hold nil, so a
 //   layer without one has the empty message (which `seed_state` takes for none, as the
 //   original does with what arrives over the wire). `seed_state`: a state without
@@ -37,8 +38,6 @@
 //   `rtp_munger_debug_info` gives the munger's `RtpMungerDebugInfo`; `filter_rtx` returns a
 //   vector also when it filters nothing.
 // - The `break` out of the `switch` in `determine_codec` is an `else`.
-// - Has upstream's fixes after v1.13.11: d5f5bcb60 (livekit/livekit#5094), d5508f68f
-//   (livekit/livekit#5217).
 
 use std::fmt;
 use std::sync::Arc;
