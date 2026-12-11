@@ -12,10 +12,9 @@
 // where the original's zero `time.Time` gives the year 1. `init`, with which upstream fills
 // the struct it embeds by value, is the constructor `new`. `rtpConverter`, held by value
 // upstream, is an `Option` set with the clock rate: what uses it without a clock rate panics,
-// as the original's zero converter does when it divides by zero. Downstream FlexFEC
-// (livekit/livekit#5195) is not taken yet: `packetsRepaired` of the snapshot and of the base
-// (in `seed`, `marshalLogObject` and `getSnapshot`) and the FEC counters it adds to `toProto`
-// are not here.
+// as the original's zero converter does when it divides by zero. `toProto` sets the four FEC
+// counters twice, as the original does since downstream FlexFEC (livekit/livekit#5195) added
+// them a second time.
 
 use std::fmt;
 
@@ -87,6 +86,9 @@ pub(super) struct Snapshot {
     pub(super) fec_bytes: u64,
     pub(super) fec_packets_discarded: u64,
     pub(super) fec_packets_recovered: u64,
+
+    // lost packets filled by a repair (RTX or FEC recovery), see RTPStatsReceiver.UpdateRepaired
+    pub(super) packets_repaired: u64,
 
     pub(super) frames: u32,
 
@@ -211,6 +213,9 @@ pub(super) struct RtpStatsBase {
     pub(super) fec_packets_discarded: u64,
     pub(super) fec_packets_recovered: u64,
 
+    // lost packets filled by a repair (RTX or FEC recovery), see RTPStatsReceiver.UpdateRepaired
+    pub(super) packets_repaired: u64,
+
     pub(super) firs: u32,
     pub(super) last_fir: Time,
 
@@ -250,6 +255,7 @@ impl RtpStatsBase {
             fec_bytes: 0,
             fec_packets_discarded: 0,
             fec_packets_recovered: 0,
+            packets_repaired: 0,
             firs: 0,
             last_fir: Time::ZERO,
             key_frames: 0,
@@ -306,6 +312,7 @@ impl RtpStatsBase {
         self.fec_bytes = from.fec_bytes;
         self.fec_packets_discarded = from.fec_packets_discarded;
         self.fec_packets_recovered = from.fec_packets_recovered;
+        self.packets_repaired = from.packets_repaired;
 
         self.frames = from.frames;
 
@@ -756,6 +763,7 @@ impl RtpStatsBase {
         e.field("fecBytes", &self.fec_bytes);
         e.field("fecPacketsDiscarded", &self.fec_packets_discarded);
         e.field("fecPacketsRecovered", &self.fec_packets_recovered);
+        e.field("packetsRepaired", &self.packets_repaired);
 
         e.field("frames", &self.frames);
         e.field("frameRate", &(self.frames as f64 / elapsed_seconds));
@@ -844,6 +852,11 @@ impl RtpStatsBase {
         p.bytes_padding = self.bytes_padding;
         p.bitrate_padding = self.bytes_padding as f64 * 8.0 / p.duration;
         p.header_bytes_padding = self.header_bytes_padding;
+
+        p.fec_packets = self.fec_packets as u32;
+        p.fec_bytes = self.fec_bytes;
+        p.fec_packets_discarded = self.fec_packets_discarded as u32;
+        p.fec_packets_recovered = self.fec_packets_recovered as u32;
 
         p.fec_packets = self.fec_packets as u32;
         p.fec_bytes = self.fec_bytes;
@@ -1067,6 +1080,7 @@ impl RtpStatsBase {
             fec_bytes: self.fec_bytes,
             fec_packets_discarded: self.fec_packets_discarded,
             fec_packets_recovered: self.fec_packets_recovered,
+            packets_repaired: self.packets_repaired,
             frames: self.frames,
             plis: self.rtp_stats_base_lite.plis,
             firs: self.firs,

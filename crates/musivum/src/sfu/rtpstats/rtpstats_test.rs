@@ -6,9 +6,9 @@
 // `BenchmarkRTPStatsReceiver_UpdateVideo`, `BenchmarkRTPStatsReceiver_UpdateManyStreams` and
 // `BenchmarkRTPStatsSender_UpdateManyStreams`) are left out. In
 // `Test_RTPStatsSender_ProcessedReceptionReportsLog` zapcore's map encoder is the `Debug` text
-// of the logger: the reports are read back from it in order. Left out: the tests of
-// downstream FlexFEC (livekit/livekit#5195, not taken now),
-// `Test_RTPStatsReceiver_ReceptionReportCountsRepairedAsLost` and `Test_RTPStatsSender_Seed`.
+// of the logger: the reports are read back from it in order. The subtests of
+// `Test_RTPStatsSender_Seed` are blocks; its goroutine closes `done` by dropping the sender of
+// a channel.
 
 use std::cell::Cell;
 
@@ -434,8 +434,68 @@ fn test_rtp_stats_receiver_update_fec() {
     assert_eq!(3, stats.fec_packets_recovered);
 }
 
-// Upstream's `Test_RTPStatsReceiver_ReceptionReportCountsRepairedAsLost`, which comes before
-// this test, is from livekit/livekit#5195, not taken now (see the header).
+#[test]
+fn test_rtp_stats_receiver_reception_report_counts_repaired_as_lost() {
+    let r = RtpStatsReceiver::new(RtpStatsParams::default());
+    r.set_clock_rate(90000);
+    let snapshot_id = r.new_snapshot_id();
+
+    let update = |sn: u16| -> RtpFlowState {
+        let packet = get_packet(sn, 3000 * sn as u32, 1000);
+        r.update(
+            time::now().unix_nano(),
+            packet.header.sequence_number,
+            packet.header.timestamp,
+            packet.header.marker,
+            packet.header.marshal_size(),
+            packet.payload.len(),
+            0,
+        )
+    };
+
+    // 101-104 are lost
+    update(100);
+    for sn in 105u16..110 {
+        assert!(!update(sn).is_loss_filled);
+    }
+    // 101 and 102 are repaired, 103 is only reordered
+    for sn in [101u16, 102] {
+        assert!(update(sn).is_loss_filled);
+        r.update_repaired();
+    }
+    assert!(update(103).is_loss_filled);
+    // a duplicate does not fill a loss
+    assert!(!update(102).is_loss_filled);
+    for sn in 110u16..120 {
+        update(sn);
+    }
+
+    // 20 packets expected, 1 still lost and 2 repaired
+    let rr = r.get_rtcp_reception_report(1234, 0, snapshot_id);
+    let rr = rr.expect("a reception report");
+    assert_eq!(38, rr.fraction_lost); // 3/20 in Q8
+    assert_eq!(3, rr.total_lost);
+
+    // a late repair does not take loss away from the next interval
+    assert!(update(104).is_loss_filled);
+    r.update_repaired();
+    for sn in 120u16..130 {
+        update(sn);
+    }
+    let rr = r.get_rtcp_reception_report(1234, 0, snapshot_id);
+    let rr = rr.expect("a reception report");
+    assert_eq!(0, rr.fraction_lost);
+    assert_eq!(3, rr.total_lost);
+
+    // the proxied loss still applies when it is higher
+    for sn in 130u16..140 {
+        update(sn);
+    }
+    let rr = r.get_rtcp_reception_report(1234, 64, snapshot_id);
+    let rr = rr.expect("a reception report");
+    assert_eq!(64, rr.fraction_lost);
+}
+
 #[test]
 fn test_rtp_stats_receiver_restart() {
     let frame = 33 * time::MILLISECOND.0;
@@ -1093,8 +1153,74 @@ fn test_rtp_stats_sender_processed_reception_reports_log() {
     }
 }
 
-// Upstream's `Test_RTPStatsSender_Seed`, which comes before this test, is from
-// livekit/livekit#5195, not taken now (see the header).
+#[test]
+fn test_rtp_stats_sender_seed() {
+    let new_sender = |start_sn: u64| -> RtpStatsSender {
+        let r = RtpStatsSender::new(RtpStatsParams::default(), 128);
+        r.set_clock_rate(90000);
+        let mut at = time::now().unix_nano();
+        for i in 0..10u64 {
+            r.update(at, start_sn + i, 1000 + i * 3000, true, 12, 1000, 0, false);
+            at += time::MILLISECOND.0;
+        }
+        r
+    };
+
+    // copies state
+    {
+        let from = new_sender(100);
+        from.update_fec(2, 300, 0, 0);
+        let r = RtpStatsSender::new(RtpStatsParams::default(), 128);
+        r.seed(&from);
+        {
+            let f = from.lock.lock();
+            let s = r.lock.lock();
+            assert_eq!(f.ext_start_sn, s.ext_start_sn);
+            assert_eq!(f.ext_highest_sn, s.ext_highest_sn);
+            assert_eq!(
+                f.rtp_stats_base.rtp_stats_base_lite.bytes,
+                s.rtp_stats_base.rtp_stats_base_lite.bytes
+            );
+            assert_eq!(2, s.rtp_stats_base.fec_packets);
+            assert_eq!(f.sn_infos, s.sn_infos);
+            assert!(
+                !std::ptr::eq(&f.sn_infos[0], &s.sn_infos[0]),
+                "do not share the packet cache"
+            );
+        }
+
+        // an initialized sender is not seeded again
+        let other = new_sender(5000);
+        r.seed(&other);
+        assert_eq!(from.lock.lock().ext_start_sn, r.lock.lock().ext_start_sn);
+    }
+
+    // mutual seeding does not deadlock
+    {
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let a = std::sync::Arc::new(new_sender(100));
+        let b = std::sync::Arc::new(new_sender(200));
+        std::thread::spawn(move || {
+            let _done = done_tx; // defer close(done)
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    for _ in 0..100_000 {
+                        b.seed(&a);
+                    }
+                });
+                for _ in 0..100_000 {
+                    a.seed(&b);
+                }
+            });
+        });
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            done_rx.recv_timeout(std::time::Duration::from_secs(10))
+        {
+            panic!("senders seeding from each other deadlocked");
+        }
+    }
+}
+
 #[test]
 fn test_sender_metadata_uses_unsigned_sequence_slots() {
     let r = RtpStatsSender::new(RtpStatsParams::default(), 256);

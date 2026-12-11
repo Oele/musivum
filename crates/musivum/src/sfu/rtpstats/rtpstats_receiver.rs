@@ -13,10 +13,7 @@
 // zero `Time` where the original gives a zero `time.Time`. The closures `expectedTSJump` and
 // `loggingFields` of `Update` are macros, which read the variables where they are used, and
 // the `dropped *int` that `dropPacketLocked` is given is a function that gives that counter
-// of the statistics object. Left out: downstream FlexFEC (livekit/livekit#5195, not taken
-// now), that is `IsLossFilled` of `RTPFlowState` and where `Update` sets it, `UpdateRepaired`,
-// and the repaired packets that `GetRtcpReceptionReport` counts as lost; its cap of the
-// fraction lost at 255 is what `as u8` here does already.
+// of the statistics object.
 
 use std::fmt;
 
@@ -105,6 +102,9 @@ pub struct RtpFlowState {
 
     pub is_duplicate: bool,
     pub is_out_of_order: bool,
+    // IsLossFilled is set when the packet arrived for a sequence number that
+    // was counted as lost.
+    pub is_loss_filled: bool,
 
     pub ext_sequence_number: u64,
     pub ext_timestamp: u64,
@@ -532,6 +532,7 @@ impl RtpStatsReceiver {
                         .rtp_stats_base_lite
                         .packets_lost
                         .wrapping_sub(1);
+                    flow_state.is_loss_filled = true;
                 }
             }
 
@@ -911,6 +912,19 @@ impl RtpStatsReceiver {
         Time::ZERO
     }
 
+    // UpdateRepaired records a lost packet that was filled by a repair, an RTX
+    // retransmission or a FEC recovery. Receiver reports keep counting it as lost.
+    // Callers decide which streams report loss before repair.
+    pub fn update_repaired(&self) {
+        let mut r = self.lock.lock();
+
+        if r.rtp_stats_base.rtp_stats_base_lite.end_time != 0 {
+            return;
+        }
+
+        r.rtp_stats_base.packets_repaired += 1;
+    }
+
     pub fn get_rtcp_reception_report(
         &self,
         ssrc: u32,
@@ -950,20 +964,30 @@ impl RtpStatsReceiver {
             return None;
         }
 
-        let mut packets_lost = now
+        // Report loss before repair, as libwebrtc receivers do: packets restored by
+        // RTX or recovered by FEC are not counted as received. Otherwise a sender's
+        // loss-based protection, such as FlexFEC, sees no loss as long as repairs
+        // keep up, and backs off.
+        let mut packets_lost = (now
             .snapshot_lite
             .packets_lost
-            .wrapping_sub(then.snapshot_lite.packets_lost) as u32;
+            .wrapping_add(now.packets_repaired))
+        .wrapping_sub(
+            then.snapshot_lite
+                .packets_lost
+                .wrapping_add(then.packets_repaired),
+        ) as u32;
         if (packets_lost as i32) < 0 {
             packets_lost = 0;
         }
         let loss_rate = packets_lost as f32 / packets_expected as f32;
-        let frac_lost = proxy_frac_lost.max((loss_rate * 256.0) as u8);
+        let frac_lost = proxy_frac_lost.max((loss_rate * 256.0).min(255.0) as u8);
 
         let total_lost = r
             .rtp_stats_base
             .rtp_stats_base_lite
             .packets_lost
+            .wrapping_add(r.rtp_stats_base.packets_repaired)
             .min(0xffffff); // 24-bits max
 
         let mut last_sr = 0u32;

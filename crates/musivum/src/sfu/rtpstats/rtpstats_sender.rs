@@ -15,10 +15,8 @@
 // the original copies the whole snapshot; an unset `lastLayerLockPli` is the zero `Time` (see
 // `rtpstats_base.rs`). The snapshots in the delta warnings are logged with `Debug`, so
 // upstream's change to pass them by pointer, which makes zap log them, has nothing to change
-// here. `Seed` holds the lock of the object it seeds from while it takes its own. Left out:
-// downstream FlexFEC (livekit/livekit#5195, not taken now), which changes `Seed` to copy the
-// other object under its lock first and then apply the copy under its own (`seedLocked`), so
-// that two senders seeding from each other cannot deadlock.
+// here. The object `Seed` stages its copy in is a new one with default parameters and no
+// packet cache, where the original's is a zero `RTPStatsSender`.
 
 use std::fmt;
 
@@ -534,17 +532,33 @@ impl RtpStatsSender {
     }
 
     pub fn seed(&self, from: &RtpStatsSender) {
-        // An object seeded from itself stays as it is upstream, where that needs one lock;
-        // here it would need the same lock twice.
-        if std::ptr::eq(self, from) {
+        // `from == nil` of the original: a reference is never null.
+        if std::ptr::eq(from, self) {
             return;
         }
-        let from = from.lock.lock();
-        let mut lock = self.lock.lock();
-        let r = &mut *lock;
-
-        if !r.rtp_stats_base.seed(&from.rtp_stats_base) {
+        // The previous sender's final stats callback can still update snapshots
+        // after Stop, so copy its state under its own lock first. Then apply the
+        // copy under this sender's lock, never holding both: two senders seeding
+        // from each other would otherwise deadlock.
+        let mut staged = RtpStatsSender::new(RtpStatsParams::default(), 0)
+            .lock
+            .into_inner();
+        let ok = staged.seed_locked(&from.lock.lock());
+        if !ok {
             return;
+        }
+
+        let mut r = self.lock.lock();
+        r.seed_locked(&staged);
+    }
+}
+
+impl RtpStatsSenderInner {
+    // seedLocked copies the state of from, both locked by the caller or private.
+    fn seed_locked(&mut self, from: &RtpStatsSenderInner) -> bool {
+        let r = self;
+        if !r.rtp_stats_base.seed(&from.rtp_stats_base) {
+            return false;
         }
 
         // publisher clock rate is not seeded, a pair of publisher reports across nodes does not give a valid rate
@@ -573,8 +587,11 @@ impl RtpStatsSender {
 
         r.next_sender_snapshot_id = from.next_sender_snapshot_id;
         r.sender_snapshots = from.sender_snapshots.clone();
+        true
     }
+}
 
+impl RtpStatsSender {
     pub fn new_snapshot_id(&self) -> u32 {
         let mut lock = self.lock.lock();
         let r = &mut *lock;
