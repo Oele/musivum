@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_sender.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_sender.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the lock is the outer type's and everything else,
 // with the `rtpStatsBase` the original embeds, is in `RtpStatsSenderInner` (see
@@ -7,15 +7,18 @@
 // and `rtpStatsBaseLite` are forwarded; `lockedRTPStatsSenderLogEncoder` is `Debug` of the
 // inner struct and `MarshalLogObject` is `Debug` of the outer one, which takes the lock; the
 // two structs of logging fields do not hold the statistics object, they are given it when a
-// line is written, and `zap.Inline(sulf)` is `sulf.log(level, message, r, more)`; `Seed`
-// reads the object it seeds from under that object's lock, which the original does not take;
-// what `UpdateFromReceiverReport` defers is written after a block that holds the rest of the
-// function; a reception report is taken by reference; `getAndResetSenderSnapshotWindow` and
-// its sibling copy the view they need where the original copies the whole snapshot; an unset
-// `lastLayerLockPli` is the zero `Time` (see `rtpstats_base.rs`). The snapshots in the delta
-// warnings are logged with `Debug`, so upstream's change to pass them by pointer, which makes
-// zap log them, has nothing to change here. Has upstream's fixes after v1.13.11: e55b16039
-// (livekit/livekit#5238), 042900449 (livekit/livekit#5335).
+// line is written, and `zap.Inline(sulf)` is `sulf.log(level, message, r, more)`; the
+// `loggingFields` closures of `Update` and `GetRtcpSenderReport` are macros, which read the
+// statistics object where they are used; what `UpdateFromReceiverReport` defers is written
+// after a block that holds the rest of the function; a reception report is taken by
+// reference; `getAndResetSenderSnapshotWindow` and its sibling copy the view they need where
+// the original copies the whole snapshot; an unset `lastLayerLockPli` is the zero `Time` (see
+// `rtpstats_base.rs`). The snapshots in the delta warnings are logged with `Debug`, so
+// upstream's change to pass them by pointer, which makes zap log them, has nothing to change
+// here. `Seed` holds the lock of the object it seeds from while it takes its own. Left out:
+// downstream FlexFEC (livekit/livekit#5195, not taken now), which changes `Seed` to copy the
+// other object under its lock first and then apply the copy under its own (`seedLocked`), so
+// that two senders seeding from each other cannot deadlock.
 
 use std::fmt;
 
@@ -50,6 +53,12 @@ const SN_INFO_FLAG_OUT_OF_ORDER: SnInfoFlag = 1 << 2;
 
 // max number of receiver reports kept per sender snapshot for logging
 pub(super) const C_MAX_PROCESSED_RECEPTION_REPORTS: usize = 64;
+
+// publisher sender reports that advance slower than the clock rate by this factor are not used
+const C_PUBLISHER_CLOCK_RATE_OFF_FACTOR: f64 = 2.0;
+
+// publisher reports closer than this do not give a reliable rate
+const C_PUBLISHER_CLOCK_RATE_MIN_ELAPSED: Duration = time::SECOND;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SnInfo {
@@ -366,7 +375,6 @@ struct SenderReportLoggingFields {
     sr_data: livekit::RtcpSenderReportState,
     publisher_sr_data: livekit::RtcpSenderReportState,
     ts_offset: u64,
-    report_time: i64,
     report_time_adjusted: i64,
     now_nano: i64,
     now_rtp_ext: u64,
@@ -412,7 +420,6 @@ impl SenderReportLoggingFields {
             ("feed", &feed),
             ("tsOffset", &self.ts_offset),
             ("timeNow", &time_now),
-            ("reportTime", &self.report_time),
             ("reportTimeAdjusted", &self.report_time_adjusted),
             ("timeSinceHighest", &time_since_highest),
             ("timeSinceFirst", &time_since_first),
@@ -447,34 +454,43 @@ pub struct RtpStatsSender {
 pub(super) struct RtpStatsSenderInner {
     pub(super) rtp_stats_base: RtpStatsBase,
 
+    // fields that every packet updates are together
     pub(super) ext_start_sn: u64,
     pub(super) ext_highest_sn: u64,
+
+    pub(super) ext_start_ts: u64,
+    pub(super) ext_highest_ts: u64,
+
+    pub(super) sn_infos: Vec<SnInfo>,
+
+    pub(super) next_sender_snapshot_id: u32,
+    pub(super) sender_snapshots: Vec<SenderSnapshot>,
+
+    pub(super) time_reversed_count: i64,
+
     pub(super) ext_highest_sn_from_rr: u64,
-    pub(super) ext_highest_sn_from_rr_misalignment: u64,
 
     pub(super) rtt_marker: RttMarker,
 
     pub(super) last_rr_time: i64,
     pub(super) last_rr: ReceptionReport,
 
-    pub(super) ext_start_ts: u64,
-    pub(super) ext_highest_ts: u64,
-
     pub(super) packets_lost_from_rr: u64,
 
     pub(super) jitter_from_rr: f64,
     pub(super) max_jitter_from_rr: f64,
 
-    pub(super) sn_infos: Vec<SnInfo>,
-
     pub(super) layer_lock_plis: u32,
     pub(super) last_layer_lock_pli: Time,
 
-    pub(super) next_sender_snapshot_id: u32,
-    pub(super) sender_snapshots: Vec<SenderSnapshot>,
-
     pub(super) clock_skew_count: i64,
-    pub(super) time_reversed_count: i64,
+
+    // last publisher sender report seen, time stamp is in the time stamp space of this sender
+    pub(super) publisher_sr_ntp: u64,
+    pub(super) publisher_sr_rtp_ext: u64,
+    pub(super) publisher_clock_rate: f64,
+    pub(super) is_publisher_clock_rate_known: bool,
+    pub(super) publisher_clock_rate_off_count: i64,
 }
 
 forward_rtp_stats_base_lite!(RtpStatsSender, rtp_stats_base.rtp_stats_base_lite);
@@ -487,23 +503,27 @@ impl RtpStatsSender {
                 rtp_stats_base: RtpStatsBase::new(params),
                 ext_start_sn: 0,
                 ext_highest_sn: 0,
+                ext_start_ts: 0,
+                ext_highest_ts: 0,
+                sn_infos: vec![SnInfo::default(); cache_size],
+                next_sender_snapshot_id: C_FIRST_SNAPSHOT_ID,
+                sender_snapshots: vec![SenderSnapshot::default(); 2],
+                time_reversed_count: 0,
                 ext_highest_sn_from_rr: 0,
-                ext_highest_sn_from_rr_misalignment: 0,
                 rtt_marker: RttMarker::default(),
                 last_rr_time: 0,
                 last_rr: ReceptionReport::default(),
-                ext_start_ts: 0,
-                ext_highest_ts: 0,
                 packets_lost_from_rr: 0,
                 jitter_from_rr: 0.0,
                 max_jitter_from_rr: 0.0,
-                sn_infos: vec![SnInfo::default(); cache_size],
                 layer_lock_plis: 0,
                 last_layer_lock_pli: Time::ZERO,
-                next_sender_snapshot_id: C_FIRST_SNAPSHOT_ID,
-                sender_snapshots: vec![SenderSnapshot::default(); 2],
                 clock_skew_count: 0,
-                time_reversed_count: 0,
+                publisher_sr_ntp: 0,
+                publisher_sr_rtp_ext: 0,
+                publisher_clock_rate: 0.0,
+                is_publisher_clock_rate_known: false,
+                publisher_clock_rate_off_count: 0,
             }),
         }
     }
@@ -527,10 +547,11 @@ impl RtpStatsSender {
             return;
         }
 
+        // publisher clock rate is not seeded, a pair of publisher reports across nodes does not give a valid rate
+
         r.ext_start_sn = from.ext_start_sn;
         r.ext_highest_sn = from.ext_highest_sn;
         r.ext_highest_sn_from_rr = from.ext_highest_sn_from_rr;
-        r.ext_highest_sn_from_rr_misalignment = from.ext_highest_sn_from_rr_misalignment;
 
         r.rtt_marker = from.rtt_marker;
 
@@ -655,6 +676,24 @@ impl RtpStatsSender {
             .wrapping_add(padding_size) as u64;
         let mut is_duplicate = false;
         let gap_sn = ext_sequence_number.wrapping_sub(r.ext_highest_sn) as i64;
+        // `loggingFields` is a closure upstream; here it is a macro, which reads the statistics
+        // object where it is used.
+        macro_rules! logging_fields {
+            () => {
+                SenderUpdateLoggingFields {
+                    packet_time,
+                    ext_sequence_number,
+                    ext_timestamp,
+                    marker,
+                    hdr_size,
+                    payload_size,
+                    padding_size,
+                    gap_sn,
+                    gap_ts: ext_timestamp.wrapping_sub(r.ext_highest_ts) as i64,
+                    time_since_highest: packet_time.wrapping_sub(r.rtp_stats_base.highest_time),
+                }
+            };
+        }
         if gap_sn <= 0 {
             // duplicate OR out-of-order
             if payload_size == 0
@@ -692,19 +731,7 @@ impl RtpStatsSender {
                         .maybe_reinit(r.ext_start_sn, ext_sequence_number);
                 }
 
-                let sulf = SenderUpdateLoggingFields {
-                    packet_time,
-                    ext_sequence_number,
-                    ext_timestamp,
-                    marker,
-                    hdr_size,
-                    payload_size,
-                    padding_size,
-                    gap_sn,
-                    gap_ts: ext_timestamp.wrapping_sub(r.ext_highest_ts) as i64,
-                    time_since_highest: packet_time.wrapping_sub(r.rtp_stats_base.highest_time),
-                };
-                sulf.log(
+                logging_fields!().log(
                     Level::Info,
                     "adjusting start sequence number",
                     r,
@@ -750,19 +777,7 @@ impl RtpStatsSender {
             if ext_timestamp < r.ext_highest_ts {
                 r.time_reversed_count += 1;
                 if should_log(r.time_reversed_count) {
-                    let sulf = SenderUpdateLoggingFields {
-                        packet_time,
-                        ext_sequence_number,
-                        ext_timestamp,
-                        marker,
-                        hdr_size,
-                        payload_size,
-                        padding_size,
-                        gap_sn,
-                        gap_ts: ext_timestamp.wrapping_sub(r.ext_highest_ts) as i64,
-                        time_since_highest: packet_time.wrapping_sub(r.rtp_stats_base.highest_time),
-                    };
-                    sulf.log(
+                    logging_fields!().log(
                         Level::Warn,
                         "time reversed",
                         r,
@@ -796,19 +811,7 @@ impl RtpStatsSender {
         }
 
         if ext_timestamp < r.ext_start_ts {
-            let sulf = SenderUpdateLoggingFields {
-                packet_time,
-                ext_sequence_number,
-                ext_timestamp,
-                marker,
-                hdr_size,
-                payload_size,
-                padding_size,
-                gap_sn,
-                gap_ts: ext_timestamp.wrapping_sub(r.ext_highest_ts) as i64,
-                time_since_highest: packet_time.wrapping_sub(r.rtp_stats_base.highest_time),
-            };
-            sulf.log(
+            logging_fields!().log(
                 Level::Info,
                 "adjusting start timestamp",
                 r,
@@ -889,25 +892,34 @@ impl RtpStatsSender {
             return (0, false);
         }
 
-        let mut ext_highest_sn_from_rr = (r.ext_highest_sn_from_rr & 0xFFFF_FFFF_0000_0000)
-            .wrapping_add(rr.last_sequence_number as u64)
-            .wrapping_add(r.ext_highest_sn_from_rr_misalignment);
-        if r.last_rr_time != 0
-            && rr
-                .last_sequence_number
-                .wrapping_sub(r.last_rr.last_sequence_number)
-                < (1 << 31)
-            && rr.last_sequence_number < r.last_rr.last_sequence_number
+        // The remote can report a wrong cycle count. Cases seen
+        //   - no report for minutes, a roll over in that interval is missed
+        //   - cycle count one below the actual, 0xFFFF when the actual is 0
+        // Use the low 16 bits only, the report is for the latest such sequence number at or before the highest sent.
+        let ext_start_cycles = r.ext_start_sn & 0xFFFF_FFFF_FFFF_0000;
+        let behind = (r.ext_highest_sn as u16).wrapping_sub(rr.last_sequence_number as u16);
+        let mut ext_received_rr_sn = r.ext_highest_sn.wrapping_sub(behind as u64);
+        if r.last_rr_time != 0 && rr.last_sequence_number as u16 == r.ext_highest_sn_from_rr as u16
         {
-            ext_highest_sn_from_rr = ext_highest_sn_from_rr.wrapping_add(1 << 32);
+            // there are clients that never update the last received sequence number,
+            // do not let those move with the highest sent
+            ext_received_rr_sn = r.ext_highest_sn_from_rr.wrapping_add(ext_start_cycles);
+        } else if behind >= (1 << 15) {
+            // ahead of the highest sent, or too far behind to tell the two apart
+            infow!(
+                r.rtp_stats_base.rtp_stats_base_lite.logger,
+                "receiver report runaway, dropping",
+                "receivedRR" => rr,
+                "rtpStats" => r,
+            );
+            return (0, false);
         }
-        if ext_highest_sn_from_rr.wrapping_add(r.ext_start_sn & 0xFFFF_FFFF_FFFF_0000)
-            < r.ext_start_sn
-        {
+        if ext_received_rr_sn < r.ext_start_sn || ext_received_rr_sn > r.ext_highest_sn {
             // it is possible that the `LastSequenceNumber` in the receiver report is before the starting
             // sequence number when dummy packets are used to trigger Pion's OnTrack path.
             return (0, false);
         }
+        let ext_highest_sn_from_rr = ext_received_rr_sn.wrapping_sub(ext_start_cycles);
 
         let now_nano = mono::unix_nano();
 
@@ -917,97 +929,6 @@ impl RtpStatsSender {
                 Duration(now_nano.wrapping_sub(r.rtp_stats_base.rtp_stats_base_lite.start_time));
             if r.last_rr_time != 0 {
                 time_since_last_rr = Duration(now_nano.wrapping_sub(r.last_rr_time));
-            }
-
-            let mut ext_received_rr_sn =
-                ext_highest_sn_from_rr.wrapping_add(r.ext_start_sn & 0xFFFF_FFFF_FFFF_0000);
-            if (r.ext_highest_sn.wrapping_sub(ext_received_rr_sn) as i64) < 0
-                || (r.ext_highest_sn.wrapping_sub(ext_received_rr_sn) as i64) > (1 << 32)
-            {
-                infow!(
-                    r.rtp_stats_base.rtp_stats_base_lite.logger,
-                    "receiver report runaway, dropping",
-                    "timeSinceLastRR" => time_since_last_rr,
-                    "receivedRR" => rr,
-                    "extHighestSNFromRR" => ext_highest_sn_from_rr,
-                    "extReceivedRRSN" => ext_received_rr_sn,
-                    "rtpStats" => r,
-                );
-                break 'deferred (0, false);
-            }
-
-            if r.ext_highest_sn_from_rr != ext_highest_sn_from_rr
-                && (r.ext_highest_sn.wrapping_sub(ext_received_rr_sn) as i64) >= (1 << 16)
-            {
-                // there are cases where remote does not send RTCP Receiver Report for extended periods of time,
-                // some times several minutes, in that interval the sequence number rolls over,
-                //
-                // NOTE: even if there is a large gap in time, the sequence number should be higher
-                // than previous report (extended sequence number in receiver report is 32-bit wide and
-                // should not roll over for long time, for e. g. it will approximately take 100 days at 500 pps).
-                // So, there seems to be a remote reporter issue where the sequence number rollover is missed.
-                //
-                // catch up till difference between highest sent and highest received via receiver report is
-                // less than full 16-bit range.
-                //
-                // in a different flavor, there are clients that do not report properly,
-                // i. e. never update the last received sequence number,
-                // so skip any catch up if the last receeved sequence number reported in
-                // RTCP RR does not change.
-                infow!(
-                    r.rtp_stats_base.rtp_stats_base_lite.logger,
-                    "receiver report missed rollover, adjusting",
-                    "timeSinceLastRR" => time_since_last_rr,
-                    "receivedRR" => rr,
-                    "extHighestSNFromRR" => ext_highest_sn_from_rr,
-                    "extReceivedRRSN" => ext_received_rr_sn,
-                    "rtpStats" => r,
-                );
-                while (r.ext_highest_sn.wrapping_sub(ext_received_rr_sn) as i64) >= (1 << 16) {
-                    ext_highest_sn_from_rr = ext_highest_sn_from_rr.wrapping_add(1 << 16);
-                    r.ext_highest_sn_from_rr_misalignment =
-                        r.ext_highest_sn_from_rr_misalignment.wrapping_add(1 << 16);
-                    ext_received_rr_sn =
-                        ext_highest_sn_from_rr.wrapping_add(r.ext_start_sn & 0xFFFF_FFFF_FFFF_0000);
-                }
-                infow!(
-                    r.rtp_stats_base.rtp_stats_base_lite.logger,
-                    "receiver report missed rollover, adjusted",
-                    "timeSinceLastRR" => time_since_last_rr,
-                    "receivedRR" => rr,
-                    "extHighestSNFromRR" => ext_highest_sn_from_rr,
-                    "extReceivedRRSN" => ext_received_rr_sn,
-                    "rtpStats" => r,
-                );
-            }
-
-            if r.ext_highest_sn < ext_received_rr_sn {
-                // if remote adjusts somehow, roll back alignment
-                infow!(
-                    r.rtp_stats_base.rtp_stats_base_lite.logger,
-                    "receiver report caught up rollover, adjusting",
-                    "timeSinceLastRR" => time_since_last_rr,
-                    "receivedRR" => rr,
-                    "extHighestSNFromRR" => ext_highest_sn_from_rr,
-                    "extReceivedRRSN" => ext_received_rr_sn,
-                    "rtpStats" => r,
-                );
-                while r.ext_highest_sn < ext_received_rr_sn {
-                    ext_highest_sn_from_rr = ext_highest_sn_from_rr.wrapping_sub(1 << 16);
-                    r.ext_highest_sn_from_rr_misalignment =
-                        r.ext_highest_sn_from_rr_misalignment.wrapping_sub(1 << 16);
-                    ext_received_rr_sn =
-                        ext_highest_sn_from_rr.wrapping_add(r.ext_start_sn & 0xFFFF_FFFF_FFFF_0000);
-                }
-                infow!(
-                    r.rtp_stats_base.rtp_stats_base_lite.logger,
-                    "receiver report caught up rollover, adjusted",
-                    "timeSinceLastRR" => time_since_last_rr,
-                    "receivedRR" => rr,
-                    "extHighestSNFromRR" => ext_highest_sn_from_rr,
-                    "extReceivedRRSN" => ext_received_rr_sn,
-                    "rtpStats" => r,
-                );
             }
 
             if r.ext_highest_sn_from_rr > ext_highest_sn_from_rr {
@@ -1058,14 +979,13 @@ impl RtpStatsSender {
             }
 
             // update snapshots
-            for i in 0..r
-                .rtp_stats_base
-                .next_snapshot_id
-                .wrapping_sub(C_FIRST_SNAPSHOT_ID)
-            {
-                let s = &mut r.rtp_stats_base.snapshots[i as usize];
-                if is_rtt_changed {
-                    s.maybe_update_max_rtt(rtt);
+            if is_rtt_changed {
+                for i in 0..r
+                    .rtp_stats_base
+                    .next_snapshot_id
+                    .wrapping_sub(C_FIRST_SNAPSHOT_ID)
+                {
+                    r.rtp_stats_base.snapshots[i as usize].maybe_update_max_rtt(rtt);
                 }
             }
 
@@ -1208,16 +1128,12 @@ impl RtpStatsSender {
             return None;
         }
 
-        let report_time: i64;
-        let report_time_adjusted: i64;
         let now_ntp: NtpTime;
         let now_rtp_ext: u64;
         let now_nano = mono::unix_nano();
+        let mut report_time_adjusted = now_nano;
         if pass_through {
             let time_since_publisher_sr = Duration(now_nano.wrapping_sub(publisher_sr_data.at));
-            report_time = publisher_sr_data
-                .at
-                .wrapping_add(time_since_publisher_sr.nanoseconds());
             report_time_adjusted = publisher_sr_data
                 .at_adjusted
                 .wrapping_add(time_since_publisher_sr.nanoseconds());
@@ -1238,12 +1154,8 @@ impl RtpStatsSender {
         } else {
             let time_since_publisher_sr_adjusted =
                 Duration(now_nano.wrapping_sub(publisher_sr_data.at_adjusted));
-            report_time_adjusted = publisher_sr_data
-                .at_adjusted
-                .wrapping_add(time_since_publisher_sr_adjusted.nanoseconds());
-            report_time = report_time_adjusted;
 
-            now_ntp = to_ntp_time(Time::unix(0, report_time));
+            now_ntp = to_ntp_time(Time::unix(0, now_nano));
             now_rtp_ext = publisher_sr_data
                 .rtp_timestamp_ext
                 .wrapping_sub(ts_offset)
@@ -1268,16 +1180,48 @@ impl RtpStatsSender {
             ntp_timestamp: now_ntp.0,
             rtp_timestamp: now_rtp_ext as u32,
             rtp_timestamp_ext: now_rtp_ext,
-            at: report_time,
+            at: now_nano,
             at_adjusted: report_time_adjusted,
             packets: packet_count,
             octets: octet_count,
         };
 
+        // `loggingFields` is a closure upstream; here it is a macro.
+        macro_rules! logging_fields {
+            () => {
+                SenderReportLoggingFields {
+                    sr_data,
+                    publisher_sr_data: *publisher_sr_data,
+                    ts_offset,
+                    report_time_adjusted,
+                    now_nano,
+                    now_rtp_ext,
+                }
+            };
+        }
+
+        r.update_publisher_clock_rate(publisher_sr_data, ts_offset);
+        if r.is_publisher_clock_rate_off() {
+            // Extrapolating such a report at the clock rate does not match the publisher time line.
+            // Seen with audio RED while muted, the publisher report advances at 8 kHz for a 48 kHz clock.
+            r.publisher_clock_rate_off_count += 1;
+            if should_log(r.publisher_clock_rate_off_count) {
+                logging_fields!().log(
+                    Level::Info,
+                    "sending sender report, publisher clock rate off, skipping",
+                    r,
+                    &[
+                        ("publisherClockRate", &r.publisher_clock_rate),
+                        ("count", &r.publisher_clock_rate_off_count),
+                    ],
+                );
+            }
+            return None;
+        }
+
         let clock_rate = r.rtp_stats_base.rtp_stats_base_lite.clock_rate;
         if let Some(sr_newest) = r.rtp_stats_base.sr_newest
             && now_rtp_ext >= sr_newest.rtp_timestamp_ext
-            && clock_rate != 0
         {
             let now_time = now_ntp.time();
             let sr_newest_time = NtpTime(sr_newest.ntp_timestamp).time();
@@ -1290,16 +1234,7 @@ impl RtpStatsSender {
             {
                 r.clock_skew_count += 1;
                 if should_log(r.clock_skew_count) {
-                    let srlf = SenderReportLoggingFields {
-                        sr_data,
-                        publisher_sr_data: *publisher_sr_data,
-                        ts_offset,
-                        report_time,
-                        report_time_adjusted,
-                        now_nano,
-                        now_rtp_ext,
-                    };
-                    srlf.log(
+                    logging_fields!().log(
                         Level::Info,
                         "sending sender report, clock skew",
                         r,
@@ -1317,18 +1252,10 @@ impl RtpStatsSender {
         if let Some(sr_newest) = &r.rtp_stats_base.sr_newest
             && now_rtp_ext < sr_newest.rtp_timestamp_ext
         {
-            // If report being generated is behind the last report, skip it.
-            // Should not happen.
-            let srlf = SenderReportLoggingFields {
-                sr_data,
-                publisher_sr_data: *publisher_sr_data,
-                ts_offset,
-                report_time,
-                report_time_adjusted,
-                now_nano,
-                now_rtp_ext,
-            };
-            srlf.log(
+            // Skip a report that is behind the last report. Cases seen
+            //   - publisher report arrives late, its receive time is far from its adjusted receive time
+            //   - media is paused and the publisher report time stamp does not advance with its clock
+            logging_fields!().log(
                 Level::Info,
                 "sending sender report, out-of-order, skipping",
                 r,
@@ -1356,7 +1283,54 @@ impl RtpStatsSender {
             ..Default::default()
         })
     }
+}
 
+impl RtpStatsSenderInner {
+    // updatePublisherClockRate measures the rate at which publisher sender reports advance.
+    fn update_publisher_clock_rate(
+        &mut self,
+        publisher_sr_data: &livekit::RtcpSenderReportState,
+        ts_offset: u64,
+    ) {
+        if publisher_sr_data.ntp_timestamp == self.publisher_sr_ntp {
+            return;
+        }
+
+        let rtp_ext = publisher_sr_data.rtp_timestamp_ext.wrapping_sub(ts_offset);
+        if self.publisher_sr_ntp != 0 {
+            let elapsed = NtpTime(publisher_sr_data.ntp_timestamp)
+                .time()
+                .sub(NtpTime(self.publisher_sr_ntp).time());
+            if elapsed > Duration(0) && elapsed < C_PUBLISHER_CLOCK_RATE_MIN_ELAPSED {
+                return;
+            }
+            // an older report comes with a publisher restart or a layer switch, measure again from that report
+            self.is_publisher_clock_rate_known = elapsed > Duration(0);
+            if elapsed > Duration(0) {
+                self.publisher_clock_rate = rtp_ext.wrapping_sub(self.publisher_sr_rtp_ext) as i64
+                    as f64
+                    / elapsed.seconds();
+            }
+        }
+        self.publisher_sr_ntp = publisher_sr_data.ntp_timestamp;
+        self.publisher_sr_rtp_ext = rtp_ext;
+    }
+
+    fn is_publisher_clock_rate_off(&self) -> bool {
+        if !self.is_publisher_clock_rate_known {
+            return false;
+        }
+
+        // a high rate is not off
+        //   - the pair of reports across an unmute reads high and the report after unmute is correct
+        //   - a publisher with a fast clock stamps media at that rate too, its report is the correct mapping
+        self.publisher_clock_rate
+            < self.rtp_stats_base.rtp_stats_base_lite.clock_rate as f64
+                / C_PUBLISHER_CLOCK_RATE_OFF_FACTOR
+    }
+}
+
+impl RtpStatsSender {
     pub fn delta_info(&self, snapshot_id: u32) -> Option<RtpDeltaInfo> {
         let mut lock = self.lock.lock();
         let r = &mut *lock;
@@ -1933,10 +1907,6 @@ impl fmt::Debug for RtpStatsSenderInner {
         e.field("lastRRTime", &Time::unix(0, self.last_rr_time));
         e.field("lastRR", &self.last_rr);
         e.field("extHighestSNFromRR", &self.ext_highest_sn_from_rr);
-        e.field(
-            "extHighestSNFromRRMisalignment",
-            &self.ext_highest_sn_from_rr_misalignment,
-        );
         e.field("packetsLostFromRR", &self.packets_lost_from_rr);
         e.field(
             "packetsLostFromRRRate",

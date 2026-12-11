@@ -1,11 +1,14 @@
-// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/rtpstats/rtpstats_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; what the tests read of a statistics object they read
-// through its lock; `BenchmarkRTPStatsReceiver_Update` is left out. In
+// through its lock; a `t.Cleanup(r.Stop)` is a `stop` at the end of the block that made the
+// object; the benchmarks (`BenchmarkRTPStatsReceiver_Update`, `BenchmarkRTPStatsSender_Update`,
+// `BenchmarkRTPStatsReceiver_UpdateVideo`, `BenchmarkRTPStatsReceiver_UpdateManyStreams` and
+// `BenchmarkRTPStatsSender_UpdateManyStreams`) are left out. In
 // `Test_RTPStatsSender_ProcessedReceptionReportsLog` zapcore's map encoder is the `Debug` text
-// of the logger: the reports are read back from it in order. The tests upstream has before
-// these two (from livekit/livekit#5220, not taken) are not here. Has upstream's fixes after
-// v1.13.11: e55b16039 (livekit/livekit#5238), 042900449 (livekit/livekit#5335).
+// of the logger: the reports are read back from it in order. Left out: the tests of
+// downstream FlexFEC (livekit/livekit#5195, not taken now),
+// `Test_RTPStatsReceiver_ReceptionReportCountsRepairedAsLost` and `Test_RTPStatsSender_Seed`.
 
 use std::cell::Cell;
 
@@ -15,8 +18,13 @@ use super::rtpstats_base_lite::C_FIRST_SNAPSHOT_ID;
 use super::rtpstats_receiver::{RESTART_MAX_SN_GAP, RESTART_MIN_DURATION};
 use super::rtpstats_sender::{C_MAX_PROCESSED_RECEPTION_REPORTS, WrappedReceptionReportsLogger};
 use super::*;
-use crate::go::time;
+use crate::go::time::{self, Duration, Time};
+use crate::mediatransportutil::to_ntp_time;
+use crate::protocol::livekit;
+use crate::protocol::utils::mono;
+use crate::testutils::assert_in_delta;
 use crate::webrtc::rtcp::reception_report::ReceptionReport;
+use crate::webrtc::rtcp::sender_report::SenderReport;
 use crate::webrtc::rtp;
 
 fn get_packet(sn: u16, ts: u32, payload_size: usize) -> rtp::Packet {
@@ -426,6 +434,8 @@ fn test_rtp_stats_receiver_update_fec() {
     assert_eq!(3, stats.fec_packets_recovered);
 }
 
+// Upstream's `Test_RTPStatsReceiver_ReceptionReportCountsRepairedAsLost`, which comes before
+// this test, is from livekit/livekit#5195, not taken now (see the header).
 #[test]
 fn test_rtp_stats_receiver_restart() {
     let frame = 33 * time::MILLISECOND.0;
@@ -634,6 +644,337 @@ fn test_rtp_stats_sender_get_interval_stats() {
 }
 
 #[test]
+fn test_rtp_stats_sender_receiver_report_cycles() {
+    let new_sender = |start_sn: u64, num_packets: usize| -> (RtpStatsSender, u64) {
+        let r = RtpStatsSender::new(RtpStatsParams::default(), 128);
+        r.set_clock_rate(90000);
+        let mut at = time::now().unix_nano();
+        for i in 0..num_packets {
+            r.update(
+                at,
+                start_sn + i as u64,
+                (1000 + i * 3000) as u64,
+                true,
+                12,
+                1000,
+                0,
+                false,
+            );
+            at += time::MILLISECOND.0;
+        }
+        (r, start_sn + num_packets as u64 - 1)
+    };
+
+    {
+        let name = "cycle count one below the actual";
+        // started at 1169, no roll over yet, remote reports cycles as 0xFFFF
+        let (r, highest) = new_sender(1169, 2000);
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: 0xFFFF_0000 | (highest - 10) as u32,
+            ..Default::default()
+        });
+        {
+            let l = r.lock.lock();
+            assert_eq!(
+                highest - 10,
+                l.ext_highest_sn_from_rr + (l.ext_start_sn & 0xFFFF_FFFF_FFFF_0000),
+                "{name}"
+            );
+        }
+
+        // alignment holds for the next report
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: 0xFFFF_0000 | highest as u32,
+            ..Default::default()
+        });
+        assert_eq!(highest, r.lock.lock().ext_highest_sn_from_rr, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "missed roll over";
+        let (r, highest) = new_sender(1169, 70000);
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: (highest & 0xFFFF) as u32,
+            ..Default::default()
+        });
+        assert_eq!(highest, r.lock.lock().ext_highest_sn_from_rr, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "report ahead of the highest sent is dropped";
+        let (r, highest) = new_sender(1169, 2000);
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: (highest - 10) as u32,
+            ..Default::default()
+        });
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: (highest + 3) as u32,
+            ..Default::default()
+        });
+        assert_eq!(highest - 10, r.lock.lock().ext_highest_sn_from_rr, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "report ahead of the highest sent is dropped after a roll over";
+        let (r, highest) = new_sender(1169, 70000);
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: (highest + 3) as u32 & 0xFFFF,
+            jitter: 50,
+            ..Default::default()
+        });
+        assert_eq!(0, r.lock.lock().ext_highest_sn_from_rr, "{name}");
+        assert_eq!(0.0, r.lock.lock().jitter_from_rr, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "repeated stale report does not replace a newer report";
+        let (r, _) = new_sender(1169, 2000);
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: 3000,
+            jitter: 10,
+            total_lost: 5,
+            ..Default::default()
+        });
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: 2900,
+            jitter: 99,
+            total_lost: 1,
+            ..Default::default()
+        });
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: 2900,
+            jitter: 99,
+            total_lost: 1,
+            ..Default::default()
+        });
+        assert_eq!(3000, r.lock.lock().ext_highest_sn_from_rr, "{name}");
+        assert_eq!(10.0, r.lock.lock().jitter_from_rr, "{name}");
+        assert_eq!(5, r.lock.lock().packets_lost_from_rr, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "report from before the start does not block later reports";
+        // start is above the first cycle, the first report is for a packet before the start
+        let (r, highest) = new_sender(65540, 101);
+        let start_cycles = 65536u64;
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: 0xFFFF_FFFE,
+            ..Default::default()
+        });
+        assert_eq!(0, r.lock.lock().ext_highest_sn_from_rr, "{name}");
+
+        // remote extended sequence number wraps
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: (highest - 10) as u32 & 0xFFFF,
+            ..Default::default()
+        });
+        assert_eq!(
+            highest - 10,
+            r.lock.lock().ext_highest_sn_from_rr + start_cycles,
+            "{name}"
+        );
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: highest as u32 & 0xFFFF,
+            ..Default::default()
+        });
+        assert_eq!(
+            highest,
+            r.lock.lock().ext_highest_sn_from_rr + start_cycles,
+            "{name}"
+        );
+        r.stop();
+    }
+
+    {
+        let name = "report that never changes does not move with the highest sent";
+        let (r, highest) = new_sender(1169, 2000);
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: (highest - 10) as u32,
+            ..Default::default()
+        });
+        let at = time::now().unix_nano();
+        for i in 1..=70000u64 {
+            r.update(at, highest + i, 1000 + i * 3000, true, 12, 1000, 0, false);
+        }
+        r.update_from_receiver_report(&ReceptionReport {
+            last_sequence_number: (highest - 10) as u32,
+            ..Default::default()
+        });
+        assert_eq!(highest - 10, r.lock.lock().ext_highest_sn_from_rr, "{name}");
+        r.stop();
+    }
+}
+
+#[test]
+fn test_rtp_stats_sender_publisher_clock_rate() {
+    const CLOCK_RATE: u32 = 48000;
+    // feeds publisher reports that are 3 seconds apart and advance at reportRate
+    let run = |report_rate: i64, pass_through: bool| -> Vec<Option<SenderReport>> {
+        let r = RtpStatsSender::new(RtpStatsParams::default(), 128);
+        r.set_clock_rate(CLOCK_RATE);
+        r.update(time::now().unix_nano(), 100, 1000, true, 12, 100, 0, false);
+
+        let now = mono::unix_nano();
+        let mut reports = Vec::new();
+        for i in (0..=3i64).rev() {
+            // each report is used as soon as it is received
+            reports.push(r.get_rtcp_sender_report(
+                1234,
+                Some(&livekit::RtcpSenderReportState {
+                    ntp_timestamp: to_ntp_time(Time::unix(0, now - i * 3 * time::SECOND.0)).0,
+                    rtp_timestamp_ext: 500_000 + ((3 - i) * 3 * report_rate) as u64,
+                    at: mono::unix_nano(),
+                    at_adjusted: mono::unix_nano(),
+                    ..Default::default()
+                }),
+                0,
+                pass_through,
+            ));
+        }
+        r.stop();
+        reports
+    };
+
+    for pass_through in [true, false] {
+        let name = format!("passThrough {pass_through}");
+        // rate is not known on the first report, the report is sent
+        let muted = run(8000, pass_through);
+        assert!(muted[0].is_some(), "{name}");
+        assert!(muted[1].is_none(), "{name}");
+        assert!(muted[2].is_none(), "{name}");
+        assert!(muted[3].is_none(), "{name}");
+
+        for report in run(CLOCK_RATE as i64, pass_through) {
+            assert!(report.is_some(), "{name}");
+        }
+        // publisher time stamp does not advance at all
+        let stopped = run(0, pass_through);
+        assert!(stopped[0].is_some(), "{name}");
+        assert!(stopped[1].is_none(), "{name}");
+        assert!(stopped[3].is_none(), "{name}");
+        // off by less than the factor
+        for report in run(CLOCK_RATE as i64 * 3 / 4, pass_through) {
+            assert!(report.is_some(), "{name}");
+        }
+        // a high rate is not skipped, the pair of reports across an unmute reads high
+        for report in run(CLOCK_RATE as i64 * 3, pass_through) {
+            assert!(report.is_some(), "{name}");
+        }
+    }
+
+    // feeds one publisher report, ntpOffset is relative to a fixed base
+    let base = mono::unix_nano();
+    let new_sender = || -> RtpStatsSender {
+        let r = RtpStatsSender::new(RtpStatsParams::default(), 128);
+        r.set_clock_rate(CLOCK_RATE);
+        r.update(time::now().unix_nano(), 100, 1000, true, 12, 100, 0, false);
+        r
+    };
+    let feed = |r: &RtpStatsSender,
+                ntp_offset: Duration,
+                rtp_ext: u64,
+                ts_offset: u64|
+     -> Option<SenderReport> {
+        r.get_rtcp_sender_report(
+            1234,
+            Some(&livekit::RtcpSenderReportState {
+                ntp_timestamp: to_ntp_time(Time::unix(0, base + ntp_offset.0)).0,
+                rtp_timestamp_ext: rtp_ext,
+                at: mono::unix_nano(),
+                at_adjusted: mono::unix_nano(),
+                ..Default::default()
+            }),
+            ts_offset,
+            false,
+        )
+    };
+    let clock_rate = CLOCK_RATE as u64;
+
+    {
+        let name = "reports close together do not give a rate";
+        let r = new_sender();
+        assert!(feed(&r, Duration(0), 500_000, 0).is_some(), "{name}");
+        // 10 ms later with a mapping error of one video frame, rate would be far above the factor
+        assert!(
+            feed(
+                &r,
+                Duration(10 * time::MILLISECOND.0),
+                500_000 + 480 + 3000,
+                0
+            )
+            .is_some(),
+            "{name}"
+        );
+        assert!(!r.lock.lock().is_publisher_clock_rate_known, "{name}");
+        // measured against the first report once far enough from it
+        assert!(
+            feed(
+                &r,
+                Duration(3 * time::SECOND.0),
+                500_000 + 3 * clock_rate,
+                0
+            )
+            .is_some(),
+            "{name}"
+        );
+        assert!(r.lock.lock().is_publisher_clock_rate_known, "{name}");
+        r.stop();
+    }
+
+    {
+        let name = "older report starts a new measurement";
+        let r = new_sender();
+        assert!(
+            feed(&r, Duration(10 * time::SECOND.0), 500_000, 0).is_some(),
+            "{name}"
+        );
+        assert!(
+            feed(&r, Duration(13 * time::SECOND.0), 500_000 + 3 * 8000, 0).is_none(),
+            "{name}"
+        );
+        // rate is not known on the older report, the report is sent
+        assert!(feed(&r, Duration(0), 2_000_000, 0).is_some(), "{name}");
+        assert!(!r.lock.lock().is_publisher_clock_rate_known, "{name}");
+        assert!(
+            feed(
+                &r,
+                Duration(3 * time::SECOND.0),
+                2_000_000 + 3 * clock_rate,
+                0
+            )
+            .is_some(),
+            "{name}"
+        );
+        r.stop();
+    }
+
+    {
+        let name = "reports from sources with different timestamp bases";
+        let r = new_sender();
+        // both sources map to the same output timeline through their offsets
+        assert!(feed(&r, Duration(0), 500_000, 400_000).is_some(), "{name}");
+        assert!(
+            feed(
+                &r,
+                Duration(3 * time::SECOND.0),
+                3_000_000_000,
+                3_000_000_000 - 100_000 - 3 * clock_rate
+            )
+            .is_some(),
+            "{name}"
+        );
+        assert!(r.lock.lock().is_publisher_clock_rate_known, "{name}");
+        assert_in_delta(CLOCK_RATE as f64, r.lock.lock().publisher_clock_rate, 1.0);
+        r.stop();
+    }
+}
+
+#[test]
 fn test_rtp_stats_sender_receiver_report_total_lost() {
     let r = RtpStatsSender::new(RtpStatsParams::default(), 1024);
     r.set_clock_rate(90000);
@@ -753,7 +1094,7 @@ fn test_rtp_stats_sender_processed_reception_reports_log() {
 }
 
 // Upstream's `Test_RTPStatsSender_Seed`, which comes before this test, is from
-// livekit/livekit#5220, not taken (see the header).
+// livekit/livekit#5195, not taken now (see the header).
 #[test]
 fn test_sender_metadata_uses_unsigned_sequence_slots() {
     let r = RtpStatsSender::new(RtpStatsParams::default(), 256);
