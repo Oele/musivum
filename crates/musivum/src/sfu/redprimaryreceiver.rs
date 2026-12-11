@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/redprimaryreceiver.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/redprimaryreceiver.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `TrackReceiver` that the original embeds is a
 // field, and the methods of `impl TrackReceiver` that only hand a call on to it are what the
@@ -11,8 +11,6 @@
 // not held while a packet is written to the down tracks. The forwarded packet is a local
 // where the original reuses `sendExtPkt`. `read_rtp` gives no count with an error, and parses
 // the packet from a copy of what was read, as it writes the packet back to where it was read.
-// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213), 042900449
-// (livekit/livekit#5335).
 
 use std::sync::{Arc, Weak};
 

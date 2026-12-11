@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/redreceiver_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/redreceiver_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks that carry their names in the
 // assertion messages. `dummyDowntrack` is a `FakeTrackSender` whose `write_rtp` returns 1: the
@@ -12,8 +12,6 @@
 // `get_primary_receiver_for_red` here are the type assertions `.(*RedReceiver)` and
 // `.(*RedPrimaryReceiver)` of the original: they give the receiver's transformer, as the
 // trait it is held as, and check that it is the receiver that the method returned.
-// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213), 042900449
-// (livekit/livekit#5335).
 
 use super::*;
 use crate::mediatransportutil::red;

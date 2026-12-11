@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/redreceiver.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/redreceiver.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `TrackReceiver` that the original embeds is a
 // field, and the methods of `impl TrackReceiver` that only hand a call on to it are what the
@@ -13,8 +13,7 @@
 // original copies it out of the read buffer into `histPayloads`. The RED payload is encoded
 // into a buffer on the stack and copied into a `Bytes` for each packet, and the forwarded
 // packet is a local, where the original reuses `redPayloadBuf`, `redExtPkt` and `redRtpPkt`.
-// The error that `fmt.Errorf` makes is a variant of the package's `Error`. Has upstream's
-// fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
+// The error that `fmt.Errorf` makes is a variant of the package's `Error`.
 
 use std::sync::{Arc, Weak};
 
