@@ -1,9 +1,9 @@
 //! Prometheus' text exposition format, version 0.0.4: what a scrape of the metrics endpoint
 //! reads. Written new for musivum, after what the Go client that LiveKit is built with
-//! writes (`prometheus/client_golang` v1.24.1 with `prometheus/common` v0.72.0, both
+//! writes (`prometheus/client_golang` v1.25.0 with `prometheus/common` v0.73.1, both
 //! Apache-2.0): its registry's `Gather` and `expfmt`'s `MetricFamilyToText` for the order
-//! and the text, `expfmt.Negotiate` with goautoneg's `ParseAccept` (BSD-3-Clause) for the
-//! content type. The test holds the output against that client's for the same collectors
+//! and the text, `expfmt.NegotiateAccept` with goautoneg's `ParseAccept` (BSD-3-Clause) for
+//! the content type. The test holds the output against that client's for the same collectors
 //! and values (`testdata/exposition_test.go`).
 //!
 //! What the Go client does that is followed here:
@@ -263,29 +263,31 @@ fn format_float_g(out: &mut String, f: f64) {
 
 /// The content type the Go client's handler sends with the text format, for the value of
 /// the request's `Accept` header (`""` when it has none): `FMT_TEXT` and the escaping scheme
-/// that `expfmt.Negotiate` settles on, which is the last one a known `escaping` parameter
-/// names among the media ranges it goes through, in the order of their quality, until one
-/// accepts a format it has (`underscores` if none names one).
+/// that `expfmt.NegotiateAccept` settles on, which is the one a known `escaping` parameter
+/// names in the first media range, in the order of their quality, that accepts a format it
+/// has (`underscores` if that one names none, or if none accepts one).
 ///
 /// The Go handler also has Prometheus' protobuf formats, and answers in one of them where
 /// a media range that asks for it comes first; this serves the text format then too, with
-/// the scheme as far as the negotiation got.
+/// the scheme of that media range.
 pub fn negotiate_text_format(accept: &str) -> String {
     let mut escaping_scheme = DEFAULT_ESCAPING_SCHEME;
     for ac in parse_accept(accept) {
-        if let Some(escape_param) = ac.param("escaping")
-            && matches!(
-                escape_param,
-                "allow-utf-8" | "underscores" | "dots" | "values"
-            )
-        {
-            escaping_scheme = escape_param;
-        }
         if ac.accepts_text() || ac.accepts_protobuf() {
+            escaping_scheme = escaping_for(&ac);
             break;
         }
     }
     format!("{FMT_TEXT}; escaping={escaping_scheme}")
+}
+
+// expfmt's escapingFor: the scheme the media range that matched names, if it is a known one.
+// Its case of OpenMetrics 2.0 is not reached: the handler does not offer OpenMetrics.
+fn escaping_for<'a>(ac: &Accept<'a>) -> &'a str {
+    match ac.param("escaping") {
+        Some(p @ ("allow-utf-8" | "underscores" | "dots" | "values")) => p,
+        _ => DEFAULT_ESCAPING_SCHEME,
+    }
 }
 
 // A media range of an `Accept` header, as goautoneg (which expfmt uses) reads it.

@@ -140,12 +140,21 @@ async fn test_metrics_endpoint() {
             .contains("\n# TYPE promhttp_metric_handler_requests_in_flight gauge\n")
     );
 
-    // the escaping scheme is the one Prometheus asks for
+    // the escaping scheme is the one the media range that is answered asks for: none in
+    // Prometheus' header, which asks for it with OpenMetrics, a format not offered
     let res = request(
         addr,
         "GET",
         "/metrics",
         "Accept: application/openmetrics-text;version=1.0.0;escaping=allow-utf-8;q=0.6,text/plain;version=0.0.4;q=0.3,*/*;q=0.2\r\n",
+    )
+    .await;
+    assert_eq!(Some(TEXT), res.header("content-type"));
+    let res = request(
+        addr,
+        "GET",
+        "/metrics",
+        "Accept: text/plain;version=0.0.4;escaping=allow-utf-8\r\n",
     )
     .await;
     assert_eq!(
