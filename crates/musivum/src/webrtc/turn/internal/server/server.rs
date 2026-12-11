@@ -1,17 +1,19 @@
-// Ported from pion/turn, internal/server/server.go at v5.0.13.
+// Ported from pion/turn, internal/server/server.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust, on tokio: handling a request is async (it sends).
 // - `Request` borrows the datagram; its handlers and the nonce manager are `Arc`s.
 // - `getMessageHandler` gives a `MessageHandler`, which `handle` calls. Connect and
 //   ConnectionBind (RFC 6062) are not ported: they are unexpected methods here.
 // - pion/stun's `AttrType.Known()` is `known`, with the attributes pion/stun knows.
+// - `handleUnknownAttributes`'s message integrity is an `Option` of the attribute.
 
 use std::sync::Arc;
 
 use super::{
-    Error, NonceManager, build_and_send, build_msg, handle_allocate_request,
+    Error, NonceManager, authenticate_request, build_and_send, build_msg, handle_allocate_request,
     handle_binding_request, handle_channel_bind_request, handle_channel_data,
     handle_create_permission_request, handle_refresh_request, handle_send_indication,
+    message_integrity,
 };
 use crate::go::time::Duration;
 use crate::protocol::logger::Logger;
@@ -120,31 +122,7 @@ async fn handle_turn_packet(req: &Request<'_>) -> Result<(), Error> {
     }
 
     if !unknown_attributes.is_empty() {
-        errorf!(
-            req.log,
-            "{}-{} with unknown comprehension-required attributes from {}: {:?}",
-            stun_msg.typ.method,
-            stun_msg.typ.class,
-            req.src_addr,
-            unknown_attributes
-                .iter()
-                .map(|a| a.to_string())
-                .collect::<Vec<_>>()
-        );
-
-        return build_and_send(
-            req.conn.as_ref(),
-            req.src_addr,
-            build_msg(
-                stun_msg.transaction_id,
-                MessageType::new(stun_msg.typ.method, CLASS_ERROR_RESPONSE),
-                vec![
-                    Arc::new(CODE_UNKNOWN_ATTRIBUTE),
-                    Arc::new(UnknownAttributes(unknown_attributes)),
-                ],
-            ),
-        )
-        .await;
+        return handle_unknown_attributes(req, &stun_msg, unknown_attributes).await;
     }
 
     if let Err(err) = handler.handle(req, &stun_msg).await {
@@ -158,6 +136,55 @@ async fn handle_turn_packet(req: &Request<'_>) -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+async fn handle_unknown_attributes(
+    req: &Request<'_>,
+    stun_msg: &Message,
+    unknown_attributes: Vec<AttrType>,
+) -> Result<(), Error> {
+    if stun_msg.typ.class != CLASS_REQUEST {
+        return Ok(());
+    }
+    let mut integrity = None;
+    if stun_msg.typ.method != METHOD_BINDING {
+        let Some((message_integrity_key, _)) =
+            authenticate_request(req, stun_msg, stun_msg.typ.method).await?
+        else {
+            return Ok(());
+        };
+        integrity = Some(message_integrity(&message_integrity_key));
+    }
+    errorf!(
+        req.log,
+        "{}-{} with unknown comprehension-required attributes from {}: {:?}",
+        stun_msg.typ.method,
+        stun_msg.typ.class,
+        req.src_addr,
+        unknown_attributes
+            .iter()
+            .map(|a| a.to_string())
+            .collect::<Vec<_>>()
+    );
+
+    let mut response: Vec<super::Attr> = vec![
+        Arc::new(CODE_UNKNOWN_ATTRIBUTE),
+        Arc::new(UnknownAttributes(unknown_attributes)),
+    ];
+    if let Some(integrity) = integrity {
+        response.push(integrity);
+    }
+
+    build_and_send(
+        req.conn.as_ref(),
+        req.src_addr,
+        build_msg(
+            stun_msg.transaction_id,
+            MessageType::new(stun_msg.typ.method, CLASS_ERROR_RESPONSE),
+            response,
+        ),
+    )
+    .await
 }
 
 /// What `getMessageHandler` gives: the handler of a class and method.

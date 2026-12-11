@@ -1,8 +1,12 @@
-// Ported from pion/turn, server_test.go at v5.0.13.
+// Ported from pion/turn, server_test.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust.
 // - The client is the tests' (`testclient.rs`, in place of pion's): what is asserted on pion's
 //   error texts ("Allocate error response (error 400: )") is asserted on the error codes.
+//   pion's client of v5.1.3 drops an error response without a valid MESSAGE-INTEGRITY to an
+//   authenticated request, so TestSTUNOnly's Allocate there ends in "all retransmissions
+//   failed"; the tests' client does not drop it, and what the server sends (400 without
+//   MESSAGE-INTEGRITY) is asserted instead.
 // - The servers listen on ephemeral ports of the loopback interface, never on 3478 (a TURN
 //   server may already run on the machine); the second client of "Filter on client address and
 //   peer IP" has an ephemeral port as well. TestRelayAddressGeneratorPortRange allocates in
@@ -27,10 +31,12 @@ use parking_lot::Mutex;
 use super::*;
 use crate::testutils::LogCapture;
 use crate::webrtc::stun::message::{BINDING_REQUEST, CLASS_ERROR_RESPONSE, Message};
+use crate::webrtc::stun::message::{CLASS_REQUEST, METHOD_ALLOCATE, MessageType, Setter};
 use crate::webrtc::turn::internal::allocation::{AllocateListenerConfig, EventHandler};
 use crate::webrtc::turn::internal::proto::{
     DEFAULT_LIFETIME_GO, EvenPort, PROTO_UDP, RelayedAddress, RequestedTransport, ReservationToken,
 };
+use crate::webrtc::turn::internal::server::crypto;
 use crate::webrtc::turn::net::{self, BoxFuture, UdpConn};
 use crate::webrtc::turn::testclient::{TIMEOUT, TestClient, error_code_of};
 use crate::webrtc::turn::{
@@ -38,9 +44,13 @@ use crate::webrtc::turn::{
     RelayAddressGeneratorStatic, RequestAttributes, generate_auth_key,
 };
 use rtc::stun::attributes::{
-    ATTR_CHANNEL_NUMBER, ATTR_DONT_FRAGMENT, ATTR_ERROR_CODE, ATTR_UNKNOWN_ATTRIBUTES, AttrType,
-    RawAttribute,
+    ATTR_CHANNEL_NUMBER, ATTR_DONT_FRAGMENT, ATTR_ERROR_CODE, ATTR_FINGERPRINT,
+    ATTR_MESSAGE_INTEGRITY, ATTR_NONCE, ATTR_REALM, ATTR_UNKNOWN_ATTRIBUTES, ATTR_USERNAME,
+    AttrType, RawAttribute,
 };
+use rtc::stun::fingerprint::FINGERPRINT;
+use rtc::stun::integrity::MessageIntegrity;
+use rtc::stun::textattrs::TextAttribute;
 
 const TEST_USER: &str = "testUser";
 
@@ -617,8 +627,12 @@ async fn test_server_handle_comprehension_required_attribute() {
     let (udp_listener, addr) = udp_listener();
 
     let server = Server::new(ServerConfig {
-        auth_handler: Some(Arc::new(|_: &RequestAttributes| {
-            (String::new(), Vec::new(), false)
+        auth_handler: Some(Arc::new(|ra: &RequestAttributes| {
+            (
+                ra.username.clone(),
+                generate_auth_key(&ra.username, &ra.realm, "pass"),
+                true,
+            )
         })),
         packet_conn_configs: vec![PacketConnConfig {
             packet_conn: Some(udp_listener),
@@ -684,6 +698,43 @@ async fn test_server_handle_comprehension_required_attribute() {
         }
     );
 
+    let mut nonce = TextAttribute::new(ATTR_NONCE, String::new());
+    let key = generate_auth_key("user", "pion.ly", "pass");
+    for authenticated in [false, true] {
+        let tid = crate::webrtc::stun::message::TransactionId::new();
+        let typ = MessageType::new(METHOD_ALLOCATE, CLASS_REQUEST);
+        let unknown = RawAttribute {
+            typ: AttrType(0x7AD),
+            length: 0,
+            value: vec![0],
+        };
+        let username = TextAttribute::new(ATTR_USERNAME, "user".to_string());
+        let realm = TextAttribute::new(ATTR_REALM, "pion.ly".to_string());
+        let integrity = MessageIntegrity::new_raw_integrity_with_provider(key.clone(), crypto());
+        let mut attrs: Vec<&dyn Setter> = vec![&tid, &typ, &unknown];
+        if authenticated {
+            attrs.extend_from_slice(&[&username, &realm, &nonce, &integrity]);
+        }
+        let request = crate::webrtc::turn::internal::proto::build(&attrs).unwrap();
+        conn.send_to(&request.raw, addr).await.unwrap();
+        let mut buffer = vec![0u8; 1500];
+        let (n, _) = tokio::time::timeout(TIMEOUT, conn.recv_from(&mut buffer))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut response = Message::new();
+        response.raw = buffer[..n].to_vec();
+        response.decode().unwrap();
+        let code = error_code_of(&response);
+        if authenticated {
+            assert_eq!(Some(420), code);
+            assert!(MessageIntegrity::check(&mut response.clone(), &key, crypto()).is_ok());
+        } else {
+            assert_eq!(Some(401), code);
+            nonce = TextAttribute::get_from_as(&response, ATTR_NONCE).unwrap();
+        }
+    }
+
     assert!(server.close().is_ok());
 }
 
@@ -718,6 +769,7 @@ async fn test_stun_only() {
         .unwrap();
     assert_eq!(CLASS_ERROR_RESPONSE, resp.typ.class);
     assert_eq!(Some(400), error_code_of(&resp));
+    assert!(!resp.contains(ATTR_MESSAGE_INTEGRITY));
 
     let _ = server.close();
 }
@@ -899,6 +951,7 @@ async fn test_reservation_token_and_even_port() {
 
 struct DontFragmentConn {
     conn: Arc<dyn PacketConn>,
+    integrity: MessageIntegrity<'static>,
 }
 
 impl PacketConn for DontFragmentConn {
@@ -915,17 +968,33 @@ impl PacketConn for DontFragmentConn {
                 return Err(std::io::Error::other(err.to_string()));
             }
 
-            stun_msg.attributes.0.push(RawAttribute {
+            let has_integrity = stun_msg.contains(ATTR_MESSAGE_INTEGRITY);
+            let has_fingerprint = stun_msg.contains(ATTR_FINGERPRINT);
+            let mut attrs = Vec::with_capacity(stun_msg.attributes.0.len() + 1);
+            for attr in &stun_msg.attributes.0 {
+                if attr.typ == ATTR_MESSAGE_INTEGRITY || attr.typ == ATTR_FINGERPRINT {
+                    continue;
+                }
+
+                attrs.push(attr.clone());
+            }
+            attrs.push(RawAttribute {
                 typ: ATTR_DONT_FRAGMENT,
                 length: 0,
                 value: Vec::new(),
             });
+            stun_msg.attributes.0 = attrs;
             stun_msg.encode();
+            if has_integrity && let Err(err) = self.integrity.add_to(&mut stun_msg) {
+                return Err(std::io::Error::other(err.to_string()));
+            }
+            if has_fingerprint && let Err(err) = FINGERPRINT.add_to(&mut stun_msg) {
+                return Err(std::io::Error::other(err.to_string()));
+            }
 
             buff[..stun_msg.raw.len()].copy_from_slice(&stun_msg.raw);
-            let n = stun_msg.raw.len();
 
-            Ok((n, addr))
+            Ok((stun_msg.raw.len(), addr))
         })
     }
 
@@ -956,7 +1025,13 @@ async fn test_dont_fragment() {
         })),
         realm: "pion.ly".to_string(),
         packet_conn_configs: vec![PacketConnConfig {
-            packet_conn: Some(Arc::new(DontFragmentConn { conn: server_conn })),
+            packet_conn: Some(Arc::new(DontFragmentConn {
+                conn: server_conn,
+                integrity: MessageIntegrity::new_raw_integrity_with_provider(
+                    generate_auth_key(TEST_USER, "pion.ly", "pass"),
+                    crypto(),
+                ),
+            })),
             relay_address_generator: Some(static_generator("0.0.0.0")),
             ..Default::default()
         }],
