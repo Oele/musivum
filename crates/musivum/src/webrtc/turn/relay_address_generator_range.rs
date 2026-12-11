@@ -1,4 +1,4 @@
-// Ported from pion/turn, relay_address_generator_range.go at v5.0.13.
+// Ported from pion/turn, relay_address_generator_range.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The network is the host's (pion's `transport.Net`, which
 // can be a virtual one, is not here); the random source is `rand`'s. `Validate` takes `&self`
