@@ -5,7 +5,8 @@
 //! stream too), `w v <hex>` writes a packet into it and `x r <hex>` one into the buffer of
 //! the repair stream, `bind`, `pair` (the repair stream is declared), `d` reads what there
 //! is to read, `sr` hands it a sender report, `gp` asks for a packet of the history,
-//! `phase` asks for the NACK queue, the statistics and a reception report, and so on.
+//! `phase` asks for the NACK queue, the statistics and a reception report, `sleep` waits
+//! (a restart is declared once its rejected packets have gone on for a second), and so on.
 //! `testdata/buffer_reference_test.go`, a Go test laid over the original package at the pin,
 //! made the script (three streams: VP8, Opus, VP8 with a repair stream; in order, lost and
 //! late, out of order and twice, padding only, a restart of the publisher, sequence numbers
@@ -464,6 +465,7 @@ fn replay(ops: &str) -> String {
             "gp" => op_get_packet(name, s, number(words.next()), &mut out),
             "rtt" => s.primary.set_rtt(number(words.next())),
             "rd" => s.primary.set_stream_restart_detection(number(words.next())),
+            "sleep" => std::thread::sleep(std::time::Duration::from_millis(number(words.next()))),
             "phase" => op_phase(name, s, words.next().unwrap(), &mut out),
             "close" => {
                 let err = s.primary.close();
@@ -501,19 +503,17 @@ fn assert_same_lines(name: &str, expected: &str, actual: &str) {
 }
 
 #[test]
-#[ignore = "the pinned answers are of v1.13.11; written again by the Go test at v1.14.0 when the pin moves (restarts need 1 s of rejected packets since livekit/livekit#5220)"]
 fn the_buffer_answers_a_pinned_script_as_the_original() {
     let ops = include_str!("testdata/buffer_reference.ops");
     let expected = include_str!("testdata/buffer_reference.out");
-    assert_eq!(477, ops.lines().count());
-    assert_eq!(355, expected.lines().count());
+    assert_eq!(479, ops.lines().count());
+    assert_eq!(351, expected.lines().count());
     assert_same_lines("testdata/buffer_reference", expected, &replay(ops));
 }
 
 // With the log captured at the most verbose level every line the buffer writes is
 // formatted, the statistics in them included: the answers stay the same.
 #[test]
-#[ignore = "the pinned answers are of v1.13.11; written again by the Go test at v1.14.0 when the pin moves (restarts need 1 s of rejected packets since livekit/livekit#5220)"]
 fn the_buffer_logs_the_pinned_script_without_changing_its_answers() {
     let ops = include_str!("testdata/buffer_reference.ops");
     let expected = include_str!("testdata/buffer_reference.out");

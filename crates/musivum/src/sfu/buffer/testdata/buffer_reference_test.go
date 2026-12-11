@@ -14,6 +14,11 @@
 // phase. A sequence number leaves that queue after it was asked for five times: the test
 // sets a round trip time so long that this takes two seconds, which a run does not take.
 //
+// One operation is the clock's: "OPS sleep" waits. Since livekit/livekit#5220 the original
+// declares a restart of the publisher only once its rejected packets have gone on for a
+// second, as upstream's test of it feeds them, so the restart of a video stream waits a
+// little over a second in its middle (the queue of NACKs starts again with the restart).
+//
 // It runs inside LiveKit's package at the pin, without being put there. From the root of
 // the repository, or of a git worktree of it (`reference` is in the main checkout), with the
 // cap on memory and time that docs/porting-guide.md asks for:
@@ -40,10 +45,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pion/rtp"
 	"github.com/pion/sdp/v3"
-	"github.com/pion/transport/v4/packetio"
+	"github.com/pion/transport/v5/packetio"
 	"github.com/pion/webrtc/v4"
 
 	act "github.com/livekit/livekit-server/pkg/sfu/rtpextension/abscapturetime"
@@ -304,6 +310,11 @@ func (s *refStream) opRTT(rtt uint32) {
 func (s *refStream) opRestartDetection(enable bool) {
 	fmt.Printf("OPS rd %s %t\n", s.name, enable)
 	s.primary.SetStreamRestartDetection(enable)
+}
+
+func (s *refStream) opSleep(ms int) {
+	fmt.Printf("OPS sleep %s %d\n", s.name, ms)
+	time.Sleep(time.Duration(ms) * time.Millisecond)
 }
 
 func (s *refStream) opPhase(label string) {
@@ -671,13 +682,19 @@ func (s *refStream) run(n int, burst bool) {
 	}
 
 	// the publisher starts over: sequence numbers go on, time stamps start again far back.
-	// The Opus stream is not told to look for that and drops the packets.
+	// The Opus stream is not told to look for that and drops the packets. A run of rejected
+	// packets is a restart once it has lasted a second (livekit/livekit#5220): as upstream's
+	// test of it spreads the run over more than that, the run here waits a little longer than
+	// a second after its sixth packet, and the restart comes with the seventh.
 	if s.kind != "opus" {
 		s.opRestartDetection(true)
 	}
 	s.ts -= 50_000_000
 	before := s.lastESN
 	for i := 0; i < 12; i++ {
+		if i == 6 && s.kind != "opus" {
+			s.opSleep(1100)
+		}
 		s.write(s.media())
 	}
 	s.opGetPacket(before)

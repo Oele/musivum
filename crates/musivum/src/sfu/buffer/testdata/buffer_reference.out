@@ -92,28 +92,26 @@ v gp esn=65199 err
 v gp esn=64829 err
 v gp esn=65530 err
 v restart
-v ep esn=65535 ets=4244964760 sn=65535 ts=4244964760 m=false pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=32 ph=255dda272f8b94cf rawlen=44 rh=b0ee7c8c00170ca5 ext1=- vp8=21,8,2,2,6,false act=false
-v ep esn=65536 ets=4244964760 sn=0 ts=4244964760 m=false pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=55 ph=a6b4c04fd59bcac0 rawlen=67 rh=6c2e40c3cbb6a798 ext1=- vp8=21,8,2,2,6,false act=false
-v ep esn=65537 ets=4244964760 sn=1 ts=4244964760 m=true pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=52 ph=720baa4f1dc30732 rawlen=64 rh=e0c013cd02380dd1 ext1=- vp8=21,8,2,2,6,false act=false
-v ep esn=65538 ets=4244967760 sn=2 ts=4244967760 m=false pt=96 s=-1 t=1 kf=false ooo=false buf=false plen=57 ph=ab549a3ce64667cc rawlen=69 rh=5b72554bb1d5848a ext1=- vp8=22,8,1,2,6,false act=false
-v ep esn=65539 ets=4244967760 sn=3 ts=4244967760 m=true pt=96 s=-1 t=1 kf=false ooo=false buf=false plen=40 ph=c74d971e02786259 rawlen=52 rh=3ee749ab60a9cccc ext1=- vp8=22,8,1,2,6,false act=false
-v ep esn=65540 ets=4244970760 sn=4 ts=4244970760 m=false pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=25 ph=b41db47f3c64182d rawlen=37 rh=247fd07597153931 ext1=- vp8=23,8,2,2,6,false act=false
-v ep esn=65541 ets=4244970760 sn=5 ts=4244970760 m=true pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=34 ph=2f928828add26c78 rawlen=46 rh=2349a7296c8fc5cf ext1=- vp8=23,8,2,2,6,false act=false
-v ep esn=65542 ets=4244973760 sn=6 ts=4244973760 m=true pt=96 s=-1 t=0 kf=false ooo=false buf=false plen=22 ph=58a5e214d5025344 rawlen=34 rh=7aa6c2aebe43365b ext1=- vp8=24,9,0,2,6,false act=false
+v ep esn=1 ets=4244964760 sn=1 ts=4244964760 m=true pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=52 ph=720baa4f1dc30732 rawlen=64 rh=e0c013cd02380dd1 ext1=- vp8=21,8,2,2,6,false act=false
+v ep esn=2 ets=4244967760 sn=2 ts=4244967760 m=false pt=96 s=-1 t=1 kf=false ooo=false buf=false plen=57 ph=ab549a3ce64667cc rawlen=69 rh=5b72554bb1d5848a ext1=- vp8=22,8,1,2,6,false act=false
+v ep esn=3 ets=4244967760 sn=3 ts=4244967760 m=true pt=96 s=-1 t=1 kf=false ooo=false buf=false plen=40 ph=c74d971e02786259 rawlen=52 rh=3ee749ab60a9cccc ext1=- vp8=22,8,1,2,6,false act=false
+v ep esn=4 ets=4244970760 sn=4 ts=4244970760 m=false pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=25 ph=b41db47f3c64182d rawlen=37 rh=247fd07597153931 ext1=- vp8=23,8,2,2,6,false act=false
+v ep esn=5 ets=4244970760 sn=5 ts=4244970760 m=true pt=96 s=-1 t=2 kf=false ooo=false buf=false plen=34 ph=2f928828add26c78 rawlen=46 rh=2349a7296c8fc5cf ext1=- vp8=23,8,2,2,6,false act=false
+v ep esn=6 ets=4244973760 sn=6 ts=4244973760 m=true pt=96 s=-1 t=0 kf=false ooo=false buf=false plen=22 ph=58a5e214d5025344 rawlen=34 rh=7aa6c2aebe43365b ext1=- vp8=24,9,0,2,6,false act=false
 v gp esn=65529 err
 v sr rtp=4244973760 rtpext=4244973760 ntp=16788979080465121280 at=1700000005640000000 adj=1700000005640000000 pkts=400 octets=400000
 v phase restarted nackq=[]
-v stats packets=8 bytes=413 hdr=96 lost=0 loss=0.0000 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 ooo=0 frames=4 kf=0 fec=0 gaps=[]
-v delta packets=8 bytes=413 hdr=96 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 lost=0 missing=0 ooo=0 frames=4 layers=1 same=true
-v rr ssrc=4097 frac=0 total=0 last=65543 lsr=1871026326
-v gp esn=65542 n=34 h=7aa6c2aebe43365b
-v gp esn=65541 n=46 h=2349a7296c8fc5cf
-v gp esn=65540 n=37 h=247fd07597153931
-v gp esn=65535 n=44 h=b0ee7c8c00170ca5
-v gp esn=65502 err
-v gp esn=65212 err
-v gp esn=64842 err
-v gp esn=65543 err
+v stats packets=6 bytes=302 hdr=72 lost=0 loss=0.0000 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 ooo=0 frames=4 kf=0 fec=0 gaps=[]
+v delta packets=6 bytes=302 hdr=72 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 lost=0 missing=0 ooo=0 frames=4 layers=1 same=true
+v rr ssrc=4097 frac=0 total=0 last=7 lsr=1871026326
+v gp esn=6 n=34 h=7aa6c2aebe43365b
+v gp esn=5 n=46 h=2349a7296c8fc5cf
+v gp esn=4 n=37 h=247fd07597153931
+v gp esn=18446744073709551615 err
+v gp esn=18446744073709551582 err
+v gp esn=18446744073709551292 err
+v gp esn=18446744073709550922 err
+v gp esn=7 err
 v w err=other
 v close err=false
 v w err=eof
@@ -326,8 +324,6 @@ r gp esn=65229 err
 r gp esn=64859 err
 r gp esn=65560 err
 r restart
-r ep esn=28 ets=4245524296 sn=28 ts=4245524296 m=false pt=96 s=-1 t=0 kf=true ooo=false buf=false plen=29 ph=0eeca9730388cd61 rawlen=41 rh=c2a3204ac9a948b1 ext1=- vp8=19,7,0,2,6,true act=false
-r ep esn=29 ets=4245524296 sn=29 ts=4245524296 m=false pt=96 s=-1 t=0 kf=false ooo=false buf=false plen=24 ph=bc8467e548bf48ac rawlen=36 rh=46f355b7a474e39f ext1=- vp8=19,7,0,2,6,false act=false
 r ep esn=30 ets=4245524296 sn=30 ts=4245524296 m=true pt=96 s=-1 t=0 kf=false ooo=false buf=false plen=35 ph=047e184d40b2d923 rawlen=47 rh=8b66a900e71e6491 ext1=- vp8=19,7,0,2,6,false act=false
 r ep esn=31 ets=4245527296 sn=31 ts=4245527296 m=false pt=96 s=-1 t=0 kf=false ooo=false buf=false plen=1106 ph=ae9d7ac2108a559a rawlen=1118 rh=4877b54e072785eb ext1=- vp8=20,8,0,2,6,false act=false
 r ep esn=32 ets=4245527296 sn=32 ts=4245527296 m=true pt=96 s=-1 t=0 kf=false ooo=false buf=false plen=25 ph=098c9b323d26291e rawlen=37 rh=d255842625de4566 ext1=- vp8=20,8,0,2,6,false act=false
@@ -337,13 +333,13 @@ r ep esn=35 ets=4245530296 sn=35 ts=4245530296 m=true pt=96 s=-1 t=2 kf=false oo
 r gp esn=65559 err
 r sr rtp=4245530296 rtpext=4245530296 ntp=16788979083096088576 at=1700000006224000000 adj=1700000006224000000 pkts=400 octets=400000
 r phase restarted nackq=[]
-r stats packets=8 bytes=1399 hdr=96 lost=0 loss=0.0000 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 ooo=0 frames=3 kf=1 fec=0 gaps=[]
-r delta packets=8 bytes=1399 hdr=96 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 lost=0 missing=0 ooo=0 frames=3 layers=1 same=true
+r stats packets=6 bytes=1322 hdr=72 lost=0 loss=0.0000 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 ooo=0 frames=3 kf=0 fec=0 gaps=[]
+r delta packets=6 bytes=1322 hdr=72 dup=0 dupbytes=0 duphdr=0 pad=0 padbytes=0 padhdr=0 lost=0 missing=0 ooo=0 frames=3 layers=1 same=true
 r rr ssrc=4099 frac=0 total=0 last=36 lsr=1871066471
 r gp esn=35 n=58 h=97637a89d06cb5ff
 r gp esn=34 n=29 h=3603f4df49b22582
 r gp esn=33 n=33 h=51b4457e457ac1f4
-r gp esn=28 n=41 h=c2a3204ac9a948b1
+r gp esn=28 err
 r gp esn=18446744073709551611 err
 r gp esn=18446744073709551321 err
 r gp esn=18446744073709550951 err
