@@ -370,7 +370,8 @@ mod tests {
     // estimator switched on, are what the original gives: a Go test laid over `pkg/rtc` at
     // v1.13.11 (`go test -overlay`) printed them from `NewWebRTCConfig`, and what
     // `UpdatePublisherConfig`, `UpdateSubscriberConfig` and the packet buffer sizes give
-    // with them. v1.14.0 changes none of them (but for downstream FlexFEC, not taken).
+    // with them. v1.14.0 changes none of them, but for the FlexFEC of the subscriber's
+    // direction, which is off by default (transport_fec_test.rs tests it).
     #[test]
     fn the_tables_of_both_directions_are_those_of_the_original() {
         // the default configuration: the receiver-side estimator (REMB)
