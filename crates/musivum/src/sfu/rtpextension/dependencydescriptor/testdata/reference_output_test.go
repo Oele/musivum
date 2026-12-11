@@ -2,18 +2,15 @@
 // writes and reads for a set of inputs. Its output is reference_output.txt, the expected
 // values of ../reference_test.rs, which makes the same inputs in Rust.
 //
-// It runs inside LiveKit's package at the pin, without being put there, with the change of
-// 23ebcc2d4 (livekit/livekit#5302, after the pin) to dependencydescriptorwriter.go applied to
-// a copy of that file, which the overlay puts in its place, as dependencydescriptorwriter.rs
-// has it. From the root of the repository, or of a git worktree of it (`reference` is in the
-// main checkout), with the cap on memory and time that docs/porting-guide.md asks for:
+// It runs inside LiveKit's package at the pin, without being put there. From the root of
+// the repository, or of a git worktree of it (`reference` is in the main checkout), with the
+// cap on memory and time that docs/porting-guide.md asks for:
 //
 //	d=$PWD/crates/musivum/src/sfu/rtpextension/dependencydescriptor/testdata
 //	p=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference/livekit/pkg/sfu/rtpextension/dependencydescriptor
-//	mkdir -p target && cp $p/dependencydescriptorwriter.go target/   # and apply 23ebcc2d4's change to it
-//	echo "{\"Replace\": {\"$p/reference_output_test.go\": \"$d/reference_output_test.go\", \"$p/dependencydescriptorwriter.go\": \"$PWD/target/dependencydescriptorwriter.go\"}}" > $PWD/target/reference_output_overlay.json
+//	mkdir -p target && echo "{\"Replace\": {\"$p/reference_output_test.go\": \"$d/reference_output_test.go\"}}" > $PWD/target/reference_output_overlay.json
 //	(ulimit -d 8388608; timeout 600 scripts/go-reference-test.sh -overlay $PWD/target/reference_output_overlay.json \
-//	    -run TestReferenceOutput -v ./pkg/sfu/rtpextension/dependencydescriptor) | grep '^REF ' > $d/reference_output.txt
+//	    -count=1 -run TestReferenceOutput -v ./pkg/sfu/rtpextension/dependencydescriptor) | grep '^REF ' > $d/reference_output.txt
 package dependencydescriptor
 
 import (

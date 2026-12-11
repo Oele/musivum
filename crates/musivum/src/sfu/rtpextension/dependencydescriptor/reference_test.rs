@@ -4,11 +4,6 @@
 //! a set of inputs. `testdata/reference_output_test.go` printed it, and says how it is run.
 //! The test here makes the same inputs in the same order and expects the same lines. Where
 //! the port knowingly differs (slices that are nil in Go, `nil_slices` below) it says so.
-//! dependencydescriptorwriter.rs chooses a template as LiveKit's writer does since 23ebcc2d4
-//! (livekit/livekit#5302), after the pin; the output was printed with that commit's change to
-//! the writer applied, which changes five of its lines (`template14`, `template14+mask`,
-//! `customdtis`, `hand.template4` and `hand.fdiff1`): the template is found among those of
-//! the frame's layer, where the pin's writer could take one of another layer.
 
 use std::collections::HashMap;
 use std::sync::Arc;
