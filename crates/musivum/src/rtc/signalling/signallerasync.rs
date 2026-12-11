@@ -239,6 +239,7 @@ fn signal_response_type(message: Option<&signal_response::Message>) -> &'static 
         }
         Message::StoreDataBlobResponse(_) => "*livekit.SignalResponse_StoreDataBlobResponse",
         Message::GetDataBlobResponse(_) => "*livekit.SignalResponse_GetDataBlobResponse",
+        Message::DataTrackDemandUpdate(_) => "*livekit.SignalResponse_DataTrackDemandUpdate",
     }
 }
 

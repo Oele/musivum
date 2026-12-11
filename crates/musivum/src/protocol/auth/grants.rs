@@ -562,6 +562,7 @@ impl VideoGrant {
             agent: self.agent,
             can_subscribe_metrics: self.get_can_subscribe_metrics(),
             can_manage_agent_session: self.get_can_manage_agent_session(),
+            can_receive_sensitive_data: Vec::new(),
         }
     }
 

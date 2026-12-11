@@ -596,6 +596,10 @@ impl SubscriptionManager {
             height: settings.height,
             fps: settings.fps,
             priority: settings.priority,
+            fec: settings.fec.as_ref().map(|fec| livekit::FecProtection {
+                mode: fec.mode,
+                level: fec.level,
+            }),
         };
         sub.set_settings(&settings);
     }

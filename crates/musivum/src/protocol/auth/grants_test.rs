@@ -931,6 +931,7 @@ fn permissions_of_a_video_grant() {
             agent: true,
             can_subscribe_metrics: true,
             can_manage_agent_session: true,
+            can_receive_sensitive_data: Vec::new(),
         },
         permission
     );
