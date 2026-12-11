@@ -1,8 +1,6 @@
-// Ported from LiveKit, pkg/sfu/utils/helpers_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/utils/helpers_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust; the subtests are loops over their tables. Upstream
-// added this file after v1.13.11. Has upstream's fixes after v1.13.11: 94edd5da7
-// (livekit/livekit#5135), 9ceb00633 (livekit/livekit#5182).
+// Changes: translated from Go to Rust; the subtests are loops over their tables.
 
 use super::*;
 

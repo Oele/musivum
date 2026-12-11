@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/utils/helpers.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/utils/helpers.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors are in the enum of the package (`Error`, in
 // rangemap.rs), with pion's `webrtc.ErrCodecNotFound` among them; the codec that is looked
@@ -6,8 +6,7 @@
 // `i32`, as it is in `webrtc::RtpHeaderExtensionParameter`; `strings.EqualFold` with "apt" is
 // `eq_ignore_ascii_case` (no other character folds to one of those three). `fecEnabledRegex`
 // is written out as `fec_enabled_regex_match_string`: musivum has no regular expressions. The
-// `switch` of `is_fec_enabled` is a chain of `if`s. Has upstream's fixes after v1.13.11:
-// 94edd5da7 (livekit/livekit#5135), 9ceb00633 (livekit/livekit#5182).
+// `switch` of `is_fec_enabled` is a chain of `if`s.
 
 use crate::protocol::codecs::mime;
 use crate::protocol::livekit;
