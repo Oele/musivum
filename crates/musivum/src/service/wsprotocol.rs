@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/wsprotocol.go at v1.13.11.
+// Ported from LiveKit, pkg/service/wsprotocol.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, and made asynchronous. The connection is a
 // `SignalWebSocket` (new, below), which a server implements for its WebSocket and a tokio
@@ -16,7 +16,7 @@
 // here; `SetReadDeadline` has no counterpart (only agents use it upstream: a server bounds a
 // read with a timeout around `read_request`). `NewWSSignalConnection` returns an `Arc`, which
 // the ping worker holds until the connection is closed.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335). A message over its
+// A message over its
 // decode budget is an error of its form (`ProtoDecode`, `ProtoJson`) with the budget's text.
 
 use std::future::Future;

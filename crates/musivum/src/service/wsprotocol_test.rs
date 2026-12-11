@@ -1,12 +1,11 @@
-// Ported from LiveKit, pkg/service/wsprotocol_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/wsprotocol_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The fake WebSocket client of the original, whose
 // `NextReader` returns a message, is an in-memory socket (`pair` below) that the test writes
-// the message into. The second test is upstream's after v1.13.11; its fake (`WriteSocket`)
+// the message into. The second test is upstream's (042900449, livekit/livekit#5335); its fake (`WriteSocket`)
 // does what the test sets with a write, and the write deadline it asserts is the time the
 // write takes before it fails. The tests after it are new; the JSON in them is what the
 // original writes for the same messages.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::io;
 use std::sync::Arc;
@@ -323,7 +322,7 @@ async fn test_ws_signal_connection_json_and_protobuf() {
 }
 
 // New for musivum: a request over its decode budget (a field per 8 bytes of the size limit)
-// is refused in both forms before it is decoded (upstream's after v1.13.11, 042900449,
+// is refused in both forms before it is decoded (upstream's since 042900449,
 // livekit/livekit#5335).
 #[tokio::test(flavor = "multi_thread")]
 async fn test_ws_signal_connection_decode_budget() {
@@ -480,8 +479,8 @@ async fn test_ws_signal_connection_ping_worker() {
 }
 
 // New for musivum: a ping that times out leaves the connection open and the worker pinging; a
-// ping that fails closes the connection and ends the worker (upstream's after v1.13.11,
-// 042900449, livekit/livekit#5335).
+// ping that fails closes the connection and ends the worker (upstream's since 042900449,
+// livekit/livekit#5335).
 #[tokio::test(start_paused = true)]
 async fn test_ws_signal_connection_ping_failures() {
     let socket = WriteSocket::new(Write::Pass, Write::Hang);

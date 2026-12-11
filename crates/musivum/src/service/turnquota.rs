@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/service/turnquota.go at v1.13.11.
+// Ported from LiveKit, pkg/service/turnquota.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The quota is made as an `Arc` (`new_turn_allocation_quota`)
 // and keeps a `Weak` of itself for its reclaim timers; a slot is an `Arc` (its identity is what
 // `reclaimPending` compares). `reservationTTL` can be set before the quota is used (the tests
 // do), behind a lock. `OnCreated` and `OnDeleted` take the arguments pion's event handler
-// hands them (the addresses as `Option`s, as they may be nil there). Has upstream's fixes after
-// v1.13.11: 042900449 (livekit/livekit#5335).
+// hands them (the addresses as `Option`s, as they may be nil there).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};

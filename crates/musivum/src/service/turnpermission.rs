@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/service/turnpermission.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/service/turnpermission.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The budget is made as an `Arc`, which the event
 // handler and the permission handlers share. `OnCreated` and `OnDeleted` take the addresses
 // as `Option`s, as pion's event handler hands them. A peer is an `IpAddr`, which is always
 // an address, so `Allow` has no check of `peer.To16() == nil`; its key is the address with an
 // IPv4 address in an IPv6 one written as the IPv4 address, as Go's `net.IP.String` writes it.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;

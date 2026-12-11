@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/signal_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/signal_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The bus is the process's (`routing/bus.rs`), the client
 // `routing`'s signal client, which takes no `SignalRelayConfig` (neither does the server):
@@ -8,14 +8,13 @@
 // shares; the stub's `go func()` is a task. `errors.New("start session failed")` is an error
 // of the service (`OperationFailed`): only that it is one matters.
 //
-// `TestSignalStartSessionAckOrdering`, upstream's after v1.13.11 (042900449,
-// livekit/livekit#5335), has one case here: its others need psrpc's acknowledgement of the
-// `StartSession`, which the test's bus withholds so that the server's close comes first, a
-// caller's context (cancelled or past its deadline), a failing publish or a psrpc error of the
-// peer, none of which the signal client has (it calls the server, see routing/signal.rs). Its
-// first case passes without upstream's fix: the client returns the responses of a failed
-// start, as the original does when the acknowledgement comes first.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// `TestSignalStartSessionAckOrdering` (042900449, livekit/livekit#5335) has one case here: its
+// others need psrpc's acknowledgement of the `StartSession`, which the test's bus withholds so
+// that the server's close comes first, a caller's context (cancelled or past its deadline), a
+// failing publish or a psrpc error of the peer, none of which the signal client has (it calls
+// the server, see routing/signal.rs). Its first case passes without upstream's fix: the client
+// returns the responses of a failed start, as the original does when the acknowledgement comes
+// first.
 
 use std::sync::Arc;
 use std::time::Duration;

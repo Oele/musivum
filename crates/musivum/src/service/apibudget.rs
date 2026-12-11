@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/apibudget.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/service/apibudget.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for any HTTP server, as the rest of the package. The
 // guard (`ApiDecodeGuard`) is not a middleware that reads the body itself: `checks` says
@@ -8,7 +8,6 @@
 // upstream (`musivum_server`'s `new_http_handler`); a body it cannot read is passed on with
 // that error, which Twirp reports. The methods are those of the protocol's descriptors
 // (`livekit::descriptor_pool`, Go's `protoregistry.GlobalFiles`).
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use http::request::Parts;
 use http::{HeaderValue, Method, Response};

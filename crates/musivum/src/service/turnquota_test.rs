@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/service/turnquota_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/turnquota_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. BenchmarkTURNAllocationQuota_Allow is left out.
 // TestTURNQuotaRetransmissionHandledBeforeAdmission has its server on port 39566, its client
 // (the TURN tests' `TestClient`, which sends a request again after `rto` as pion's client
 // does) on 39567, and its relays on 39545..=39559, taking turns on that range
-// (`testutils::lock_fixed_turn_ports`), in place of ephemeral ports. Has upstream's fixes after
-// v1.13.11: 042900449 (livekit/livekit#5335).
+// (`testutils::lock_fixed_turn_ports`), in place of ephemeral ports.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

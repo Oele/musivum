@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/turnrelay.go at v1.13.11.
+// Ported from LiveKit, pkg/service/turnrelay.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - pion/turn's `RelayAddressGenerator` has no `AllocateListener` and `AllocateConn` in the
@@ -13,7 +13,6 @@
 //   that Go sets on every UDP socket, and Rust's sockets (`std::net::UdpSocket`, which
 //   `webrtc::turn::net::listen_packet` binds) do not set it, so a relay socket refuses
 //   broadcasts as it is. TestNoBroadcastRelayAddressGenerator asks that of the generator.
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::collections::HashSet;
 use std::io;

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/turnrelay_test.go at v1.13.11.
+// Ported from LiveKit, pkg/service/turnrelay_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The client is the TURN tests' (`webrtc::turn::testclient`,
 // in place of pion's). The relay range of the servers the tests make is 39545..=39559 (ports
@@ -9,8 +9,7 @@
 // relay range take turns (`testutils::lock_fixed_turn_ports`), as do pion's tests of it.
 // TestNoBroadcastRelayAddressGenerator asks the port range generator itself (see
 // `turnrelay.rs`), its relay on that range and its peer on port 39565;
-// TestNoBroadcastRelayAddressGenerator_FailsClosed, of the wrapper, is not here. Has
-// upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
+// TestNoBroadcastRelayAddressGenerator_FailsClosed, of the wrapper, is not here.
 
 use std::net::SocketAddr;
 use std::time::Duration;

@@ -1,11 +1,10 @@
-// Ported from LiveKit, pkg/service/apibudget_test.go, which upstream added after v1.13.11.
+// Ported from LiveKit, pkg/service/apibudget_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `serveGuarded` gives the guard's response, or the body
 // the next handler gets. The binary body of empty dispatches is written on the wire's terms
 // (a tag and a length of zero each). The JSON is pbjson's (serde_json). A body that fails to be
 // read is the server's (see the header of apibudget.rs): that part of
 // `TestAPIDecodeGuardForwardsUncheckedRequests` is not here.
-// Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), which added the file.
 
 use http::Request;
 use musivum_protocol::Message as _;
