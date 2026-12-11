@@ -55,9 +55,9 @@
 //   proxy in front of it to rewrite the URL (`musivum_server::embed`).
 // - New: `get_rooms`, every room of the node, for a server that builds musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
-// - Not yet here, as they wait for the parts of pkg/rtc they call: `EnableDTLSPQC` of the
-//   participant's parameters (livekit/livekit#5310). `egress.AutoRoomRequest`
-//   (livekit/livekit#5294) is egress, which is not ported.
+// - Left out: `EnableDTLSPQC: true` of the participant's parameters (livekit/livekit#5310) is
+//   false here, as `rtc` cannot choose the DTLS key exchange groups (rtc/transport_impl.rs).
+//   `egress.AutoRoomRequest` (livekit/livekit#5294) is egress, which is not ported.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -676,8 +676,7 @@ impl RoomManager {
                 disable_nomination_follower: false,
                 receive_filter: None,
                 candidate_protocol: pi.candidate_protocol,
-                // set by the original at v1.14.0 (`EnableDTLSPQC: true`): zero here until the
-                // transport manager takes it
+                // `EnableDTLSPQC: true` in the original: left out, see the header
                 enable_dtls_pqc: false,
             }) {
                 Ok(participant) => participant,

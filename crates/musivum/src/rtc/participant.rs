@@ -88,12 +88,13 @@
 //   check that it is still the current timer compares a number (`disconnect_timer_seq`), as
 //   its closure cannot hold the timer; its `expire` is given the participant. The type of an
 //   unsupported data packet is logged as `%T` writes it (`data_packet_payload_type`).
-// - Not here yet, as what they call is not in the files they live in here (a comment stands at
-//   the place of each): `EnableDTLSPQC` and `DisableNominationFollower` for the transport
-//   manager (livekit/livekit#5310, #5333). `SimulateICEFallback` asks whether the node has a
-//   TCP listener where the original asks for the configuration's `TCPMuxListener`, as the
-//   transport manager does (`canUseICETCP`). The data track's name for
-//   its byte statistics (livekit/livekit#5313) is for LiveKit's observability, left out.
+// - Left out (a comment stands at the place): `EnableDTLSPQC` and `DisableNominationFollower`
+//   are not handed to the transport manager (livekit/livekit#5310, #5333), which does not carry
+//   them: `rtc` cannot choose the DTLS key exchange groups, and `rtc-ice` always follows the
+//   nomination on a full agent (transport_impl.rs). `SimulateICEFallback` asks whether the
+//   node has a TCP listener where the original asks for the configuration's `TCPMuxListener`,
+//   as the transport manager does (`canUseICETCP`). The data track's name for its byte
+//   statistics (livekit/livekit#5313) is for LiveKit's observability, left out.
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -3108,9 +3109,9 @@ impl ParticipantImpl {
             enable_data_tracks: params.enable_data_tracks,
             exclude_ipv6_local_candidates: params.exclude_ipv6_local_candidates,
             enable_warp: params.enable_warp,
-            // Not here yet: `EnableDTLSPQC` (livekit/livekit#5310) and
+            // Left out: `EnableDTLSPQC` (livekit/livekit#5310) and
             // `DisableNominationFollower` (livekit/livekit#5333), which
-            // `TransportManagerParams` (transportmanager.rs) does not have yet.
+            // `TransportManagerParams` (transportmanager.rs) does not carry.
             node: params.node.clone(),
         };
         if params.sync_streams

@@ -24,8 +24,7 @@
 //   without them where upstream holds it back until they are. Upstream the fields are local
 //   variables of `serve` that the response pump changes as well, without a lock; here they
 //   are behind one.
-// - `prometheus.RecordSessionJoinLatency` is not ported yet; the call is a comment at its
-//   place.
+// - `prometheus.RecordSessionJoinLatency` is left out; the call is a comment at its place.
 // - No context: `utils.ContextWithAttempt` has no counterpart, nor has a cancelled request
 //   (`context.Canceled`); a request that goes away drops the future, and a session started
 //   for it is closed (`CloseOnDrop`, `ServeCleanup`).
@@ -773,7 +772,7 @@ impl RtcUpgrade {
                 log.update(|f| f.join_duration = time::since(log.started_at));
                 // prometheus.RecordSessionJoinLatency(
                 //     types.ProtocolVersion(pi.Client.GetProtocol()).MetricLabel(), joinDuration):
-                // not ported yet
+                // left out
 
                 debugw!(
                     log.logger(),
