@@ -1,12 +1,11 @@
-// Ported from LiveKit, pkg/sfu/export_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/export_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The file is a module of downtrack.rs, compiled for
 // tests only, and what it adds to `DownTrack` is seen by the tests of that file (the
 // original needs it because its tests are in another package). `SetRTXBudgetForTest` is
 // not here: the budget of a down track is a field that nothing changes after `new`, so the
 // test that wants another budget makes its down track with it (`DownTrackParams.rtx_budget`),
-// which gives the same budget. Has upstream's fixes after v1.13.11: 1d0bae0f7
-// (livekit/livekit#5213).
+// which gives the same budget.
 
 use crate::go::time::Duration;
 use crate::sfu::buffer;

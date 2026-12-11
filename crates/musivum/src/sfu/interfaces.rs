@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/interfaces.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/interfaces.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The interfaces are traits, with fakes for tests where
 // the original has counterfeiter make them. `DownTrackStreamAllocatorListener` is given the
@@ -11,8 +11,7 @@
 // track spreader's two traits, which upstream is a matter of having the methods.
 // `TrackReceiver` has `Any` as a supertrait, for the places where upstream asserts the type
 // behind the interface (`r.(*sfu.WebRTCReceiver)`): an `Arc<dyn TrackReceiver>` coerces to
-// `Arc<dyn Any + Send + Sync>`, which is downcast. Has upstream's fixes after v1.13.11:
-// 1d0bae0f7 (livekit/livekit#5213).
+// `Arc<dyn Any + Send + Sync>`, which is downcast.
 
 use std::any::Any;
 use std::sync::Arc;
