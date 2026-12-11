@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/dependencydescriptorparser.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/buffer/dependencydescriptorparser.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `ExtDependencyDescriptor` holds its descriptor by value, absent where the original's
@@ -22,7 +22,6 @@
 // - The shifts by the number of a decode target go through `shl`, which gives what Go gives
 //   for a count of 32 or more (zero) and for a negative one (a panic).
 // - `String()` is `Display`.
-// - Has upstream's fixes after v1.13.11: 031e7bd61 (livekit/livekit#5192).
 
 use std::fmt;
 use std::sync::Arc;
