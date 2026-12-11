@@ -36,6 +36,12 @@
 //!
 //! [`useragent`] is written new: it stands in for the user agent parser the original uses. So
 //! is `protojson.rs`: the JSON form of the room API's messages as Go's `protojson` writes them.
+//!
+//! Not ported, with what they test (agents, egress, ingress, SIP, WHIP and the Redis store are
+//! left out): upstream's test files of LiveKit v1.14.0 agenthandler_test.go,
+//! egress_stop_test.go, export_test.go (livekit/livekit#5251, the retries of egress and
+//! ingress), ingress_retry_test.go, redisstore_ingress_test.go, redisstore_internal_test.go,
+//! sip_test.go and whipservice_test.go.
 
 mod apibudget;
 mod auth;
