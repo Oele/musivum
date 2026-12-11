@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/forwardstats_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/forwardstats_test.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `initPrometheus` has no counterpart, as musivum's
@@ -19,13 +19,13 @@ use crate::testutils;
 //
 // Not needed here: the collectors of `crate::telemetry::prometheus` are statics.
 
-// &ForwardStats{ring: make([]forwardSummary, ring_len), summaryInterval: summary_interval}:
+// &ForwardStats{ring: make([]forwardIntervalSummary, ring_len), summaryInterval: summary_interval}:
 // the stats without their worker.
 fn forward_stats(ring_len: usize, summary_interval: Duration) -> ForwardStats {
     ForwardStats {
         samples: ForwardSampleBuffer::default(),
         lock: Mutex::new(ForwardStatsInner {
-            ring: vec![ForwardSummary::default(); ring_len],
+            ring: vec![ForwardIntervalSummary::default(); ring_len],
             ring_head: 0,
             ring_len: 0,
         }),
@@ -331,7 +331,7 @@ fn test_forward_stats_flush() {
     s.flush();
 
     assert_eq!(1, s.lock.lock().ring_len);
-    let summ = s.lock.lock().ring[0];
+    let summ = s.lock.lock().ring[0].transit;
     assert_eq!(10i64, summ.count);
     assert_eq!(1000i64, summ.min_ns);
     assert_eq!(10000i64, summ.max_ns);
@@ -340,7 +340,81 @@ fn test_forward_stats_flush() {
     // a subsequent flush with no new samples appends an empty summary
     s.flush();
     assert_eq!(2, s.lock.lock().ring_len);
-    assert_eq!(0i64, s.lock.lock().ring[1].count);
+    assert_eq!(0i64, s.lock.lock().ring[1].transit.count);
+}
+
+#[test]
+fn test_forward_sample_pack() {
+    let (transit, processing) = unpack_forward_sample(pack_forward_sample(250_000, 4_096));
+    assert_eq!(250_000i64, transit);
+    assert_eq!(4_096i64, processing);
+
+    // processing per subscriber keeps 16 ns resolution
+    let (_, processing) = unpack_forward_sample(pack_forward_sample(250_000, 4_100));
+    assert_eq!(4_096i64, processing);
+
+    // no processing sample, and a zero one is a sample, not "none"
+    let (_, processing) = unpack_forward_sample(pack_forward_sample(1_000, -1));
+    assert_eq!(-1i64, processing);
+    let (_, processing) = unpack_forward_sample(pack_forward_sample(1_000, 0));
+    assert_eq!(0i64, processing);
+
+    // a long stall keeps its full transit; processing saturates and never reads as "none"
+    let (transit, processing) = unpack_forward_sample(pack_forward_sample(
+        10 * time::SECOND.nanoseconds(),
+        10 * time::SECOND.nanoseconds(),
+    ));
+    assert_eq!(10 * time::SECOND.nanoseconds(), transit);
+    assert_eq!(
+        ((FORWARD_NO_PROCESSING - 1) << FORWARD_PROCESSING_SHIFT) as i64,
+        processing
+    );
+    let (transit, _) = unpack_forward_sample(pack_forward_sample(i64::MAX, -1));
+    assert_eq!(FORWARD_MAX_TRANSIT_NS, transit);
+
+    // a negative transit (clock skew) clamps to zero
+    let (transit, _) = unpack_forward_sample(pack_forward_sample(-5, -1));
+    assert_eq!(0i64, transit);
+}
+
+#[test]
+fn test_forward_summary_mean() {
+    let (mut a, mut b) = (ForwardSummary::default(), ForwardSummary::default());
+    a.add_sample(1_000);
+    a.add_sample(3_000);
+    b.add_sample(8_000);
+    assert_eq!(2 * time::MICROSECOND, a.mean());
+    assert_eq!(4 * time::MICROSECOND, a.merge(b).mean());
+    assert_eq!(Duration::ZERO, ForwardSummary::default().mean());
+}
+
+#[test]
+fn test_saturating_ns() {
+    assert_eq!(1_000_000u32, saturating_ns(time::MILLISECOND));
+    // a 5s p90 saturates instead of wrapping to ~705ms
+    assert_eq!(u32::MAX, saturating_ns(5 * time::SECOND));
+    assert_eq!(0u32, saturating_ns(-time::SECOND));
+}
+
+#[test]
+fn test_forward_stats_processing_per_subscriber() {
+    let s = forward_stats(1, Duration::ZERO);
+
+    // dequeued 100us after arrival, fan-out to 50 subscribers done 300us after arrival
+    s.update_forwarded(0, 100_000, 300_000, 50);
+    // relay forwarding and a packet written to no one carry no processing sample
+    s.update(0, 300_000);
+    s.update_forwarded(0, 100_000, 300_000, 0);
+    s.flush();
+
+    let summ = s.lock.lock().ring[0];
+    assert_eq!(3i64, summ.transit.count);
+    assert_eq!(1i64, summ.processing_per_subscriber.count);
+    assert_eq!(4 * time::MICROSECOND, summ.processing_per_subscriber.mean());
+    assert_eq!(300 * time::MICROSECOND, s.get_stats(Duration::ZERO));
+
+    // require.NotPanics(t, s.report)
+    s.report();
 }
 
 #[test]
@@ -357,7 +431,7 @@ fn test_forward_stats_report_window() {
     let mut w = ForwardSummary::default();
     let ring_len = s.lock.lock().ring_len;
     for i in 0..ring_len {
-        w = w.merge(s.lock.lock().ring[i]);
+        w = w.merge(s.lock.lock().ring[i].transit);
     }
     assert_eq!(2i64, w.count);
     assert_eq!(1000i64, w.min_ns);

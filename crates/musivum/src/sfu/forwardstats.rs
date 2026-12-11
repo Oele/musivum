@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/forwardstats.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/forwardstats.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The two rings of a shard are allocated instead of
@@ -40,7 +40,7 @@ const FORWARD_SAMPLE_SHARD_CAP: usize = 8192;
 const FORWARD_SAMPLE_SHARD_MASK: u64 = FORWARD_SAMPLE_SHARD_CAP as u64 - 1;
 const FORWARD_SAMPLE_SHARD_SEL: u64 = FORWARD_SAMPLE_NUM_SHARDS as u64 - 1;
 
-// forwardSampleShard is a ring of transit samples with multiple producers and a
+// forwardSampleShard is a ring of packed samples with multiple producers and a
 // single consumer. A producer reserves a slot, stores the value, then publishes
 // the slot's epoch (reserved index + 1). The consumer reads a slot only once its
 // epoch marks the value committed for that index.
@@ -66,7 +66,7 @@ impl Default for ForwardSampleShard {
     }
 }
 
-// forwardSampleBuffer holds per-packet transit samples produced on the packet
+// forwardSampleBuffer holds per-packet samples produced on the packet
 // path and consumed by the background worker, which performs metric emission.
 #[derive(Default)]
 struct ForwardSampleBuffer {
@@ -77,11 +77,11 @@ struct ForwardSampleBuffer {
 impl ForwardSampleBuffer {
     // push records a sample: reserve a slot, store the value, then publish the
     // slot's epoch. The shard is selected from arrival time bits.
-    fn push(&self, arrival: i64, transit_ns: i64) {
+    fn push(&self, arrival: i64, sample: i64) {
         let sh = &self.shards[(((arrival as u64) >> 6) & FORWARD_SAMPLE_SHARD_SEL) as usize];
         let i = sh.write_idx.add(1).wrapping_sub(1);
         let slot = (i & FORWARD_SAMPLE_SHARD_MASK) as usize;
-        sh.ring[slot].store(transit_ns);
+        sh.ring[slot].store(sample);
         sh.seq[slot].store(i.wrapping_add(1));
     }
 
@@ -127,6 +127,35 @@ impl ForwardSampleBuffer {
     fn take_dropped(&self) -> u64 {
         self.dropped.swap(0)
     }
+}
+
+// A sample packs transit (high 40 bits, in ns, up to ~18 minutes) and processing per
+// subscriber written (low 24 bits, in 16 ns units, up to ~268 ms) into one slot, so the
+// second value costs no extra atomic.
+const FORWARD_PROCESSING_BITS: u32 = 24;
+const FORWARD_PROCESSING_SHIFT: u32 = 4; // 16 ns units
+const FORWARD_NO_PROCESSING: u64 = (1 << FORWARD_PROCESSING_BITS) - 1;
+const FORWARD_MAX_TRANSIT_NS: i64 = (1 << (64 - FORWARD_PROCESSING_BITS)) - 1;
+
+// packForwardSample packs a sample, a negative processingPerSubscriberNs meaning none.
+fn pack_forward_sample(transit_ns: i64, processing_per_subscriber_ns: i64) -> i64 {
+    let mut processing = FORWARD_NO_PROCESSING;
+    if processing_per_subscriber_ns >= 0 {
+        processing = ((processing_per_subscriber_ns as u64) >> FORWARD_PROCESSING_SHIFT)
+            .min(FORWARD_NO_PROCESSING - 1);
+    }
+    ((transit_ns.max(0).min(FORWARD_MAX_TRANSIT_NS) as u64) << FORWARD_PROCESSING_BITS | processing)
+        as i64
+}
+
+// unpackForwardSample returns the transit and processing per subscriber, -1 when there is none.
+fn unpack_forward_sample(sample: i64) -> (i64, i64) {
+    let transit_ns = ((sample as u64) >> FORWARD_PROCESSING_BITS) as i64;
+    let processing = (sample as u64) & FORWARD_NO_PROCESSING;
+    if processing != FORWARD_NO_PROCESSING {
+        return (transit_ns, (processing << FORWARD_PROCESSING_SHIFT) as i64);
+    }
+    (transit_ns, -1)
 }
 
 // forwardSummary is a mergeable histogram of forwarding transit over an
@@ -183,6 +212,7 @@ struct ForwardSummary {
     count: i64,
     min_ns: i64,
     max_ns: i64,
+    sum_ns: i64,
     buckets: [BucketStat; FORWARD_HIST_BUCKETS],
 }
 
@@ -192,6 +222,7 @@ impl Default for ForwardSummary {
             count: 0,
             min_ns: 0,
             max_ns: 0,
+            sum_ns: 0,
             buckets: [BucketStat::default(); FORWARD_HIST_BUCKETS],
         }
     }
@@ -222,6 +253,7 @@ impl ForwardSummary {
             self.max_ns = self.max_ns.max(transit_ns);
         }
         self.count += 1;
+        self.sum_ns = self.sum_ns.wrapping_add(transit_ns);
         self.buckets[forward_bucket(transit_ns)].add(transit_ns);
     }
 
@@ -235,6 +267,7 @@ impl ForwardSummary {
         self.count += o.count;
         self.min_ns = self.min_ns.min(o.min_ns);
         self.max_ns = self.max_ns.max(o.max_ns);
+        self.sum_ns = self.sum_ns.wrapping_add(o.sum_ns);
         for (b, ob) in self.buckets.iter_mut().zip(o.buckets) {
             b.merge_in(ob);
         }
@@ -262,6 +295,31 @@ impl ForwardSummary {
         }
         Duration(self.max_ns)
     }
+
+    fn mean(&self) -> Duration {
+        if self.count == 0 {
+            return Duration::ZERO;
+        }
+        Duration(self.sum_ns / self.count)
+    }
+}
+
+// forwardIntervalSummary holds one summary interval's transit and processing per subscriber.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ForwardIntervalSummary {
+    transit: ForwardSummary,
+    processing_per_subscriber: ForwardSummary,
+}
+
+impl ForwardIntervalSummary {
+    fn merge(self, o: ForwardIntervalSummary) -> ForwardIntervalSummary {
+        ForwardIntervalSummary {
+            transit: self.transit.merge(o.transit),
+            processing_per_subscriber: self
+                .processing_per_subscriber
+                .merge(o.processing_per_subscriber),
+        }
+    }
 }
 
 pub struct ForwardStats {
@@ -280,7 +338,7 @@ pub struct ForwardStats {
 
 // What `lock` guards.
 struct ForwardStatsInner {
-    ring: Vec<ForwardSummary>,
+    ring: Vec<ForwardIntervalSummary>,
     ring_head: usize,
     ring_len: usize,
 }
@@ -299,7 +357,7 @@ impl ForwardStats {
         let s = Arc::new(ForwardStats {
             samples: ForwardSampleBuffer::default(),
             lock: Mutex::new(ForwardStatsInner {
-                ring: vec![ForwardSummary::default(); ring_cap as usize],
+                ring: vec![ForwardIntervalSummary::default(); ring_cap as usize],
                 ring_head: 0,
                 ring_len: 0,
             }),
@@ -317,7 +375,28 @@ impl ForwardStats {
     // The sample is aggregated and emitted by the background worker.
     pub fn update(&self, arrival: i64, left: i64) -> (i64, bool) {
         let transit = left.wrapping_sub(arrival);
-        self.samples.push(arrival, transit);
+        self.samples.push(arrival, pack_forward_sample(transit, -1));
+        (transit, Duration(transit) > C_HIGH_FORWARDING_LATENCY)
+    }
+
+    // UpdateForwarded is Update for a packet the receiver dequeued and wrote writeCount
+    // times. It also records the processing (dequeue to end of fan-out) per write.
+    pub fn update_forwarded(
+        &self,
+        arrival: i64,
+        dequeued_at: i64,
+        left: i64,
+        write_count: i32,
+    ) -> (i64, bool) {
+        let transit = left.wrapping_sub(arrival);
+        let mut processing_per_subscriber = -1i64;
+        if write_count > 0 {
+            processing_per_subscriber = left.wrapping_sub(dequeued_at) / write_count as i64;
+        }
+        self.samples.push(
+            arrival,
+            pack_forward_sample(transit, processing_per_subscriber),
+        );
         (transit, Duration(transit) > C_HIGH_FORWARDING_LATENCY)
     }
 
@@ -349,13 +428,21 @@ impl ForwardStats {
     }
 
     // flush drains the buffered samples, observes each into the Prometheus
-    // histogram, and folds the interval summary into the window ring used for the
-    // latency gauge.
+    // histograms, and folds the interval summary into the window ring used for the
+    // gauges.
     fn flush(&self) {
-        let mut summ = ForwardSummary::default();
-        self.samples.drain(|transit_ns| {
+        let mut summ = ForwardIntervalSummary::default();
+        self.samples.drain(|sample| {
+            let (transit_ns, processing_per_subscriber_ns) = unpack_forward_sample(sample);
             prometheus::record_forward_latency_sample(transit_ns);
-            summ.add_sample(transit_ns);
+            summ.transit.add_sample(transit_ns);
+            if processing_per_subscriber_ns >= 0 {
+                prometheus::record_forward_processing_per_write_sample(
+                    processing_per_subscriber_ns,
+                );
+                summ.processing_per_subscriber
+                    .add_sample(processing_per_subscriber_ns);
+            }
         });
 
         let mut inner = self.lock.lock();
@@ -369,7 +456,7 @@ impl ForwardStats {
 
     // summarize merges the ring summaries covering the most recent window. A
     // window <= 0 (or >= the report window) covers the entire ring.
-    fn summarize(&self, window: Duration) -> ForwardSummary {
+    fn summarize(&self, window: Duration) -> ForwardIntervalSummary {
         let inner = self.lock.lock();
 
         let mut n = inner.ring_len;
@@ -385,7 +472,7 @@ impl ForwardStats {
         }
 
         // walk backwards from the most recent entry (ringHead-1) over n entries.
-        let mut w = ForwardSummary::default();
+        let mut w = ForwardIntervalSummary::default();
         for i in 0..n {
             // (ringHead - 1 - i + len(ring)) % len(ring), in an order that stays above zero
             let idx = (inner.ring_head + inner.ring.len() - 1 - i) % inner.ring.len();
@@ -401,11 +488,13 @@ impl ForwardStats {
     // covers the full window.
     pub fn get_stats(&self, duration: Duration) -> Duration {
         self.summarize(duration)
+            .transit
             .percentile(FORWARD_LATENCY_PERCENTILE)
     }
 
     fn report(&self) {
-        let w = self.summarize(Duration::ZERO);
+        let ws = self.summarize(Duration::ZERO);
+        let w = ws.transit;
 
         let p90 = w.percentile(FORWARD_LATENCY_PERCENTILE);
         let dropped = self.samples.take_dropped();
@@ -430,8 +519,16 @@ impl ForwardStats {
             );
         }
 
-        prometheus::record_forward_latency(p90.nanoseconds() as u32);
+        prometheus::record_forward_latency(saturating_ns(p90));
+        prometheus::record_forward_processing_per_write(saturating_ns(
+            ws.processing_per_subscriber.mean(),
+        ));
     }
+}
+
+// saturatingNs converts to uint32 nanoseconds, saturating at ~4.29s instead of wrapping.
+fn saturating_ns(d: Duration) -> u32 {
+    d.nanoseconds().max(0).min(u32::MAX as i64) as u32
 }
 
 // Go's `time.NewTicker(d)`: the first tick comes after `d`, and ticks that the receiver is
