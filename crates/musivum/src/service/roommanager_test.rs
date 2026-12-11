@@ -502,7 +502,7 @@ fn expected_join(room: &str) -> livekit::JoinResponse {
             region: "testregion".to_string(),
             ..Default::default()
         }),
-        server_version: "1.13.11".to_string(),
+        server_version: "1.14.0".to_string(),
         ice_servers: vec![livekit::IceServer {
             urls: vec![
                 "stun:global.stun.twilio.com:3478".to_string(),
@@ -516,7 +516,7 @@ fn expected_join(room: &str) -> livekit::JoinResponse {
         ping_timeout: 15,
         ping_interval: 5,
         server_info: Some(livekit::ServerInfo {
-            version: "1.13.11".to_string(),
+            version: "1.14.0".to_string(),
             // the original sent 18; v1.14.0 says 20 (rtc/types/protocol_version.rs)
             protocol: 20,
             region: "testregion".to_string(),

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/roommanager.go at v1.13.11.
+// Ported from LiveKit, pkg/service/roommanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node and without psrpc. The context parameters
 // are dropped.
@@ -55,9 +55,17 @@
 //   proxy in front of it to rewrite the URL (`musivum_server::embed`).
 // - New: `get_rooms`, every room of the node, for a server that builds musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335), but for the
-//   room's limits in `NewRoom` (with pkg/rtc) and the TURN quota principal of
-//   `iceServersForParticipant` (with the TURN server).
+// - Not yet here, as they wait for the parts of pkg/rtc they call: the room's limits in
+//   `NewRoom` (livekit/livekit#5335); `ResumeParticipant` with the ICE configuration as a
+//   function (`resumeICE`, `resumeCandidateProtocol`, livekit/livekit#5268) and the last pong
+//   time (livekit/livekit#5291), for which the resume takes the cached ICE configuration as
+//   before; `APIKey`, `CandidateProtocol` and `EnableDTLSPQC` of the participant's parameters
+//   (livekit/livekit#5088, #5267, #5310); `DisableICELite` (livekit/livekit#5143), for which the
+//   setting engine is no longer lite as before; `getSigningKeyPair` (livekit/livekit#5088), for
+//   which `refreshToken` signs with the first key as before; and
+//   `roomManagerParticipantHelper.IsMigratingOut` (livekit/livekit#5293). Nor are
+//   `prometheus.RoomIncludedStarted` and `RoomIncludedEnded` (livekit/livekit#5239, of the
+//   telemetry). `egress.AutoRoomRequest` (livekit/livekit#5294) is egress, which is not ported.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -69,7 +77,7 @@ use parking_lot::{Mutex, RwLock};
 use sha1::Sha1;
 use tokio::sync::mpsc;
 
-use super::{Error, ObjectStore, RoomAllocator, TurnAuthHandler};
+use super::{Error, ObjectStore, RoomAllocator, TurnAuthHandler, check_connect_limits};
 use crate::clientconfiguration::{
     ClientConfigurationManager, STATIC_CONFIGURATIONS, StaticClientConfigurationManager,
 };
@@ -94,7 +102,7 @@ const TOKEN_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const TOKEN_DEFAULT_TTL: Duration = Duration::from_secs(10 * 60);
 
 // `version.Version` of the server the original is built as
-const VERSION: &str = "1.13.11";
+const VERSION: &str = "1.14.0";
 // `agent.CurrentProtocol` (pkg/agent is not ported)
 const AGENT_CURRENT_PROTOCOL: i32 = 1;
 
@@ -337,12 +345,18 @@ impl RoomManager {
         if !pi.identity.is_empty()
             && let Some(grants) = &pi.grants
         {
-            if !self.config.limit.check_metadata_size(&grants.metadata) {
-                return Err(Error::MetadataExceedsLimits);
-            }
-            if !self.config.limit.check_attributes_size(&grants.attributes) {
-                return Err(Error::AttributeExceedsLimits);
-            }
+            check_connect_limits(
+                &logger::get_logger(),
+                &self.config.limit,
+                pi.identity.as_str(),
+                &livekit::RoomName::from(
+                    pi.create_room
+                        .as_ref()
+                        .map(|c| c.name.as_str())
+                        .unwrap_or_default(),
+                ),
+                grants,
+            )?;
         }
 
         let create_room = pi.create_room.as_ref();
@@ -422,7 +436,13 @@ impl RoomManager {
                     "participantInit" => pi,
                     "numParticipants" => room.get_participant_count(),
                 );
-                let ice_config = self.get_ice_config(&room.name(), &participant);
+                // not yet `resumeICE` (see the header): the cached ICE configuration, which
+                // the client's preference of UDP leaves as it is
+                let ice_config = self.get_ice_config(
+                    &room.name(),
+                    &participant,
+                    livekit::CandidateProtocol::Udp,
+                );
                 if let Err(err) = room.resume_participant(
                     participant.clone(),
                     Some(request_source.clone()),
@@ -685,7 +705,7 @@ impl RoomManager {
                     return Err(err.into());
                 }
             };
-        let ice_config = self.set_ice_config(&room.name(), &participant);
+        let ice_config = self.set_ice_config(&room.name(), &participant, pi.candidate_protocol);
 
         // join room
         let mut opts = rtc::ParticipantOptions {
@@ -1123,7 +1143,7 @@ impl RoomManager {
     ) -> Result<livekit::ParticipantInfo, Error> {
         let (_, participant) = self.room_and_participant_for_req(req)?;
 
-        participant.update_metadata(
+        if let Err(err) = participant.update_metadata(
             &livekit::UpdateParticipantMetadata {
                 name: req.name.clone(),
                 metadata: req.metadata.clone(),
@@ -1131,7 +1151,19 @@ impl RoomManager {
                 ..Default::default()
             },
             true,
-        )?;
+        ) {
+            if matches!(
+                err,
+                rtc::Error::Signalling(rtc::signalling::Error::AttributesExceedsLimits)
+            ) {
+                // the request passed the patch check, but the merged attributes exceed a limit
+                return Err(Error::Psrpc(routing::PsrpcError::new(
+                    routing::PsrpcErrorCode::InvalidArgument,
+                    err.to_string(),
+                )));
+            }
+            return Err(err.into());
+        }
 
         if let Some(permission) = &req.permission {
             debugw!(
@@ -1141,6 +1173,14 @@ impl RoomManager {
             );
 
             participant.set_permission(Some(permission));
+
+            // the API revokes older tokens on every permission update, but the participant
+            // only refreshes its token when the permission actually changed
+            if self.config.token_revocation.enabled
+                && let Err(err) = self.refresh_token(&participant)
+            {
+                errorw!(participant.get_logger(), "could not refresh token", err);
+            }
         }
 
         Ok(participant.to_proto())
@@ -1289,7 +1329,7 @@ impl RoomManager {
         let mut ice_servers = Vec::new();
         let rtc_conf = &self.config.rtc;
 
-        if tls_only && self.config.turn.tls_port == 0 {
+        if tls_only && !self.config.is_turns_enabled() {
             warnw!(
                 logger::get_logger(),
                 "tls only enabled but no turn tls config",
@@ -1360,6 +1400,9 @@ impl RoomManager {
         if !rtc_conf.turn_servers.is_empty() {
             has_stun = true;
             for s in &self.config.rtc.turn_servers {
+                if tls_only && s.protocol != "tls" {
+                    continue;
+                }
                 let mut scheme = "turn";
                 let mut transport = "tcp";
                 match s.protocol.as_str() {
@@ -1458,22 +1501,59 @@ impl RoomManager {
         &self,
         room_name: &livekit::RoomName,
         participant: &Arc<dyn types::LocalParticipant>,
+        client_preference: livekit::CandidateProtocol,
     ) -> livekit::IceConfig {
-        let ice_config = self.get_ice_config(room_name, participant);
+        let ice_config = self.get_ice_config(room_name, participant, client_preference);
         participant.set_ice_config(Some(&ice_config));
         ice_config
     }
 
+    // Not yet here: `resumeICE` (see the header).
+
+    // getIceConfig returns the stronger of the learned fallback and the client preference (NONE < TCP < TLS).
     fn get_ice_config(
         &self,
         room_name: &livekit::RoomName,
         participant: &Arc<dyn types::LocalParticipant>,
+        client_preference: livekit::CandidateProtocol,
     ) -> livekit::IceConfig {
-        self.ice_config_cache.get(&IceConfigCacheKey {
+        let ice_config = self.ice_config_cache.get(&IceConfigCacheKey {
             room_name: room_name.clone(),
             participant_identity: participant.identity(),
-        })
+        });
+
+        // CandidateProtocol and ICECandidateType share values (UDP/NONE, TCP, TLS)
+        let preferred = self.supported_candidate_protocol(client_preference) as i32;
+        if preferred <= ice_config.preference_subscriber {
+            return ice_config;
+        }
+        livekit::IceConfig {
+            preference_subscriber: preferred,
+            preference_publisher: preferred,
+        }
     }
+
+    // supportedCandidateProtocol lowers a preference to a transport the server offers, as TCP mode drops UDP candidates.
+    fn supported_candidate_protocol(
+        &self,
+        cp: livekit::CandidateProtocol,
+    ) -> livekit::CandidateProtocol {
+        let tcp_enabled = self.config.rtc.rtc_config.tcp_port != 0;
+        match () {
+            _ if cp == livekit::CandidateProtocol::Tls && self.config.is_turns_enabled() => {
+                livekit::CandidateProtocol::Tls
+            }
+            _ if (cp == livekit::CandidateProtocol::Tcp
+                || cp == livekit::CandidateProtocol::Tls)
+                && tcp_enabled =>
+            {
+                livekit::CandidateProtocol::Tcp
+            }
+            _ => livekit::CandidateProtocol::Udp,
+        }
+    }
+
+    // Not yet here: `getSigningKeyPair` (see the header).
 
     // Go ranges over the map and returns its first pair, which is any of them; so does this.
     fn get_first_key_pair(&self) -> Result<(String, String), Error> {
@@ -1821,3 +1901,7 @@ impl types::LocalParticipantHelper for RoomManagerParticipantHelper {
 #[cfg(test)]
 #[path = "roommanager_test.rs"]
 mod roommanager_test;
+
+#[cfg(test)]
+#[path = "roommanager_token_test.rs"]
+mod roommanager_token_test;
