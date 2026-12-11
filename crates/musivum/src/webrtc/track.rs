@@ -1,7 +1,7 @@
-// Ported from pion/webrtc (as LiveKit builds it: livekit/webrtc-pion v4.2.18-warp.7),
+// Ported from pion/webrtc (as LiveKit builds it: livekit/webrtc-pion v4.2.25-warp.5),
 // track_local.go, track_remote.go, rtpsender.go, rtpreceiver.go, rtptransceiver.go,
 // rtpsendparameters.go, rtpencodingparameters.go and errors.go; `StreamInfo` is from
-// pion/interceptor, streaminfo.go at v0.1.49 (its `RTPHeaderExtension` is in
+// pion/interceptor, streaminfo.go at v0.1.51 (its `RTPHeaderExtension` is in
 // `webrtc::interceptor`).
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. Only the declarations are here, and of them only what
@@ -14,6 +14,9 @@
 // `.SSRCForwardErrorCorrection`, `StreamInfo.ID` and `.Attributes`. Of the errors only those
 // that LiveKit's code names are here (one of them, `ErrStreamClosed`, is pion/sctp's, from
 // stream.go at v1.12.0), and `Other` for what the library underneath says.
+// RFC 9335 header encryption (Cryptex), new in v4.2.25-warp.5 (`RTPTransceiver.
+// RTPHeaderEncryptionNegotiated`, its errors, and rtpheaderencryptionpolicy.go with its
+// test), is not here: LiveKit neither sets the policy nor asks the transceiver.
 // `PacketSink` is new: it stands where pion has its buffer factory, and is told what pion
 // tells its interceptors about streams. `TrackLocal::bindable_codecs` is new too: it stands
 // for LiveKit's assertion of a local track to `interface{ BindableCodecs() ... }` in
@@ -170,7 +173,7 @@ pub trait TrackRemote: Any + Send + Sync {
     /// RtxSSRC returns the RTX SSRC for a track, or 0 if track does not have a separate RTX stream.
     fn rtx_ssrc(&self) -> Ssrc;
 
-    /// StreamID is the group this track belongs too. This must be unique.
+    /// StreamID is the group this track belongs to. This must be unique.
     fn stream_id(&self) -> String;
 
     /// Kind gets the Kind of the track.
