@@ -1,11 +1,10 @@
 // Ported from LiveKit,
 // pkg/sfu/rtpextension/dependencydescriptor/dependencydescriptorextension_benchmark_test.go
-// at v1.13.11.
+// at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The two benchmarks are left out.
 // `TestDependencyDescriptorMarshalAllocs` is not ported, see at its place. `hex_decode_string`
-// stands in for Go's `hex.DecodeString`. Has upstream's fixes after v1.13.11: 23ebcc2d4
-// (livekit/livekit#5302).
+// stands in for Go's `hex.DecodeString`.
 
 use std::sync::Arc;
 

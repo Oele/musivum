@@ -1,5 +1,5 @@
 // Ported from LiveKit, pkg/sfu/rtpextension/dependencydescriptor/dependencydescriptorwriter.go
-// at v1.13.11.
+// at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The writer borrows the descriptor, the structure and the buffer. `with_buf` takes the
@@ -10,8 +10,6 @@
 // - `calculate_match`: a `Vec` is never nil. Frame diffs are always taken as given; decode
 //   target indications that are empty are taken as not given. See there.
 // - The errors are variants of the package's `Error`.
-// - Has upstream's fixes after v1.13.11: 9a2693259 (livekit/livekit#5114), 23ebcc2d4
-// (livekit/livekit#5302).
 
 use super::{
     BitStreamWriter, DependencyDescriptor, Error, FrameDependencyStructure,
