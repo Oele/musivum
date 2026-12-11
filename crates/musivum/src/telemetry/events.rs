@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/telemetry/events.go at v1.13.11.
+// Ported from LiveKit, pkg/telemetry/events.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `context.Context` of every method is dropped. The
 // methods are those of `TelemetryServiceImpl` (`telemetryService` upstream), which its
@@ -192,14 +192,6 @@ impl TelemetryServiceImpl {
         let (room, participant, node_id) = (room.clone(), participant.clone(), node_id.clone());
         self.enqueue(move |t| {
             // create a worker if needed.
-            //
-            // Signalling channel stats collector and media channel stats collector could both call
-            // ParticipantJoined and ParticipantLeft.
-            //
-            // On a resume, the signalling channel collector would call `ParticipantLeft` which would close
-            // the corresponding participant's stats worker.
-            //
-            // So, on a successful resume, create the worker if needed.
             let (_, found) = t.get_or_create_worker(
                 &livekit::RoomId::from(&room.sid),
                 &livekit::RoomName::from(&room.name),

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/telemetry/telemetryservice.go at v1.13.11.
+// Ported from LiveKit, pkg/telemetry/telemetryservice.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `context.Context` that is the first parameter of
 // the event methods is dropped from every method: musivum carries no tracing context
@@ -21,11 +21,14 @@
 // `Weak` of the service and ends with it (upstream it runs for ever). The list of workers is
 // linked through each worker's `next`, which has a lock of its own; the reaped workers are
 // unlinked as they are taken off the map. `new_inner` makes the service without starting its
-// queue or its ticker, for the test that upstream gives a bare struct. The tests at the end
+// queue or its ticker, for the test that upstream gives a bare struct. The goroutine of
+// `Stop` is a thread and its channels are `mpsc` channels; a barrier that a stopped queue
+// drops (a second `Stop`) ends that thread and the warning comes at once, where upstream's
+// goroutine blocks for ever and the warning comes after `stopTimeout`. The tests at the end
 // are new: the original has none of the interface.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Weak, mpsc};
 
 use parking_lot::{Mutex, RwLock};
 
@@ -222,6 +225,8 @@ pub trait TelemetryService: AnalyticsService {
     // AnalyticsService: the supertrait
     fn notify_egress_event(&self, event: &str, info: &livekit::EgressInfo);
     fn flush_stats(&self);
+    // Stop sends the events already queued, waiting up to stopTimeout
+    fn stop(&self);
 }
 
 // -----------------------------
@@ -415,6 +420,7 @@ impl TelemetryService for NullTelemetryService {
     fn webhook(&self, _webhook_info: &livekit::WebhookInfo) {}
     fn notify_egress_event(&self, _event: &str, _info: &livekit::EgressInfo) {}
     fn flush_stats(&self) {}
+    fn stop(&self) {}
 }
 
 // -----------------------------
@@ -423,6 +429,8 @@ const WORKER_CLEANUP_WAIT: Duration = Duration(3 * MINUTE.0);
 const JOBS_QUEUE_MIN_SIZE: usize = 2048;
 
 const TELEMETRY_STATS_UPDATE_INTERVAL: Duration = Duration(30 * SECOND.0);
+
+const STOP_TIMEOUT: Duration = Duration(5 * SECOND.0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct StatsWorkerKey {
@@ -563,6 +571,40 @@ impl TelemetryServiceImpl {
                 return;
             };
             t.flush_stats();
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        let Some(t) = self.weak_self.upgrade() else {
+            return;
+        };
+        let (done_tx, done) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            // run the events already queued, which queues their webhooks
+            let (flushed_tx, flushed) = mpsc::channel::<()>();
+            t.jobs_queue.enqueue(move || {
+                let _ = flushed_tx.send(());
+            });
+            if flushed.recv().is_err() {
+                // the queue was stopped and dropped the barrier: see the header
+                return;
+            }
+
+            // sending those webhooks queues their analytics events through the processed hook,
+            // so stop the jobs queue only after the notifier has drained
+            if let Some(notifier) = &t.notifier {
+                notifier.stop(false);
+            }
+            t.jobs_queue.stop().wait();
+            let _ = done_tx.send(());
+        });
+
+        if done.recv_timeout(STOP_TIMEOUT.to_std()).is_err() {
+            warnw!(
+                logger::get_logger(),
+                "timed out sending queued events on stop",
+                nil
+            );
         }
     }
 
@@ -1037,6 +1079,9 @@ impl TelemetryService for TelemetryServiceImpl {
     }
     fn flush_stats(&self) {
         TelemetryServiceImpl::flush_stats(self);
+    }
+    fn stop(&self) {
+        TelemetryServiceImpl::stop(self);
     }
 }
 

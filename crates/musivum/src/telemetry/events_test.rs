@@ -1,15 +1,20 @@
-// Ported from LiveKit, pkg/telemetry/events_test.go at v1.13.11.
+// Ported from LiveKit, pkg/telemetry/events_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The fixture is that of `stats_test.rs`, as upstream's
 // tests of the package share it; the fake's arguments are the event alone (no context). A
-// guard is an `Arc` the service is handed. The sleeps are the runtime's.
+// guard is an `Arc` the service is handed. The sleeps are the runtime's. The hook that
+// `drainingNotifier` keeps is behind a lock (its methods take `&self`), and the service's
+// `Webhook` is registered as a closure that holds the service weakly.
 
 use std::sync::Arc;
 
+use parking_lot::Mutex;
+
 use crate::go::time::{self, MILLISECOND};
 use crate::protocol::livekit;
-use crate::telemetry::ReferenceGuard;
+use crate::protocol::webhook::{self, FilterParams, NotifyOption, ProcessedHook, QueuedNotifier};
 use crate::telemetry::stats::stats_test::create_fixture;
+use crate::telemetry::{FakeAnalyticsService, ReferenceGuard, new_telemetry_service};
 use crate::testutils::eventually_async;
 
 fn client_info() -> livekit::ClientInfo {
@@ -357,6 +362,60 @@ async fn test_on_room_ended_reason_is_sent() {
         livekit::RoomEndReason::RoomEndApiDelete,
         event.room_end_reason()
     );
+}
+
+// drainingNotifier sends the queued webhook on Stop(false) and reports it to the processed hook
+#[derive(Default)]
+struct DrainingNotifier {
+    hook: Mutex<Option<ProcessedHook>>,
+}
+
+impl QueuedNotifier for DrainingNotifier {
+    fn register_processed_hook(&self, f: ProcessedHook) {
+        *self.hook.lock() = Some(f);
+    }
+    fn set_keys(&self, _api_key: &str, _api_secret: &str) {}
+    fn set_filter(&self, _params: FilterParams) {}
+    fn queue_notify(
+        &self,
+        _event: &livekit::WebhookEvent,
+        _opts: &[NotifyOption],
+    ) -> Result<(), webhook::Error> {
+        Ok(())
+    }
+    fn stop(&self, force: bool) {
+        if !force {
+            let hook = self
+                .hook
+                .lock()
+                .clone()
+                .expect("a processed hook is registered");
+            hook(&livekit::WebhookInfo {
+                event: "room_finished".to_string(),
+                ..Default::default()
+            });
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_stop_sends_webhook_events_of_drained_webhooks() {
+    let analytics = Arc::new(FakeAnalyticsService::default());
+    let notifier = Arc::new(DrainingNotifier::default());
+    let sut = new_telemetry_service(Some(notifier.clone()), analytics.clone());
+    let weak = Arc::downgrade(&sut);
+    notifier.register_processed_hook(Arc::new(move |whi| {
+        if let Some(sut) = weak.upgrade() {
+            sut.webhook(whi);
+        }
+    }));
+
+    sut.stop();
+
+    assert_eq!(1, analytics.send_event_call_count());
+    let event = analytics.send_event_args_for_call(0);
+    assert_eq!(livekit::AnalyticsEventType::Webhook, event.r#type());
+    assert_eq!("room_finished", event.webhook.unwrap().event);
 }
 
 // The room, participant and track of the next test, the same as `MusivumWebhookRoom` of
