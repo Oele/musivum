@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/sequencer.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/sequencer.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; what the embedded `sync.Mutex` guards is in an inner
 // struct (`size`, `startTime` and the logger do not change after construction and stay
@@ -7,7 +7,6 @@
 // part of it they work on; `newSequencer` gives `None` where the original returns nil, and
 // `lookupExtPacketMeta` likewise; `MarshalLogObject` is `Debug`; a nil slice is an empty one;
 // the embedded `packetMeta` is the field `packet_meta`; sizes and slots are unsigned.
-// Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213).
 
 use std::fmt;
 
@@ -71,6 +70,7 @@ impl fmt::Debug for PacketMeta {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut e = f.debug_struct("PacketMeta");
         e.field("sourceSeqNo", &self.source_seq_no);
+        e.field("sourceStreamGeneration", &self.source_stream_generation);
         e.field("targetSeqNo", &self.target_seq_no);
         e.field("layer", &self.layer);
         e.field("nacked", &self.nacked);
