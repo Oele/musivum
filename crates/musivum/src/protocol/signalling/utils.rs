@@ -1,8 +1,11 @@
-// Ported from LiveKit's protocol, signalling/utils.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, signalling/utils.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the descriptions, the candidate and the ICE servers
 // are the types of `crate::webrtc::peerconnection`; a message that may be nil is an
-// `Option`, a map that is nil an empty one; the type of a description is written as pion
+// `Option`, a map that is nil an empty one; `from_proto_session_description` takes a
+// description that is there (every caller has one), and a caller that has none gives it the
+// zero description, which is what the original's getters make of nil; the type of a
+// description is written as pion
 // writes it (`sdp_type_string`: the WebRTC library has another word for one that is not
 // set); the JSON of a candidate is written and read as Go's `encoding/json` does it for
 // pion's `ICECandidateInit` (`marshal_candidate_init`, `unmarshal_candidate_init`), and what
@@ -38,6 +41,7 @@ pub fn to_proto_session_description(
 pub fn from_proto_session_description(
     sd: &livekit::SessionDescription,
 ) -> (SessionDescription, u32, HashMap<String, String>) {
+    // getters make a nil description (an omitted optional field) convert to the zero value
     let sd_type = if sd.r#type == sdp_type_string(SdpType::Offer) {
         SdpType::Offer
     } else if sd.r#type == sdp_type_string(SdpType::Answer) {
@@ -196,3 +200,7 @@ fn unmarshal_candidate_init(data: &str) -> Result<IceCandidateInit, serde_json::
 #[cfg(test)]
 #[path = "reference_test.rs"]
 mod reference_test;
+
+#[cfg(test)]
+#[path = "utils_test.rs"]
+mod utils_test;
