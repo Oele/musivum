@@ -1,17 +1,19 @@
-// Ported from LiveKit's protocol, utils/timeoutqueue.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, utils/timeoutqueue.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. An item is an `Arc`, which
-// the queue and its owner share. Its time, its links and whether it was removed, which the
+// the queue and its owner share. Its time, its sequence number, its links and whether it was
+// removed, which the
 // queue's lock guards upstream, are under a lock of the item's own that is only taken with the
 // queue's held; the links are `Arc`s both ways, which `remove` takes apart, and a queue that
 // is dropped takes apart what is left in it (new). `Reset`, `Remove` and the iterator take an
-// item's `Arc`, the iterator gives one.
+// item's `Arc`, the iterator gives one. `Oldest` gives an `Option` where the original gives a
+// time and whether there is one.
 
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::go::time::{self, Duration};
+use crate::go::time::{self, Duration, Time};
 
 pub struct TimeoutQueueItem<T> {
     pub value: T,
@@ -20,6 +22,7 @@ pub struct TimeoutQueueItem<T> {
 
 struct TimeoutQueueItemLinks<T> {
     time: i64,
+    seq: u64,
     next: Option<Arc<TimeoutQueueItem<T>>>,
     prev: Option<Arc<TimeoutQueueItem<T>>>,
     removed: bool,
@@ -32,6 +35,7 @@ impl<T> TimeoutQueueItem<T> {
             value,
             links: Mutex::new(TimeoutQueueItemLinks {
                 time: 0,
+                seq: 0,
                 next: None,
                 prev: None,
                 removed: false,
@@ -47,6 +51,7 @@ pub struct TimeoutQueue<T> {
 struct TimeoutQueueInner<T> {
     head: Option<Arc<TimeoutQueueItem<T>>>,
     tail: Option<Arc<TimeoutQueueItem<T>>>,
+    seq: u64,
 }
 
 impl<T> Default for TimeoutQueue<T> {
@@ -55,6 +60,7 @@ impl<T> Default for TimeoutQueue<T> {
             mu: Mutex::new(TimeoutQueueInner {
                 head: None,
                 tail: None,
+                seq: 0,
             }),
         }
     }
@@ -86,12 +92,27 @@ impl<T> TimeoutQueue<T> {
         q.remove(i);
     }
 
-    fn pop_before(&self, t: i64, remove: bool) -> Option<Arc<TimeoutQueueItem<T>>> {
+    // Oldest returns when the least recently reset item was reset, so a caller
+    // can sleep until it times out instead of polling.
+    pub fn oldest(&self) -> Option<Time> {
+        let q = self.mu.lock();
+
+        let head = q.head.as_ref()?;
+        Some(Time::unix(0, head.links.lock().time))
+    }
+
+    // popBefore pops the head if it was stamped at or before t and queued at or
+    // before seq: an item reset after an iteration began is not visited by it,
+    // even when the clock has not moved since.
+    fn pop_before(&self, t: i64, seq: u64, remove: bool) -> Option<Arc<TimeoutQueueItem<T>>> {
         let mut q = self.mu.lock();
 
         let i = q.head.clone()?;
-        if i.links.lock().time > t {
-            return None;
+        {
+            let links = i.links.lock();
+            if links.time > t || links.seq > seq {
+                return None;
+            }
         }
 
         {
@@ -131,9 +152,11 @@ impl<T> TimeoutQueue<T> {
 
 impl<T> TimeoutQueueInner<T> {
     fn push(&mut self, i: &Arc<TimeoutQueueItem<T>>) {
+        self.seq += 1;
         let prev = self.tail.clone();
         {
             let mut links = i.links.lock();
+            links.seq = self.seq;
             links.prev = prev.clone();
             links.next = None;
         }
@@ -188,6 +211,7 @@ impl<T> Drop for TimeoutQueue<T> {
 pub struct TimeoutQueueIterator<'a, T> {
     q: &'a TimeoutQueue<T>,
     time: i64,
+    seq: u64,
     remove: bool,
     item: Option<Arc<TimeoutQueueItem<T>>>,
 }
@@ -197,9 +221,11 @@ fn new_timeout_queue_iterator<T>(
     timeout: Duration,
     remove: bool,
 ) -> TimeoutQueueIterator<'_, T> {
+    let seq = q.mu.lock().seq;
     TimeoutQueueIterator {
         q,
         time: time::now().add(-timeout).unix_nano(),
+        seq,
         remove,
         item: None,
     }
@@ -209,7 +235,7 @@ impl<T> TimeoutQueueIterator<'_, T> {
     // the original's Next, which is not an iterator's
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> bool {
-        self.item = self.q.pop_before(self.time, self.remove);
+        self.item = self.q.pop_before(self.time, self.seq, self.remove);
         self.item.is_some()
     }
 
