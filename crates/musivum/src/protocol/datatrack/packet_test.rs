@@ -669,8 +669,8 @@ fn describe(data: &[u8]) -> String {
 // extension, truncated at every length, with bits flipped; random bytes), in which all agreed.
 // One of each kind of outcome is kept here. The run was made at the pin before v1.14.0; of what
 // v1.14.0 changes, only its refusal of a repeated extension ID changes an outcome here, in two
-// inputs, whose expected outcome is that error now (written from the release's code, not from
-// a run of it).
+// inputs, whose expected outcome is that error now (given again to `Unmarshal` at the protocol
+// version of v1.14.0, every input here is taken or refused as expected, with the same errors).
 #[test]
 fn test_unmarshal_and_marshal_as_the_original() {
     const PINNED: &[(&str, &str)] = &[
@@ -861,8 +861,8 @@ fn test_unmarshal_and_marshal_as_the_original() {
 // `unmarshal` took did not read back, or read back as another packet (what it gave is kept as
 // its SHA-256, and how it read back). v1.14.0 sizes the field from the extensions (its test
 // "extensions size above 64 KiB round trips") and refuses a repeated extension ID: the IDs of
-// these inputs repeat after 250 extensions, so each is now refused at its 251st (written from
-// the release's code, not from a run of it).
+// these inputs repeat after 250 extensions, so each is now refused at its 251st (as `Unmarshal`
+// at the protocol version of v1.14.0 refuses them).
 #[test]
 fn test_extensions_of_64_kib_as_the_original() {
     fn repeat_ext(n: usize, size: usize) -> Vec<u8> {
