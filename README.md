@@ -29,8 +29,8 @@ alongside the code. The upstream revision is recorded in [upstream.toml](upstrea
   delay, bandwidth caps and a blackout. After a bandwidth cap was lifted, both servers
   returned to 720p at the full frame rate in the extended runs. Under load (up to 100
   subscribers of one track, or 10 calls of four), every subscriber received its media.
-  In these runs musivum used about half of LiveKit's memory. CPU usage ranged from 13% less
-  than LiveKit's (50 subscribers in a room) to 8% more (calls of four).
+  Against LiveKit v1.14.0, musivum used 60 to 70% of its memory at the peak, and its CPU
+  ranged from 28% less than LiveKit's (50 subscribers in a room) to 2% more (calls of four).
 
 Firefox passed all 20 checks. Playwright's Linux WebKit passed the same 17 of 20 checks
 against both servers. Safari coverage remains open. Production calls have also exercised

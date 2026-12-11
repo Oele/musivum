@@ -271,10 +271,25 @@ Element X through TURN, calls with more than three participants, federation or a
 
 ## On a degraded network
 
-The seven scenarios of `tests/netem`, three runs of each against each server (2026-11-14,
-musivum after the fan-out change; the two taken in turn, each run started below a load
+At v1.14.0 (2026-12-11; musivum at fe4e8db against LiveKit's v1.14.0 release; three runs of
+each scenario against each server, the two taken in turn, each run started below a load
 average of 2, none flagged busy; `tests/netem/runs/`,
-`node tests/netem/compare.js 'runs/*/reference' 'runs/*/musivum'`). The relay's loss has the
+`node tests/netem/compare.js 'runs/*/reference' 'runs/*/musivum'`): no metric of musivum's
+is worse than LiveKit's beyond its tolerance in any scenario. Ranges apart in musivum's
+favour: under 5% loss in bursts 2 freezes in each run against 4 (0.84 [0.83–3.36] against
+4.01 [1.42–4.16] s), and in the blackout no frame dropped against 1 [1–4]. Ranges apart
+against it, within the tolerance: under 2% loss 17.0 [16.6–17.3] fps during the loss against
+17.7 [17.6–17.8], and 37 [36–46] frames dropped against 33 [31–33]. Under the 150 ms delay
+musivum went down to 180p in two runs of three (LiveKit to 360p in all three) and was back
+at 720p within the run once (LiveKit never). Under the capped downlink both went down to
+180p (LiveKit in one run of three); musivum's round trip during the cap stays at 2 ms where
+LiveKit's is 4 to 71. Against musivum's own runs at v1.13.11 (below): nothing worse beyond
+the tolerance; under the capped downlink 9 [9–10] frames dropped against 5 [2–6].
+
+At v1.13.11, the seven scenarios of `tests/netem`, three runs of each against each server
+(2026-11-14, musivum after the fan-out change; the two taken in turn, each run started below
+a load average of 2, none flagged busy; `tests/netem/runs-v1.13.11/`,
+`node tests/netem/compare.js 'runs-v1.13.11/*/reference' 'runs-v1.13.11/*/musivum'`). The relay's loss has the
 same seed in every run, so the spread is that of timing. Medians [ranges], LiveKit against
 musivum: a clean network, no freeze in either. 2% random loss: 1 [0–1] freeze in each, 720p
 throughout. 5% loss in bursts: 5 [4–5] freezes against 4 [3–4] (1.7 against 1.3 s), 720p
@@ -317,9 +332,21 @@ subscriber counts about 10% fewer lost packets.
 
 ## Under load
 
-`tests/load` (LiveKit's `lk load-test`), three runs of each scenario against each server
-(2026-11-14, the two taken in turn, each run started below a load average of 2;
-`tests/load/runs/`, `python3 -I tests/load/compare.py 'runs/*/reference' 'runs/*/musivum'`).
+At v1.14.0 (2026-12-11; musivum at fe4e8db against LiveKit's v1.14.0 release, three runs
+of each scenario against each server, taken in turn; `tests/load/runs/`,
+`python3 -I tests/load/compare.py 'runs/*/reference' 'runs/*/musivum'`): every subscriber gets
+all its media in all runs, with no loss and no errors. musivum's memory is 14 MB idle
+against 52, and 60 to 70% of LiveKit's at the peak. Steady CPU in cores, median [range],
+LiveKit against musivum: a 0.050 [0.049–0.051] against 0.050; b 0.232 [0.228–0.235] against
+0.166 [0.165–0.166]; c 0.321 [0.316–0.324] against 0.327 [0.326–0.329], 2% more; d
+0.217 [0.213–0.217] against 0.177 [0.176–0.177]. The load generator uses 5 to 7% more CPU
+against musivum in a and b (0.093 against 0.088 cores, 0.280 against 0.263), the same in c
+and d.
+
+At v1.13.11: `tests/load` (LiveKit's `lk load-test`), three runs of each scenario against
+each server (2026-11-14, the two taken in turn, each run started below a load average of 2;
+`tests/load/runs-v1.13.11/`, `python3 -I tests/load/compare.py 'runs-v1.13.11/*/reference'
+'runs-v1.13.11/*/musivum'`).
 In all runs every subscriber gets all its media, with no loss and no join errors, up to
 100 subscribers of one track and 10 calls of 4. musivum's memory is lower in every run (idle
 13 MB against 50; at the peak 49 to 63% of LiveKit's). Its CPU is lower than LiveKit's with

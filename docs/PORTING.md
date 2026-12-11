@@ -266,6 +266,7 @@ no fix is taken ahead of a release at present.
 - Upstream discussions cover the [RTP padding size](https://github.com/webrtc-rs/rtc/issues/327)
   and [transceiver codec handling](https://github.com/webrtc-rs/rtc/issues/328).
   The local `rtc` crate also supplies the DTLS retransmission interval.
-- The remaining CPU difference under load, in small rooms (4 to 8% more than LiveKit; with
-  50 subscribers in a room musivum uses less): most of it is in the write of each packet
+- The remaining CPU difference under load, in small rooms (against v1.14.0 level with
+  LiveKit in a room of 10 and 2% more in calls of four; at v1.13.11 it was 4 to 8%; with 50
+  or 100 subscribers in a room musivum uses less): most of it is in the write of each packet
   through `rtc`'s pipeline (`docs/port-status.md`, "Under load").
