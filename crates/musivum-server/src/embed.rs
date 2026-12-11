@@ -675,16 +675,19 @@ impl QueuedNotifier for Notifiers {
         res
     }
 
+    // In the reverse order: the embedding server's first. The configuration's `Stop(false)`
+    // waits (since LiveKit v1.14.0) until its queues are sent, which takes the retries of a
+    // receiver that is gone; the receivers in process are told before that.
     fn stop(&self, force: bool) {
-        for n in &self.0 {
+        for n in self.0.iter().rev() {
             n.stop(force);
         }
     }
 }
 
 // The telemetry service holds the notifiers until its last queued job has run, the events of
-// the shutdown among them: then what the webhook queues hold is sent and they end, and the
-// receivers of the events are told that there will be none more.
+// the shutdown among them: then the receivers of the events are told that there will be none
+// more, and what the webhook queues hold is sent and they end.
 impl Drop for Notifiers {
     fn drop(&mut self) {
         self.stop(false);
