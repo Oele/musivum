@@ -1,11 +1,13 @@
-// Ported from LiveKit, pkg/sfu/datachannel/bitrate.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/datachannel/bitrate.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `BitrateMode` is an enum, so there is no "unknown"
 // mode to name; the queue of windows is the standard library's `VecDeque` where the original
 // has `github.com/gammazero/deque`; what does not change after construction (the two
 // durations and the mode) is outside the lock; the unexported `bitrate` is `bitrate_inner`,
-// since the exported `Bitrate` has that name here.
+// since the exported `Bitrate` has that name here; Go's `int` is `i64`, so the byte counts the
+// original widens to `int64` were that already, and the cap of the rate at the largest `int` is
+// left out, as it is `i64::MAX`.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -178,10 +180,9 @@ impl BitrateCalculator {
             }
         }
 
-        (
-            c.bytes.wrapping_mul(8).wrapping_mul(1000) / denom.milliseconds(),
-            true,
-        )
+        let rate = c.bytes.wrapping_mul(8).wrapping_mul(1000) / denom.milliseconds();
+        // int(min(rate, int64(^uint(0)>>1))) of the original: the cap is i64::MAX here
+        (rate, true)
     }
 }
 

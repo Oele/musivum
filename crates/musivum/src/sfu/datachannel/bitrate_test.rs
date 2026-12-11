@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/datachannel/bitrate_test.go at v1.13.11.
+// Ported from LiveKit, pkg/sfu/datachannel/bitrate_test.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are loops over the modes.
@@ -128,4 +128,43 @@ fn test_bitrate_calculator_wall_clock() {
     let (bitrate, ok) = c.bitrate(t0.add(2 * time::SECOND));
     assert!(ok);
     assert_in_delta(80000.0, bitrate as f64, 8000.0);
+}
+
+#[test]
+fn test_bitrate_calculator_high_throughput() {
+    for mode in [
+        BitrateMode::BusyOnly,
+        BitrateMode::ExcludeIdleDrain,
+        BitrateMode::WallClock,
+    ] {
+        let c = BitrateCalculator::new(BITRATE_DURATION, BITRATE_WINDOW, mode);
+        let t0 = c.inner.lock().start;
+        let mut buffered = 110000;
+        if mode == BitrateMode::WallClock {
+            buffered = 0;
+            c.add_bytes(0, 0, t0);
+        } else {
+            c.add_bytes(100000, buffered, t0);
+        }
+        for i in 1..=10 {
+            c.add_bytes(100000, buffered, t0.add(i * 100 * time::MILLISECOND));
+        }
+        let (rate, ok) = c.bitrate(t0.add(time::SECOND));
+        assert!(ok, "{mode}");
+        assert_eq!(8_000_000, rate, "{mode}");
+    }
+}
+
+#[test]
+fn test_bitrate_calculator_large_window() {
+    let c = BitrateCalculator::new(BITRATE_DURATION, BITRATE_WINDOW, BitrateMode::WallClock);
+    let t0 = c.inner.lock().start;
+    for i in 0..3 {
+        c.add_bytes(1_000_000_000, 0, t0.add(i * 500 * time::MILLISECOND));
+    }
+    let (rate, ok) = c.bitrate(t0.add(time::SECOND));
+    assert!(ok);
+    // min(int64(24_000_000_000), int64(^uint(0)>>1)) of the original: i64::MAX is the larger
+    let want: i64 = 24_000_000_000;
+    assert_eq!(want, rate);
 }
