@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, utils/guid/id.go at v1.53.1-0.20261023175527-46332a036e25.
+// Ported from LiveKit's protocol, utils/guid/id.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The random numbers an id is made of come from the
 // crate `rand`, from the generator of the calling thread, where the original keeps a pool of
@@ -32,11 +32,13 @@ pub const SIP_TRUNK_PREFIX: &str = "ST_";
 pub const SIP_DISPATCH_RULE_PREFIX: &str = "SDR_";
 pub const SIP_CALL_PREFIX: &str = "SCL_";
 pub const SIP_TRANSFER_PREFIX: &str = "STR_";
+pub const TWILIO_CALL_PREFIX: &str = "CALL_TW";
 pub const RPC_PREFIX: &str = "RPC_";
 pub const WHIP_RESOURCE_PREFIX: &str = "WH_";
 pub const RTMP_RESOURCE_PREFIX: &str = "RT_";
 pub const URL_RESOURCE_PREFIX: &str = "UR_";
 pub const SIP_HOSTNAME_PREFIX: &str = "SH";
+pub const MESSAGING_TRUNK_PREFIX: &str = "MT_";
 pub const AGENT_PREFIX: &str = "A_";
 pub const AGENT_WORKER_PREFIX: &str = "AW_";
 pub const AGENT_JOB_PREFIX: &str = "AJ_";
@@ -59,6 +61,7 @@ pub const SCENARIO_PREFIX: &str = "SCN_";
 pub const SCENARIO_GROUP_PREFIX: &str = "SCNG_";
 pub const AGENT_THREAD_PREFIX: &str = "AT_";
 pub const AGENT_STREAM_PREFIX: &str = "AST_"; // ST_ is SIPTrunkPrefix
+pub const SENSITIVE_INPUT_PREFIX: &str = "SI_";
 
 // shortuuid.DefaultAlphabet
 pub const ID_ALPHABET: &str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -153,17 +156,38 @@ fn guid_prefix<T: Guid>() -> &'static str {
     T::PREFIX
 }
 
+// invalidBlock has every 6-bit group outside the alphabet, so it never aliases a real ID's encoding.
+fn invalid_block() -> GuidBlock {
+    [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+}
+
+// Marshal returns a block that Unmarshal decodes to the zero ID if id does not
+// end in Size characters of IDAlphabet.
 pub fn marshal<T: Guid>(id: &T) -> GuidBlock {
     marshal_append(Vec::new(), id)
         .try_into()
         .expect("one block")
 }
 
+fn append_invalid(mut b: Vec<u8>) -> Vec<u8> {
+    let ib = invalid_block();
+    b.extend_from_slice(&ib);
+    b
+}
+
 pub fn marshal_append<T: Guid>(mut b: Vec<u8>, id: &T) -> Vec<u8> {
+    let id = id.as_ref().as_bytes();
+    if id.len() < SIZE {
+        return append_invalid(b);
+    }
+    let idb = &id[id.len() - SIZE..];
+    for &c in idb {
+        if B57_CHARS[B57_INDEX[c as usize] as usize] != c {
+            return append_invalid(b);
+        }
+    }
     let off = b.len();
     b.resize(off + SIZE * 3 / 4, 0);
-    let id = id.as_ref().as_bytes();
-    let idb = &id[id.len() - SIZE..];
     for i in 0..3 {
         let j = i * 3 + off;
         let k = i * 4;
@@ -174,6 +198,7 @@ pub fn marshal_append<T: Guid>(mut b: Vec<u8>, id: &T) -> Vec<u8> {
     b
 }
 
+// Unmarshal returns the zero ID if b is not a valid encoding.
 pub fn unmarshal<T: Guid>(b: GuidBlock) -> T {
     let prefix = guid_prefix::<T>();
     let mut id = vec![0u8; prefix.len() + SIZE];
@@ -182,10 +207,16 @@ pub fn unmarshal<T: Guid>(b: GuidBlock) -> T {
     for i in 0..3 {
         let j = i * 3;
         let k = i * 4;
-        idb[k] = B57_CHARS[(b[j] >> 2) as usize];
-        idb[k + 1] = B57_CHARS[((b[j] & 3) << 4 | b[j + 1] >> 4) as usize];
-        idb[k + 2] = B57_CHARS[((b[j + 1] & 15) << 2 | b[j + 2] >> 6) as usize];
-        idb[k + 3] = B57_CHARS[(b[j + 2] & 63) as usize];
+        idb[k] = b[j] >> 2;
+        idb[k + 1] = (b[j] & 3) << 4 | b[j + 1] >> 4;
+        idb[k + 2] = (b[j + 1] & 15) << 2 | b[j + 2] >> 6;
+        idb[k + 3] = b[j + 2] & 63;
+    }
+    for c in idb.iter_mut() {
+        if (*c as usize) >= B57_CHARS.len() {
+            return T::from("");
+        }
+        *c = B57_CHARS[*c as usize];
     }
     T::from(std::str::from_utf8(&id).expect("a prefix and characters of the alphabet"))
 }
@@ -206,6 +237,21 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|group| (1..=16).contains(&group.len()) && is_alphanumeric(group))
         && last.len() <= 12
         && is_alphanumeric(last)
+}
+
+// IsValidWithPrefix reports whether id is prefix followed by exactly Size characters of IDAlphabet,
+// the form New(prefix) produces.
+pub fn is_valid_with_prefix(prefix: &str, id: &str) -> bool {
+    let (prefix, id) = (prefix.as_bytes(), id.as_bytes());
+    if id.len() != prefix.len() + SIZE || &id[..prefix.len()] != prefix {
+        return false;
+    }
+    for &c in &id[prefix.len()..] {
+        if B57_CHARS[B57_INDEX[c as usize] as usize] != c {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

@@ -1,8 +1,10 @@
 // Ported from LiveKit's protocol, utils/guid/id_test.go at
-// v1.53.1-0.20261023175527-46332a036e25.
+// v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `TestHash` is not ported, because `Hash` is not (see
-// `id.rs`). `BenchmarkNew` is left out. The tests after `test_is_valid_id` are new and say so.
+// `id.rs`). `BenchmarkNew` is left out. `FuzzUnmarshal` and `FuzzMarshal` run their seed
+// corpus, which is what `go test` does with them without `-fuzz`. The tests after
+// `test_is_valid_with_prefix` are new and say so.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -38,6 +40,95 @@ fn test_marshal_append() {
     );
 }
 
+#[test]
+fn test_marshal_invalid_id() {
+    for id in [
+        "".to_string(),
+        TRACK_PREFIX.to_string(),
+        TRACK_PREFIX.to_string() + "abc",
+        TRACK_PREFIX.to_string() + "01IOl01IOl01",
+        "TR_ABCDEFGHIJ".to_string(),
+    ] {
+        let id = livekit::TrackId::from(id.as_str());
+        assert_eq!(invalid_block(), marshal(&id), "{id:?}");
+        assert_eq!(
+            vec![0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+            marshal_append(vec![0], &id),
+            "{id:?}"
+        );
+        assert_eq!(
+            livekit::TrackId::from(""),
+            unmarshal::<livekit::TrackId>(marshal(&id)),
+            "{id:?}"
+        );
+    }
+}
+
+#[test]
+fn test_unmarshal_invalid_block() {
+    // a block that is shorter is padded with zeros, as a Go array literal is
+    fn block(b: &[u8]) -> GuidBlock {
+        let mut block = GuidBlock::default();
+        block[..b.len()].copy_from_slice(b);
+        block
+    }
+
+    for b in [
+        block(&[0xff]),
+        block(&[0x03, 0x90]),
+        block(&[0, 0, 57]),
+        block(&[0, 0, 0, 0, 0, 0, 0xe4]),
+        block(&[0, 0, 0, 0, 0, 0, 0, 0, 0x39]),
+        invalid_block(),
+    ] {
+        assert_eq!(
+            livekit::TrackId::from(""),
+            unmarshal::<livekit::TrackId>(b),
+            "{b:?}"
+        );
+    }
+    assert_eq!(
+        livekit::TrackId::from((TRACK_PREFIX.to_string() + "22222222222z").as_str()),
+        unmarshal::<livekit::TrackId>(block(&[0, 0, 0, 0, 0, 0, 0, 0, 0x38]))
+    );
+    assert_eq!(
+        livekit::TrackId::from((TRACK_PREFIX.to_string() + "222222222222").as_str()),
+        unmarshal::<livekit::TrackId>(GuidBlock::default())
+    );
+}
+
+#[test]
+fn fuzz_unmarshal() {
+    let seeds: [Vec<u8>; 3] = [
+        vec![0; 9],
+        vec![0xff; 9],
+        vec![0, 0, 0, 0, 0, 0, 0, 0, 0x38],
+    ];
+    for data in seeds {
+        let mut b = GuidBlock::default();
+        let n = b.len().min(data.len());
+        b[..n].copy_from_slice(&data[..n]);
+        let id = unmarshal::<livekit::ParticipantId>(b);
+        if !id.is_empty() {
+            assert_eq!(b, marshal(&id));
+        }
+    }
+}
+
+#[test]
+fn fuzz_marshal() {
+    for s in [String::new(), "RM_abc".to_string(), new(ROOM_PREFIX)] {
+        let b = marshal(&livekit::RoomId::from(s.as_str()));
+        if b == invalid_block() {
+            continue;
+        }
+        assert_eq!(
+            livekit::RoomId::from((ROOM_PREFIX.to_string() + &s[s.len() - SIZE..]).as_str()),
+            unmarshal::<livekit::RoomId>(b)
+        );
+    }
+}
+
 // `TestHash` is not ported: it expects the id that Go's `math/rand/v2.ChaCha8` gives when it
 // is seeded with the SHA-256 of "test", and `Hash` is left out together with that generator.
 
@@ -49,6 +140,43 @@ fn test_is_valid_id() {
     assert!(!is_valid_id("_A_SFo4igEG5Dg5"));
     assert!(!is_valid_id("_SFo4igEG5Dg5"));
     assert!(!is_valid_id("SFo4igEG5Dg5"));
+}
+
+#[test]
+fn test_is_valid_with_prefix() {
+    assert!(is_valid_with_prefix(
+        AGENT_THREAD_PREFIX,
+        &new(AGENT_THREAD_PREFIX)
+    ));
+
+    let body = new("");
+    let mut invalid: Vec<(String, String)> = vec![
+        ("wrong prefix".into(), ROOM_PREFIX.to_string() + &body),
+        ("missing prefix".into(), body.clone()),
+        (
+            "11 chars".into(),
+            AGENT_THREAD_PREFIX.to_string() + &body[..SIZE - 1],
+        ),
+        (
+            "13 chars".into(),
+            AGENT_THREAD_PREFIX.to_string() + &body + "A",
+        ),
+        ("empty".into(), String::new()),
+        ("prefix only".into(), AGENT_THREAD_PREFIX.to_string()),
+        (
+            "hex".into(),
+            AGENT_THREAD_PREFIX.to_string() + "0123456789ab",
+        ),
+    ];
+    for c in "01lIO_".chars() {
+        invalid.push((
+            format!("char {c}"),
+            AGENT_THREAD_PREFIX.to_string() + &body[..SIZE - 1] + &c.to_string(),
+        ));
+    }
+    for (name, id) in invalid {
+        assert!(!is_valid_with_prefix(AGENT_THREAD_PREFIX, &id), "{name}");
+    }
 }
 
 // New for musivum: the edges of the pattern, which the original leaves to the regular
