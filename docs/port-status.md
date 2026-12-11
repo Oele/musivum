@@ -269,6 +269,16 @@ sends 20), no stall; musivum's memory 41 MB at the start and 47 MB at the end, 6
 in the 30 minutes; no warnings or panics. These lab comparisons did not cover Safari, iOS,
 Element X through TURN, calls with more than three participants, federation or a multi-host deployment.
 
+At v1.14.0 (2026-12-11, musivum at 4f335f7), where the server answers `a=setup:passive` to
+the SDKs that LiveKit v1.14.0 makes DTLS clients, these clients made calls through musivum
+behind a homeserver, each against musivum only: a three-browser call and Element X on
+Android in an emulator, as before; an encrypted call with LiveKit's Rust SDK 0.11; the call
+tests of a Matrix client built on LiveKit's JavaScript SDK 2.24.0, Android SDK 2.30.0 (every
+connection now with the client as DTLS client) and Swift SDK 2.21.0, the last in the
+simulator and on a real iPhone; and Element X on a real iPhone in a call with Chromium in
+production, twice: video both ways (720×1280 VP8 at about 30 fps from the phone, simulcast
+from the browser), the phone's audio received, DTLS 1.2 with the browser as client, ICE over UDP.
+
 ## On a degraded network
 
 At v1.14.0 (2026-12-11; musivum at fe4e8db against LiveKit's v1.14.0 release; three runs of

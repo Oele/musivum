@@ -23,8 +23,10 @@ alongside the code. The upstream revision is recorded in [upstream.toml](upstrea
   mute, connection quality, leaving) gave the same 20 observations against musivum as
   against LiveKit. A variant that required all media to pass through TURN also passed.
 - Behind a homeserver, two- and three-participant calls worked in Chrome with Element Call,
-  as did calls between a browser and Element X on Android. Separate browser runs tested
-  ICE over TCP, TURN-only connections and a 30-minute call.
+  as did calls between a browser and Element X on Android and, at v1.14.0, on a real iPhone.
+  Separate browser runs tested ICE over TCP, TURN-only connections and a 30-minute call.
+- At v1.14.0, calls also worked with LiveKit's Swift, Android and Rust SDKs, the Swift SDK
+  on a real iPhone as well as in the simulator.
 - On a degraded network, the same scenarios were run against both servers with packet loss,
   delay, bandwidth caps and a blackout. After a bandwidth cap was lifted, both servers
   returned to 720p at the full frame rate in the extended runs. Under load (up to 100
@@ -33,7 +35,7 @@ alongside the code. The upstream revision is recorded in [upstream.toml](upstrea
   ranged from 28% less than LiveKit's (50 subscribers in a room) to 2% more (calls of four).
 
 Firefox passed all 20 checks. Playwright's Linux WebKit passed the same 17 of 20 checks
-against both servers. Safari coverage remains open. Production calls have also exercised
+against both servers. Safari itself has not been run. Production calls have also exercised
 Android and iOS clients on real networks. The detailed [port status and test results](docs/port-status.md)
 record the environments, known differences and limitations.
 
