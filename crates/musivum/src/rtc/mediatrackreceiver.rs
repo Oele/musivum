@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/mediatrackreceiver.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/mediatrackreceiver.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewMediaTrackReceiver` is `MediaTrackReceiver::new` and gives an `Arc`; the receiver
@@ -38,8 +38,8 @@
 //   turns stereo on. That is kept (the update itself, which is borrowed, is not changed).
 // - `GetQualityForDimension`: a size beyond the fourth would give a number that is no
 //   `VideoQuality`; it is `HIGH` here.
-// - Has upstream's fixes after v1.13.11: 1d0bae0f7 (livekit/livekit#5213), 042900449
-//   (livekit/livekit#5335).
+// - `lock` and what it guards are visible to the package, for a test of mediatrack_test.rs
+//   that tries the lock, as the original's does.
 
 use std::any::Any;
 use std::fmt;
@@ -50,9 +50,9 @@ use serde_json::Value;
 
 use super::{
     DirectionConfig, DummyReceiver, Error, MediaTrackSubscriptions, MediaTrackSubscriptionsParams,
-    ReceiverConfig, WrappedReceiver, WrappedReceiverParams,
-    is_participant_exempt_from_track_permissions_restrictions, is_red_enabled, logger_with_track,
-    pack_stream_id,
+    ReceiverConfig, WrappedReceiver, WrappedReceiverParams, build_allowed_subscriber_set,
+    is_participant_exempt_from_track_permissions_restrictions, is_red_enabled,
+    is_subscriber_allowed, logger_with_track, pack_stream_id,
 };
 use crate::go::atomic;
 use crate::go::time;
@@ -297,7 +297,7 @@ pub struct MediaTrackReceiver {
     params: MediaTrackReceiverParams,
 
     // what `lock sync.RWMutex` guards upstream
-    lock: RwLock<MediaTrackReceiverInner>,
+    pub(super) lock: RwLock<MediaTrackReceiverInner>,
     track_info: atomic::Pointer<livekit::TrackInfo>,
 
     on_media_loss_feedback: RwLock<Option<OnMediaLossFeedback>>,
@@ -311,7 +311,7 @@ pub struct MediaTrackReceiver {
 }
 
 #[derive(Default)]
-struct MediaTrackReceiverInner {
+pub(super) struct MediaTrackReceiverInner {
     receivers: Vec<Arc<SimulcastReceiver>>,
     potential_codecs: Vec<webrtc::RtpCodecParameters>,
     state: MediaTrackReceiverState,
@@ -872,24 +872,34 @@ impl MediaTrackReceiver {
         &self,
         allowed_subscriber_identities: &[livekit::ParticipantIdentity],
     ) -> Vec<livekit::ParticipantIdentity> {
-        let mut revoked_subscriber_identities = Vec::new();
+        let sub_tracks = self.media_track_subscriptions.get_all_subscribed_tracks();
+        if sub_tracks.is_empty() {
+            return Vec::new();
+        }
 
-        // LK-TODO: large number of subscribers needs to be solved for this loop
-        for sub_track in self.media_track_subscriptions.get_all_subscribed_tracks() {
+        let allowed_set =
+            build_allowed_subscriber_set(sub_tracks.len(), allowed_subscriber_identities);
+
+        let mut revoked_subscriber_identities = Vec::new();
+        for sub_track in sub_tracks {
             if is_participant_exempt_from_track_permissions_restrictions(&*sub_track.subscriber()) {
                 continue;
             }
 
-            let found = allowed_subscriber_identities.contains(&sub_track.subscriber_identity());
-            if !found {
+            let sub_identity = sub_track.subscriber_identity();
+            if !is_subscriber_allowed(
+                allowed_subscriber_identities,
+                allowed_set.as_ref(),
+                &sub_identity,
+            ) {
                 infow!(
                     self.params.logger,
                     "revoking subscription",
-                    "subscriber" => sub_track.subscriber_identity(),
+                    "subscriber" => sub_identity,
                     "subscriberID" => sub_track.subscriber_id(),
                 );
                 self.remove_subscriber(&sub_track.subscriber_id(), false);
-                revoked_subscriber_identities.push(sub_track.subscriber_identity());
+                revoked_subscriber_identities.push(sub_identity);
             }
         }
 
@@ -1286,14 +1296,24 @@ impl MediaTrackReceiver {
         debugw!(self.params.logger, "updated video track", "before" => track_info, "after" => cloned_info);
     }
 
-    pub fn update_video_size(&self, mime_type: mime::MimeType, sizes: &[codec::VideoSize]) {
+    pub fn update_video_size(&self, mime_type: mime::MimeType) {
+        let Some(receiver) = self.receiver(mime_type) else {
+            return;
+        };
+
         let mut changed = false;
         let inner = self.lock.write();
+        let sizes = receiver.video_sizes();
         let track_info = self.track_info();
+        let announced = buffer::get_video_layers_for_mime_type(mime_type, Some(&track_info));
+        if announced.len() > sizes.len() {
+            return;
+        }
+
         let mut cloned_info = (*track_info).clone();
         let mut max_width: u32 = 0;
         let mut max_height: u32 = 0;
-        for size in sizes {
+        for size in &sizes {
             if size.width > max_width {
                 max_width = size.width;
                 max_height = size.height;
@@ -1306,7 +1326,7 @@ impl MediaTrackReceiver {
             changed = true;
         }
 
-        for c in &mut cloned_info.codecs {
+        for (ci, c) in cloned_info.codecs.iter_mut().enumerate() {
             if mime::normalize_mime_type(&c.mime_type) == mime_type {
                 for (i, l) in c.layers.iter_mut().enumerate() {
                     if i < sizes.len()
@@ -1317,6 +1337,11 @@ impl MediaTrackReceiver {
                         l.height = sizes[i].height;
                         changed = true;
                     }
+                }
+
+                // for clients that don't use simulcast codecs (old client version or single codec)
+                if ci == 0 {
+                    cloned_info.layers = c.layers.clone();
                 }
             }
         }

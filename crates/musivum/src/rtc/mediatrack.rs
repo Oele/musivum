@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/mediatrack.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/mediatrack.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewMediaTrack` is `MediaTrack::new` and gives an `Arc`, made with `Arc::new_cyclic`: the
@@ -60,7 +60,6 @@
 //   subscribers took 144us where LiveKit takes 426us, for a quarter more CPU of the server
 //   and 10 to 25% more of a load generator that is all the subscribers (`docs/port-status.md`,
 //   "Under load"). At 300 it takes 440us.
-// - Has upstream's fixes after v1.13.11: 5713a57a6 (livekit/livekit#5275).
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -739,16 +738,12 @@ impl MediaTrack {
             // update subscriber video layers when video size changes
             {
                 let t = self.this.clone();
-                let w = Arc::downgrade(&new_wr);
                 new_wr.on_video_size_changed(move || {
                     let Some(t) = t.upgrade() else {
                         return;
                     };
-                    if t.params.update_track_info_by_video_size_change
-                        && let Some(w) = w.upgrade()
-                    {
-                        t.media_track_receiver
-                            .update_video_size(mime_type, &w.video_sizes());
+                    if t.params.update_track_info_by_video_size_change {
+                        t.media_track_receiver.update_video_size(mime_type);
                     }
 
                     t.media_track_receiver

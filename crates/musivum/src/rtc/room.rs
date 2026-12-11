@@ -2811,6 +2811,38 @@ pub fn is_participant_exempt_from_track_permissions_restrictions(
     p.is_recorder()
 }
 
+// allowedSubscribersMapThreshold balances one-time map allocation against repeated slices.Contains scans.
+pub(super) const ALLOWED_SUBSCRIBERS_MAP_THRESHOLD: usize = 8;
+
+// buildAllowedSubscriberSet materializes allowed subscriber identities into an O(1) lookup set
+// when prebuilding avoids O(N*M) linear scans, or returns nil otherwise.
+pub(super) fn build_allowed_subscriber_set(
+    num_subscribers: usize,
+    allowed: &[livekit::ParticipantIdentity],
+) -> Option<HashSet<&livekit::ParticipantIdentity>> {
+    if num_subscribers <= 1 || allowed.len() <= ALLOWED_SUBSCRIBERS_MAP_THRESHOLD {
+        return None;
+    }
+
+    let mut set = HashSet::with_capacity(allowed.len());
+    for identity in allowed {
+        set.insert(identity);
+    }
+    Some(set)
+}
+
+// isSubscriberAllowed checks identity against allowedSet when built, falling back to slices.Contains otherwise.
+pub(super) fn is_subscriber_allowed(
+    allowed: &[livekit::ParticipantIdentity],
+    allowed_set: Option<&HashSet<&livekit::ParticipantIdentity>>,
+    identity: &livekit::ParticipantIdentity,
+) -> bool {
+    if let Some(allowed_set) = allowed_set {
+        return allowed_set.contains(identity);
+    }
+    allowed.contains(identity)
+}
+
 pub fn compare_participant(pi1: &livekit::ParticipantInfo, pi2: &livekit::ParticipantInfo) -> i64 {
     if pi1.joined_at != pi2.joined_at {
         if pi1.joined_at < pi2.joined_at {

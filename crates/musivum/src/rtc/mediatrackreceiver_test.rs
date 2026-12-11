@@ -322,8 +322,10 @@ async fn media_track_receiver_updates_its_track_info() {
             height: 720,
         },
     ];
-    mtr.update_video_size(mime::MimeType::Vp8, &sizes);
-    mtr.update_video_size(mime::MimeType::Vp8, &sizes);
+    // since v1.14.0 the receiver reads the sizes from the receiver of the codec
+    vp8_r.video_sizes_returns(sizes.to_vec());
+    mtr.update_video_size(mime::MimeType::Vp8);
+    mtr.update_video_size(mime::MimeType::Vp8);
     assert_eq!(
         format!("updates=2 {updated}"),
         format!(

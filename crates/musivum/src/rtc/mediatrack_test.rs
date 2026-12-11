@@ -1,11 +1,15 @@
-// Ported from LiveKit, pkg/rtc/mediatrack_test.go at v1.13.11.
+// Ported from LiveKit, pkg/rtc/mediatrack_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests of `TestGetQualityForDimension` are
-// blocks that carry their names in the assertion messages. The tests after the four of the
-// original are new for musivum, and say so.
-// - Not here: `TestUpdateVideoSize`, which upstream added after v1.13.11 with a change of
-//   mediatrack.go (b0789b57, livekit/livekit#5127) that musivum has not taken.
-// - Of 042900449: `TestClearAllReceiversClosesPrimaryREDSubscribers` makes the receiver
+// blocks that carry their names in the assertion messages. The tests after the six of the
+// original here are new for musivum, and say so.
+// - `revokeTestParticipant` and `revokeTestSubscribedTrack`, which embed the interfaces, are
+//   the fakes given the answers the originals define. `BenchmarkMediaTrackReceiver...` is
+//   left out, as a benchmark.
+// - `TestUpdateVideoSize` sets up the receiver and updates the sizes on the track's
+//   `media_track_receiver()`, which `MediaTrack` embeds upstream; the lock is tried with
+//   `try_write` from a thread of its own, as the original tries it from a goroutine.
+// - `TestClearAllReceiversClosesPrimaryREDSubscribers` makes the receiver
 //   with `MediaTrackReceiver::new` and gives it the RED receiver with `setup_receiver`; the
 //   down track gets the buffer factory and the pacer that Rust's parameters require.
 //   `TestConcurrentMediaSubscriberDoesNotCreateDuplicateDownTrack` takes the subscriber of
@@ -14,7 +18,6 @@
 //   stub fails the test, as closing the closed channel panics in the original. The four
 //   tests of a failed bind (`TestFailedMediaBind*`, with `unboundAudioTrack`) test a fix of
 //   participant.go and are in participant_internal_test.rs (see at their place).
-// - Has upstream's fixes after v1.13.11: 042900449 (livekit/livekit#5335).
 
 use std::any::Any;
 use std::time::Duration as StdDuration;
@@ -22,10 +25,14 @@ use std::time::Duration as StdDuration;
 use parking_lot::Mutex as PlMutex;
 
 use super::*;
+use crate::mediatransportutil::codec;
 use crate::protocol::logger;
 use crate::rtc::DummyReceiver;
 use crate::rtc::types::MediaTrack as _;
-use crate::rtc::{MediaTrackSubscriptions, MediaTrackSubscriptionsParams};
+use crate::rtc::{
+    ALLOWED_SUBSCRIBERS_MAP_THRESHOLD, MediaTrackSubscriptions, MediaTrackSubscriptionsParams,
+    build_allowed_subscriber_set,
+};
 use crate::sfu::buffer::BufferPacketType;
 use crate::testutils::eventually_async;
 
@@ -246,6 +253,349 @@ fn test_get_quality_for_dimension() {
             mt.get_quality_for_dimension(H264, 1200, 800),
             "{name}"
         );
+    }
+}
+
+// `revokeTestParticipant` and `revokeTestSubscribedTrack` embed the interface and define only
+// what the tests call: here they are the fakes, given those answers.
+fn revoke_test_participant(
+    id: &str,
+    identity: &str,
+    is_recorder: bool,
+) -> Arc<types::FakeLocalParticipant> {
+    let p = Arc::new(types::FakeLocalParticipant::default());
+    p.id_returns(id.into());
+    p.identity_returns(identity.into());
+    p.is_recorder_returns(is_recorder);
+    p
+}
+
+fn revoke_test_subscribed_track(
+    subscriber: Arc<types::FakeLocalParticipant>,
+) -> Arc<types::FakeSubscribedTrack> {
+    let s = Arc::new(types::FakeSubscribedTrack::default());
+    s.subscriber_id_returns(types::Participant::id(&*subscriber));
+    s.subscriber_identity_returns(types::Participant::identity(&*subscriber));
+    s.subscriber_returns(subscriber);
+    s.down_track_returns(None);
+    s
+}
+
+fn insert_subscribed_track(
+    mtr: &MediaTrackReceiver,
+    id: &str,
+    st: Arc<types::FakeSubscribedTrack>,
+) {
+    mtr.media_track_subscriptions()
+        .subscribed_tracks_mu
+        .write()
+        .subscribed_tracks
+        .insert(id.into(), st);
+}
+
+// The receiver is not given the media track the original makes for it
+// (`MediaTrack: NewMediaTrack(...)`): nothing these tests call reaches it.
+fn new_test_media_track_receiver_with_subscribers(
+    n: usize,
+    include_recorder: bool,
+) -> Arc<MediaTrackReceiver> {
+    let mtr = MediaTrackReceiver::new(
+        MediaTrackReceiverParams {
+            logger: logger::get_logger(),
+            ..Default::default()
+        },
+        &livekit::TrackInfo {
+            sid: "TR_test".to_string(),
+            r#type: livekit::TrackType::Video as i32,
+            ..Default::default()
+        },
+    );
+    for i in 0..n {
+        let id = format!("PA_{i:04}");
+        let identity = format!("sub_{i:04}");
+        insert_subscribed_track(
+            &mtr,
+            &id,
+            revoke_test_subscribed_track(revoke_test_participant(&id, &identity, false)),
+        );
+    }
+    if include_recorder {
+        insert_subscribed_track(
+            &mtr,
+            "PA_rec",
+            revoke_test_subscribed_track(revoke_test_participant("PA_rec", "rec", true)),
+        );
+    }
+    mtr
+}
+
+fn new_test_allowed_subscriber_identities(n: usize) -> Vec<livekit::ParticipantIdentity> {
+    let mut allowed = Vec::with_capacity(n);
+    for i in 0..n {
+        allowed.push(livekit::ParticipantIdentity::from(format!("sub_{i:04}")));
+    }
+    allowed
+}
+
+fn identities(ids: &[&str]) -> Vec<livekit::ParticipantIdentity> {
+    ids.iter().map(|&id| id.into()).collect()
+}
+
+// `require.ElementsMatch`
+fn assert_elements_match(
+    expected: &[livekit::ParticipantIdentity],
+    actual: &[livekit::ParticipantIdentity],
+    name: &str,
+) {
+    let mut expected = expected.to_vec();
+    let mut actual = actual.to_vec();
+    expected.sort();
+    actual.sort();
+    assert_eq!(expected, actual, "{name}");
+}
+
+#[test]
+fn test_media_track_receiver_revoke_disallowed_subscribers() {
+    {
+        let name = "empty subscribers";
+        let mtr = new_test_media_track_receiver_with_subscribers(0, false);
+        let revoked = mtr.revoke_disallowed_subscribers(&identities(&["sub_0000"]));
+        assert!(revoked.is_empty(), "{name}");
+    }
+
+    {
+        let name = "single subscriber with large allowlist";
+        let allowed = new_test_allowed_subscriber_identities(15);
+        let mtr = new_test_media_track_receiver_with_subscribers(1, false);
+        assert!(
+            mtr.revoke_disallowed_subscribers(&allowed).is_empty(),
+            "{name}"
+        );
+
+        let disallowed_mtr = new_test_media_track_receiver_with_subscribers(0, false);
+        insert_subscribed_track(
+            &disallowed_mtr,
+            "PA_9999",
+            revoke_test_subscribed_track(revoke_test_participant("PA_9999", "sub_9999", false)),
+        );
+        assert_eq!(
+            identities(&["sub_9999"]),
+            disallowed_mtr.revoke_disallowed_subscribers(&allowed),
+            "{name}"
+        );
+    }
+
+    {
+        let name = "small allowlist and exempt recorder";
+        let mtr = new_test_media_track_receiver_with_subscribers(2, true);
+        let revoked = mtr.revoke_disallowed_subscribers(&identities(&["sub_0000"]));
+        assert_eq!(identities(&["sub_0001"]), revoked, "{name}");
+    }
+
+    {
+        let name = "non-nil empty allowlist revokes all non-exempt";
+        let mtr = new_test_media_track_receiver_with_subscribers(3, true);
+        let revoked = mtr.revoke_disallowed_subscribers(&[]);
+        assert_elements_match(
+            &identities(&["sub_0000", "sub_0001", "sub_0002"]),
+            &revoked,
+            name,
+        );
+    }
+
+    {
+        let name = "threshold boundary and duplicate allowlist entries";
+        let above = new_test_allowed_subscriber_identities(ALLOWED_SUBSCRIBERS_MAP_THRESHOLD + 1);
+        assert!(build_allowed_subscriber_set(0, &above).is_none(), "{name}");
+        assert!(build_allowed_subscriber_set(1, &above).is_none(), "{name}");
+        assert!(
+            build_allowed_subscriber_set(
+                2,
+                &new_test_allowed_subscriber_identities(ALLOWED_SUBSCRIBERS_MAP_THRESHOLD)
+            )
+            .is_none(),
+            "{name}"
+        );
+        assert!(build_allowed_subscriber_set(2, &above).is_some(), "{name}");
+
+        let mtr = new_test_media_track_receiver_with_subscribers(10, true);
+        let mut at_threshold =
+            new_test_allowed_subscriber_identities(ALLOWED_SUBSCRIBERS_MAP_THRESHOLD - 1);
+        at_threshold.push("sub_0000".into());
+        assert_eq!(
+            ALLOWED_SUBSCRIBERS_MAP_THRESHOLD,
+            at_threshold.len(),
+            "{name}"
+        );
+        assert_elements_match(
+            &identities(&["sub_0007", "sub_0008", "sub_0009"]),
+            &mtr.revoke_disallowed_subscribers(&at_threshold),
+            name,
+        );
+
+        let above_threshold =
+            new_test_allowed_subscriber_identities(ALLOWED_SUBSCRIBERS_MAP_THRESHOLD + 1);
+        assert_eq!(
+            identities(&["sub_0009"]),
+            mtr.revoke_disallowed_subscribers(&above_threshold),
+            "{name}"
+        );
+    }
+
+    {
+        let name = "large allowlist above map threshold and all allowed";
+        let mtr = new_test_media_track_receiver_with_subscribers(20, true);
+        let revoked =
+            mtr.revoke_disallowed_subscribers(&new_test_allowed_subscriber_identities(15));
+        let expected = identities(&["sub_0015", "sub_0016", "sub_0017", "sub_0018", "sub_0019"]);
+        assert_elements_match(&expected, &revoked, name);
+
+        let no_op_mtr = new_test_media_track_receiver_with_subscribers(15, true);
+        assert!(
+            no_op_mtr
+                .revoke_disallowed_subscribers(&new_test_allowed_subscriber_identities(15))
+                .is_empty(),
+            "{name}"
+        );
+    }
+}
+
+// Not here: `BenchmarkMediaTrackReceiverRevokeDisallowedSubscribers`, a benchmark.
+
+#[test]
+fn test_update_video_size() {
+    let new_track = || {
+        MediaTrack::new(
+            MediaTrackParams {
+                logger: logger::get_logger(),
+                participant_id: Some(Arc::new(|| "PA_test".into())),
+                telemetry_listener: Some(Arc::new(|| {
+                    Arc::new(types::NullParticipantTelemetryListener {})
+                })),
+                ..Default::default()
+            },
+            &livekit::TrackInfo {
+                r#type: livekit::TrackType::Video as i32,
+                source: livekit::TrackSource::ScreenShare as i32,
+                width: 1920,
+                height: 1080,
+                layers: vec![
+                    video_layer(livekit::VideoQuality::Low, 960, 540),
+                    video_layer(livekit::VideoQuality::High, 1920, 1080),
+                ],
+                codecs: vec![livekit::SimulcastCodecInfo {
+                    mime_type: mime::MimeType::Vp8.to_string(),
+                    layers: vec![
+                        video_layer(livekit::VideoQuality::Low, 960, 540),
+                        video_layer(livekit::VideoQuality::High, 1920, 1080),
+                    ],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        )
+    };
+
+    let setup_receiver = |mt: &MediaTrack, sizes: Vec<codec::VideoSize>| {
+        let receiver = Arc::new(sfu::FakeTrackReceiver::default());
+        receiver.mime_returns(mime::MimeType::Vp8);
+        receiver.video_sizes_returns(sizes);
+        mt.media_track_receiver()
+            .setup_receiver(receiver.clone(), 0, "");
+        receiver
+    };
+    let size = |width: u32, height: u32| codec::VideoSize { width, height };
+
+    {
+        let name = "measured sizes replace the announced ones";
+        let mt = new_track();
+        assert_eq!(
+            livekit::VideoQuality::Low,
+            mt.get_quality_for_dimension(mime::MimeType::Vp8, 889, 500),
+            "{name}"
+        );
+
+        setup_receiver(&mt, vec![size(834, 407), size(1668, 814)]);
+
+        mt.media_track_receiver()
+            .update_video_size(mime::MimeType::Vp8);
+
+        let info = mt.to_proto();
+        assert_eq!(1668, info.width, "{name}");
+        assert_eq!(814, info.height, "{name}");
+        assert_eq!(834, info.codecs[0].layers[0].width, "{name}");
+        assert_eq!(407, info.codecs[0].layers[0].height, "{name}");
+        assert_eq!(834, info.layers[0].width, "{name}");
+        assert_eq!(407, info.layers[0].height, "{name}");
+        assert_eq!(1668, info.layers[1].width, "{name}");
+        assert_eq!(814, info.layers[1].height, "{name}");
+        assert_eq!(
+            livekit::VideoQuality::Medium,
+            mt.get_quality_for_dimension(mime::MimeType::Vp8, 889, 500),
+            "{name}"
+        );
+    }
+
+    {
+        let name = "fewer measured sizes than announced layers change nothing";
+        let mt = new_track();
+
+        setup_receiver(&mt, vec![size(834, 407)]);
+
+        mt.media_track_receiver()
+            .update_video_size(mime::MimeType::Vp8);
+
+        let info = mt.to_proto();
+        assert_eq!(1920, info.width, "{name}");
+        assert_eq!(1080, info.height, "{name}");
+        assert_eq!(960, info.codecs[0].layers[0].width, "{name}");
+        assert_eq!(540, info.codecs[0].layers[0].height, "{name}");
+    }
+
+    {
+        let name = "the receiver sizes are read while holding the track lock";
+        let mt = new_track();
+        let receiver = setup_receiver(&mt, vec![size(834, 407), size(1668, 814)]);
+        let lock_held = Arc::new(atomic::Bool::new(false));
+        {
+            // the stub holds the receiver weakly: the fake keeps its stubs
+            let mtr = Arc::downgrade(mt.media_track_receiver());
+            let lock_held = lock_held.clone();
+            receiver.video_sizes_calls(move || {
+                let mtr = mtr.upgrade().expect("the track is there");
+                // from another thread, as the original does for its lock detector
+                let acquired = std::thread::scope(|s| {
+                    s.spawn(|| mtr.lock.try_write().is_some()).join().unwrap()
+                });
+                lock_held.store(!acquired);
+                vec![
+                    codec::VideoSize {
+                        width: 834,
+                        height: 407,
+                    },
+                    codec::VideoSize {
+                        width: 1668,
+                        height: 814,
+                    },
+                ]
+            });
+        }
+
+        mt.media_track_receiver()
+            .update_video_size(mime::MimeType::Vp8);
+
+        assert!(lock_held.load(), "{name}");
+    }
+
+    {
+        let name = "an unknown codec changes nothing";
+        let mt = new_track();
+        setup_receiver(&mt, vec![size(834, 407), size(1668, 814)]);
+
+        mt.media_track_receiver()
+            .update_video_size(mime::MimeType::Vp9);
+
+        assert_eq!(960, mt.to_proto().codecs[0].layers[0].width, "{name}");
     }
 }
 
