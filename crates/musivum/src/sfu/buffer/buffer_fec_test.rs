@@ -12,10 +12,8 @@
 // `prometheus.Init` has no counterpart (the counters need none), and `fecUpstreamCounters`
 // reads the counters of incoming FEC directly; as the tests of the crate run at the same
 // time and count into the same counters, what a test adds to them is asserted as a lower
-// bound. Not here yet, as they come with the downstream FlexFEC of livekit/livekit#5195:
-// `WithFlexFEC(true)` of the factories and `IsFlexFECEnabled` of the base (upstream FlexFEC
-// is always on here), `TestBufferReportsRepairedAsLostOnlyWithFlexFEC` and
-// `TestFactorySetFlexFECEnabled`, whose places are marked.
+// bound. The buffer's `params.IsFlexFECEnabled` that the tests set and read is
+// `is_flex_fec_enabled` of its state (see the header of `buffer_base.rs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -195,7 +193,9 @@ async fn test_buffer_fec_pending_packet_limit() {
     const PACKET_COUNT: usize = MAX_PENDING_FEC_REPAIR_PACKETS + 50;
     // pair declared before repair stream
     {
-        let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+        let factory = FactoryOfBufferFactory::new(500, 200)
+            .with_flex_fec(true)
+            .create_buffer_factory();
         factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
         let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
 
@@ -205,7 +205,9 @@ async fn test_buffer_fec_pending_packet_limit() {
 
     // pair declared after repair packets
     {
-        let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+        let factory = FactoryOfBufferFactory::new(500, 200)
+            .with_flex_fec(true)
+            .create_buffer_factory();
         let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
         write_repair_packets(&fec_buff, PACKET_COUNT);
         assert_eq!(PACKET_COUNT, fec_buff.lock.read().p_packets.len());
@@ -218,7 +220,9 @@ async fn test_buffer_fec_pending_packet_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_recovers_dropped_packet() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
@@ -278,7 +282,9 @@ async fn test_buffer_fec_recovers_dropped_packet() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_recovers_encrypted_payload() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
     factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
@@ -399,6 +405,7 @@ async fn test_buffer_base_fec_recovery() {
         // NewBufferBase(BufferBaseParams{SSRC: fecTestMediaSSRC, MaxVideoPkts: 500,
         // MaxAudioPkts: 200, IsFlexFECEnabled: true}): see the header
         let base = Buffer::new(FEC_TEST_MEDIA_SSRC, 500, 200);
+        base.set_flex_fec_enabled(true);
         if test.pair_on_bind {
             base.set_fec_ssrc(FEC_TEST_FEC_SSRC);
             assert!(base.lock.read().buffer_base.fec_decoder.is_none(), "{name}");
@@ -475,7 +482,9 @@ async fn test_buffer_fec_pair_after_packets() {
     // FEC packets arriving before the ssrc-group is known are queued as
     // pending and replayed when the pair is established. Protected media is
     // recovered from the primary packet bucket even when pairing is late.
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     bind_fec_test_buffer(&primary);
@@ -549,7 +558,9 @@ async fn test_buffer_fec_pair_after_packets() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_coupled_before_buffers_exist() {
     // pair declared first (from SDP), buffers created later on first packet
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
     factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
@@ -587,7 +598,9 @@ async fn test_buffer_fec_coupled_before_buffers_exist() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_sequence_number_wrap() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
     factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
@@ -624,7 +637,9 @@ async fn test_buffer_fec_sequence_number_wrap() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_recovery_after_padding_removal() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
     factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
@@ -700,7 +715,9 @@ async fn test_buffer_fec_recovery_after_padding_removal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_ignores_unexpected_payload_type() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
@@ -741,7 +758,9 @@ async fn test_buffer_fec_ignores_unexpected_payload_type() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_ignores_short_twcc_extension() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
@@ -773,7 +792,9 @@ async fn test_buffer_fec_ignores_short_twcc_extension() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_nack_suppression() {
     // a recovered packet must clear the pending NACK for its sequence number
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
@@ -818,7 +839,9 @@ async fn test_buffer_fec_nack_not_sent_for_recovered_packet() {
     // A late media arrival can complete a retained FEC window. RTCP feedback
     // must be generated after FEC recovery so the sequence number repaired by
     // FEC is not NACKed, while an unrelated unrecoverable gap is still NACKed.
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
@@ -900,12 +923,95 @@ async fn test_buffer_fec_nack_not_sent_for_recovered_packet() {
     );
 }
 
-// TestBufferReportsRepairedAsLostOnlyWithFlexFEC of the original: not here yet, see the
-// header.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_reports_repaired_as_lost_only_with_flex_fec() {
+    const RTX_SSRC: u32 = 0x33333333;
+    const RTX_PT: u8 = 97;
+    let rtx_codec = webrtc::RtpCodecParameters {
+        rtp_codec_capability: webrtc::RtpCodecCapability {
+            mime_type: webrtc::MIME_TYPE_RTX.to_string(),
+            clock_rate: 90000,
+            sdp_fmtp_line: "apt=96".to_string(),
+            ..Default::default()
+        },
+        payload_type: RTX_PT,
+    };
+
+    for (name, codecs, upstream, total_lost) in [
+        (
+            "without FlexFEC",
+            vec![vp8_codec(), rtx_codec.clone()],
+            true,
+            0u32,
+        ),
+        (
+            "with FlexFEC",
+            vec![vp8_codec(), rtx_codec.clone(), flex_fec_codec()],
+            true,
+            1,
+        ),
+        // negotiated on a shared transport only for downstream FEC
+        (
+            "with FlexFEC, upstream disabled",
+            vec![vp8_codec(), rtx_codec.clone(), flex_fec_codec()],
+            false,
+            0,
+        ),
+    ] {
+        let factory = FactoryOfBufferFactory::new(500, 200)
+            .with_flex_fec(upstream)
+            .create_buffer_factory();
+        let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
+        let rtx_buff = new_buffer(&factory, RTX_SSRC);
+        factory.set_rtx_pair(RTX_SSRC, FEC_TEST_MEDIA_SSRC, "");
+
+        primary.lock.write().buffer_base.codec_type = webrtc::RtpCodecType::Video;
+        assert_eq!(
+            Ok(()),
+            primary.bind(
+                webrtc::RtpParameters {
+                    codecs,
+                    ..Default::default()
+                },
+                &vp8_codec().rtp_codec_capability,
+                0,
+            ),
+            "{name}"
+        );
+
+        let media =
+            rtptest::generate_vp8_packets(100, 10, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
+        const LOST_IDX: usize = 4;
+        for (i, pkt) in media.iter().enumerate() {
+            if i != LOST_IDX {
+                write_packet(&primary, pkt);
+            }
+        }
+
+        let mut retransmitted = media[LOST_IDX].clone();
+        retransmitted.ssrc = RTX_SSRC;
+        retransmitted.payload_type = RTX_PT;
+        retransmitted.sequence_number = 500;
+        let mut payload = media[LOST_IDX].sequence_number.to_be_bytes().to_vec();
+        payload.extend_from_slice(&media[LOST_IDX].payload);
+        retransmitted.payload = Bytes::from(payload);
+        write_packet(&rtx_buff, &retransmitted);
+
+        let rr = primary
+            .lock
+            .write()
+            .buffer_base
+            .get_rtcp_reception_report_locked(0);
+        let rr = rr.unwrap_or_else(|| panic!("{name}: a reception report"));
+        assert_eq!(total_lost, rr.total_lost, "{name}");
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_fec_decoder_recreated_on_stream_restart() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
 
     let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
@@ -999,7 +1105,9 @@ fn new_rtx_fec_test() -> RtxFecTest {
         payload_type: RTX_FEC_TEST_PT,
     };
 
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
     let mut r = RtxFecTest {
         primary: new_buffer(&factory, FEC_TEST_MEDIA_SSRC),
         fec_buff: new_buffer(&factory, FEC_TEST_FEC_SSRC),
@@ -1120,7 +1228,9 @@ async fn test_buffer_fec_uses_packets_retransmitted_after_arrival() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_base_rtx_repaired_history() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
     let buff = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     bind_fec_test_buffer(&buff);
 
@@ -1175,7 +1285,9 @@ async fn test_buffer_base_rtx_repaired_history() {
 // excluded from FlexFEC recovery.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_buffer_base_rtx_repaired_history_late_older_repair() {
-    let factory = FactoryOfBufferFactory::new(500, 200).create_buffer_factory();
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
     let buff = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
     bind_fec_test_buffer(&buff);
 
@@ -1212,4 +1324,20 @@ async fn test_buffer_base_rtx_repaired_history_late_older_repair() {
     assert!(b.is_rtx_repaired_locked(older_sn));
 }
 
-// TestFactorySetFlexFECEnabled of the original: not here yet, see the header.
+// TestFactorySetFlexFECEnabled checks that a factory's upstream FlexFEC setting
+// applies to the buffers it creates afterwards, and leaves earlier ones as they
+// were.
+#[test]
+fn test_factory_set_flex_fec_enabled() {
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(false)
+        .create_buffer_factory();
+    let before = new_buffer(&factory, 1001);
+
+    factory.set_flex_fec_enabled(true);
+    assert!(factory.is_flex_fec_enabled());
+    let after = new_buffer(&factory, 1002);
+
+    assert!(!before.lock.read().buffer_base.is_flex_fec_enabled);
+    assert!(after.lock.read().buffer_base.is_flex_fec_enabled);
+}

@@ -59,8 +59,6 @@
 //   is dropped without having been closed cancels `closed` too, so its workers end.
 // - `ResumeParticipant`'s `resolveICE` gives the ICE configuration by value: the original's
 //   never gives nil.
-// - Not here yet: downstream FlexFEC (livekit/livekit#5195), which is ported across the
-//   package in a step of its own: `WithFlexFEC` of the buffer factory in `NewRoom`.
 // Who holds whom: the room manager holds the room. The room holds its participants (until
 //   they are removed), the track manager with the published tracks, the proxy of its
 //   message and its two listeners. The participants hold the listeners, which hold the room
@@ -294,7 +292,8 @@ impl Room {
             buffer_factory: buffer::FactoryOfBufferFactory::new(
                 config.receiver.packet_buffer_size_video,
                 config.receiver.packet_buffer_size_audio,
-            ),
+            )
+            .with_flex_fec(config.publisher.flex_fec.enabled),
             config,
             room_config,
             limit_config,

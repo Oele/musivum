@@ -8,10 +8,7 @@
 // `Arc`, and the buffers and readers it makes point back to it weakly from their `OnClose`;
 // what the lock guards is `FactoryInner`. `rejectedPacketBuffer` is the variant `Rejected` of
 // `ReadWriteCloser` (its `Read` is not there, as above), and `go fn()` of the overflow
-// callbacks is `time::spawn`. Not here yet: the switch of upstream FlexFEC that the factories
-// hand to their buffers (`flexFECEnabled`, `WithFlexFEC`, `SetFlexFECEnabled`,
-// `IsFlexFECEnabled`, and the `SetFlexFECEnabled` of a new buffer in `GetOrNew`), which comes
-// with the downstream FlexFEC of livekit/livekit#5195 and is ported with it.
+// callbacks is `time::spawn`. `WithFlexFEC` takes and gives the factory of factories by value.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -80,6 +77,7 @@ impl ReadWriteCloser {
 pub struct FactoryOfBufferFactory {
     tracking_packets_video: usize,
     tracking_packets_audio: usize,
+    flex_fec_enabled: bool,
 }
 
 impl FactoryOfBufferFactory {
@@ -87,7 +85,14 @@ impl FactoryOfBufferFactory {
         Self {
             tracking_packets_video,
             tracking_packets_audio,
+            flex_fec_enabled: false,
         }
+    }
+
+    // WithFlexFEC permits upstream FlexFEC in the buffers of created factories.
+    pub fn with_flex_fec(mut self, enabled: bool) -> Self {
+        self.flex_fec_enabled = enabled;
+        self
     }
 
     pub fn create_buffer_factory(&self) -> Arc<Factory> {
@@ -96,6 +101,7 @@ impl FactoryOfBufferFactory {
             tracking_packets_video: self.tracking_packets_video,
             tracking_packets_audio: self.tracking_packets_audio,
             lock: RwLock::new(FactoryInner {
+                flex_fec_enabled: self.flex_fec_enabled,
                 rtp_buffers: HashMap::new(),
                 rtcp_readers: HashMap::new(),
                 rtx_pair: HashMap::new(),
@@ -117,6 +123,7 @@ pub struct Factory {
 
 // What the lock guards.
 pub(super) struct FactoryInner {
+    flex_fec_enabled: bool,
     pub(super) rtp_buffers: HashMap<u32, Arc<Buffer>>,
     pub(super) rtcp_readers: HashMap<u32, Arc<RtcpReader>>,
     rtx_pair: HashMap<u32, u32>, // repair -> base
@@ -138,6 +145,18 @@ impl Factory {
             return;
         }
         inner.on_overflow.push(Box::new(f));
+    }
+
+    // SetFlexFECEnabled permits upstream FlexFEC in the buffers this factory creates
+    // from now on, for example with a session's own setting. Buffers already
+    // created keep theirs, see BufferBase.SetFlexFECEnabled.
+    pub fn set_flex_fec_enabled(&self, enabled: bool) {
+        self.lock.write().flex_fec_enabled = enabled;
+    }
+
+    // IsFlexFECEnabled reports whether buffers created from now on permit upstream FlexFEC.
+    pub fn is_flex_fec_enabled(&self) -> bool {
+        self.lock.read().flex_fec_enabled
     }
 
     pub fn get_or_new(&self, packet_type: BufferPacketType, ssrc: u32) -> ReadWriteCloser {
@@ -173,6 +192,7 @@ impl Factory {
                     self.tracking_packets_video,
                     self.tracking_packets_audio,
                 );
+                buffer.set_flex_fec_enabled(f.flex_fec_enabled);
                 f.rtp_buffers.insert(ssrc, buffer.clone());
                 for (&repair, &base) in &f.rtx_pair {
                     if repair == ssrc {

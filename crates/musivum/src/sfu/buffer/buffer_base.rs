@@ -26,11 +26,10 @@
 //   `bucketSequenceNumberLocked` and `publisherExtSequenceNumberLocked` is an `Option`, and
 //   an empty RTX repair history is what a nil one is upstream (one that is allocated has at
 //   least `minRTXRepairedHistory` slots).
-// - Not here yet, as they come with the downstream FlexFEC of livekit/livekit#5195, which is
-//   ported in one piece later: `BufferBaseParams.IsFlexFECEnabled`, its check in
-//   `BindLocked` and `SetFlexFECEnabled` (upstream FlexFEC is always on here, as at v1.13.11),
-//   and the repairs that `handleIncomingPacketLocked` counts as lost for a publisher that
-//   negotiated FlexFEC (`rtpStats.UpdateRepaired`).
+// - The parameters are shared with what reads them without the lock and cannot be changed
+//   after the buffer is made, so `params.IsFlexFECEnabled`, which `SetFlexFECEnabled` sets
+//   under the lock, is `is_flex_fec_enabled` of the state, given its first value by the
+//   parameters.
 // - `readCond` is a condition variable on a read-write lock, which parking_lot does not
 //   have: `ReadCond` counts the broadcasts under a small lock of its own, and a waiter notes
 //   the count while it still holds the buffer's lock. `read_extended` waits on it as a
@@ -208,7 +207,11 @@ pub struct BufferBaseParams {
     pub is_reporting_enabled: bool,
     pub is_oob_sequence_number: bool,
     pub is_dd_restart_enabled: bool,
-    // `IsFlexFECEnabled` of the original: not here yet, see the header
+    // IsFlexFECEnabled permits upstream FlexFEC. A repair stream can be
+    // negotiated on a transport only because its subscriptions use FEC; it is
+    // then ignored and loss is reported as before.
+    // (The buffer reads it from `is_flex_fec_enabled` of its state: see the header.)
+    pub is_flex_fec_enabled: bool,
 }
 
 /// `readCond *sync.Cond` of the original, for the buffer's read-write lock: see the header.
@@ -369,6 +372,10 @@ pub(super) struct BufferBase {
     abs_capture_time_ext_id: u8,
 
     pub(super) is_restart_pending: bool,
+
+    // `params.IsFlexFECEnabled` of the original, which `SetFlexFECEnabled` changes under the
+    // lock: see the header
+    pub(super) is_flex_fec_enabled: bool,
 }
 
 impl BufferBase {
@@ -378,6 +385,7 @@ impl BufferBase {
             l = l.with_component(component);
         }
         l = l.with_values(&[("ssrc", &params.ssrc)]);
+        let is_flex_fec_enabled = params.is_flex_fec_enabled;
 
         Self {
             this,
@@ -435,6 +443,7 @@ impl BufferBase {
             codec_payload_type_not_found_count: 0,
             abs_capture_time_ext_id: 0,
             is_restart_pending: false,
+            is_flex_fec_enabled,
         }
     }
 
@@ -536,11 +545,11 @@ impl BufferBase {
 
         // find FlexFEC payload type, the repair stream is codec agnostic (no apt)
         for codec in &self.rtp_parameters.codecs {
-            // `b.params.IsFlexFECEnabled &&`: not here yet, see the header
             // strings.EqualFold: no letter of the name has another that folds to it
-            if codec
-                .mime_type
-                .eq_ignore_ascii_case(webrtc::MIME_TYPE_FLEX_FEC03)
+            if self.is_flex_fec_enabled
+                && codec
+                    .mime_type
+                    .eq_ignore_ascii_case(webrtc::MIME_TYPE_FLEX_FEC03)
             {
                 self.fec_payload_type = codec.payload_type;
                 break;
@@ -1209,8 +1218,16 @@ impl BufferBase {
             }
         }
 
-        // `b.rtpStats.UpdateRepaired()` of a repair that filled a loss, for a publisher that
-        // negotiated FlexFEC: not here yet, see the header
+        if is_rtx && flow_state.is_loss_filled && self.fec_payload_type != 0 {
+            // RTX retransmissions and FEC recoveries both arrive as repairs. Report
+            // them as lost only to publishers that negotiated FlexFEC, whose
+            // protection follows reported loss; other publishers keep seeing loss
+            // after repair, as before.
+            self.rtp_stats
+                .as_deref()
+                .expect(NOT_BOUND)
+                .update_repaired();
+        }
 
         if self.shared.params.is_oob_sequence_number {
             self.update_oob_nack_state(oob_sequence_number, arrival_time, raw_pkt.len());
@@ -1353,7 +1370,12 @@ impl BufferBase {
 }
 
 impl Buffer {
-    // SetFlexFECEnabled: not here yet, see the header
+    // SetFlexFECEnabled permits upstream FlexFEC, see BufferBaseParams. It must be
+    // called before Bind.
+    pub fn set_flex_fec_enabled(&self, enabled: bool) {
+        let mut lock = self.lock.write();
+        lock.buffer_base.is_flex_fec_enabled = enabled;
+    }
 
     // SetFECSSRC identifies the repair stream protecting this buffer. It can be
     // called before or after Bind; decoding starts once FlexFEC is negotiated.
