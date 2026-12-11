@@ -1,13 +1,12 @@
-// Ported from pion/turn, internal/proto/stun_conn.go at v5.0.13.
+// Ported from pion/turn, internal/proto/stun_conn.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust, on tokio. The connection is a `net::Conn`, read and
 // written from two tasks as Go's `net.Conn` is (behind a lock taken for each poll of it, as
 // tokio's `split` does); a write writes the whole frame, one writer at a time. `Close` ends a
 // read in progress (`net::err_closed`); the connection itself is closed when the last holder
 // lets go of it. The deadlines and `Conn()` (for RFC 6062's ConnectionBind, which is not
-// ported) are not here. `ReadFrom` copies what fits into the caller's buffer and gives the
-// frame's length, as Go's `copy` does; a connection that ends gives `UnexpectedEof` (Go's
-// `io.EOF`).
+// ported) are not here. A connection that ends gives `UnexpectedEof` (Go's `io.EOF`); the
+// errors of a frame are `InvalidData` errors that carry `Error`.
 
 use std::io;
 use std::pin::Pin;
@@ -28,6 +27,8 @@ pub enum Error {
     InvalidTurnFrame,
     #[error("data contains incomplete STUN or TURN frame")]
     IncompleteTurnFrame,
+    #[error("TURN frame is larger than the supplied buffer")]
+    TurnFrameTooLarge,
 }
 
 // STUNConn wraps a net.Conn and implements
@@ -40,10 +41,10 @@ pub struct StunConn {
     closed: CancellationToken,
 }
 
-const STUN_HEADER_SIZE: u16 = 20;
-const CHANNEL_DATA_PADDING: u16 = 4;
+const STUN_HEADER_SIZE: u32 = 20;
+const CHANNEL_DATA_PADDING: u32 = 4;
 const CHANNEL_DATA_NUMBER_SIZE: usize = 2;
-const CHANNEL_DATA_HEADER_SIZE: u16 = 4;
+const CHANNEL_DATA_HEADER_SIZE: u32 = 4;
 
 // Given a buffer give the last offset of the TURN frame
 // If the buffer isn't a valid STUN or ChannelData packet,
@@ -54,32 +55,33 @@ pub(crate) fn consume_single_turn_frame(b: &[u8]) -> Result<usize, Error> {
         return Err(Error::IncompleteTurnFrame);
     }
 
-    let mut datagram_size: u16;
+    // Use uint32 (not uint16) for the frame size: a ChannelData length field
+    // near the uint16 maximum (>= 0xFFFC) plus the 4-byte header overflows
+    // uint16 arithmetic and wraps to 0, making ReadFrom report a zero-size
+    // frame with a nil error without consuming any buffered data. The caller's
+    // read loop then spins forever.
+    let datagram_size: u32;
     if is_stun_message(b) {
-        datagram_size = u16::from_be_bytes([b[2], b[3]]).wrapping_add(STUN_HEADER_SIZE);
+        datagram_size = u32::from(u16::from_be_bytes([b[2], b[3]])) + STUN_HEADER_SIZE;
     } else if ChannelNumber(u16::from_be_bytes([b[0], b[1]])).valid() {
-        datagram_size =
-            u16::from_be_bytes([b[CHANNEL_DATA_NUMBER_SIZE], b[CHANNEL_DATA_NUMBER_SIZE + 1]]);
-        let padding_overflow =
-            datagram_size.wrapping_add(CHANNEL_DATA_PADDING) % CHANNEL_DATA_PADDING;
-        if padding_overflow != 0 {
-            datagram_size = datagram_size
-                .wrapping_add(CHANNEL_DATA_PADDING)
-                .wrapping_sub(padding_overflow);
-        }
-
-        datagram_size = datagram_size.wrapping_add(CHANNEL_DATA_HEADER_SIZE);
+        let data_len = u32::from(u16::from_be_bytes([
+            b[CHANNEL_DATA_NUMBER_SIZE],
+            b[CHANNEL_DATA_NUMBER_SIZE + 1],
+        ]));
+        // Round up to the nearest multiple of the 4-byte padding.
+        let padded_data_len = (data_len + CHANNEL_DATA_PADDING - 1) & !(CHANNEL_DATA_PADDING - 1);
+        datagram_size = padded_data_len + CHANNEL_DATA_HEADER_SIZE;
     } else if b.len() < STUN_HEADER_SIZE as usize {
         return Err(Error::IncompleteTurnFrame);
     } else {
         return Err(Error::InvalidTurnFrame);
     }
 
-    if b.len() < datagram_size as usize {
+    if (b.len() as u64) < u64::from(datagram_size) {
         return Err(Error::IncompleteTurnFrame);
     }
 
-    Ok(datagram_size as usize)
+    Ok(datagram_size as usize) // max frame size is 65540, always fits in usize
 }
 
 impl StunConn {
@@ -93,7 +95,7 @@ impl StunConn {
         }
     }
 
-    /// The address of the other end (Go's `nextConn.RemoteAddr()`).
+    // RemoteAddr returns the connected peer, which may differ from a DNS result.
     pub fn remote_addr(&self) -> Addr {
         self.next_conn.lock().remote_addr()
     }
@@ -144,14 +146,26 @@ impl StunConn {
                         ));
                     }
                     Ok(n) => {
-                        let m = n.min(payload.len());
-                        payload[..m].copy_from_slice(&buff[..m]);
+                        // Reject a frame whose declared size does not fit in the caller's
+                        // buffer instead of reporting more bytes than were copied: the
+                        // net.PacketConn contract forbids n > len(payload), and callers
+                        // slicing payload[:n] would panic. The frame is consumed so the
+                        // stream framing stays aligned for the next read.
+                        if n > payload.len() {
+                            buff.drain(..n);
+
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                Error::TurnFrameTooLarge,
+                            ));
+                        }
+                        payload[..n].copy_from_slice(&buff[..n]);
                         buff.drain(..n);
                         drop(buff);
 
                         return Ok((n, self.remote_addr()));
                     }
-                    Err(Error::IncompleteTurnFrame) => {}
+                    Err(_) => {}
                 }
             }
 

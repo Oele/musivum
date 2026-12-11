@@ -1,9 +1,10 @@
-// Ported from pion/turn, internal/proto/stun_conn_test.go at v5.0.13.
+// Ported from pion/turn, internal/proto/stun_conn_test.go at v5.1.3.
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. The mock connection answers for the trait
 // `net::Conn`; it has no deadlines (the port has none), so "nextConn Called" checks
 // `LocalAddr` and `Close` only, and `Close` is the port's (it ends reads; the mock is not told).
-// The address a read gives cannot be nil: the mock's remote address stands for it.
+// The address a read gives cannot be nil: the mock's remote address stands for it. The
+// error a read gives is matched by its text (`errors.Is`).
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -14,6 +15,7 @@ use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::*;
+use crate::webrtc::turn::internal::proto::{ChannelData, MIN_CHANNEL_NUMBER};
 use crate::webrtc::turn::net::Addr;
 
 #[derive(Default)]
@@ -120,10 +122,114 @@ async fn test_stun_conn() {
         let stun_conn = StunConn::new(Box::new(test_conn));
         *stun_conn.buff.lock() = vec![0x40, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 
-        let (n, addr) = stun_conn.read_from(&mut []).await.unwrap();
+        let (n, addr) = stun_conn.read_from(&mut [0; 8]).await.unwrap();
         assert_eq!(n, 8, "Padding");
         assert_eq!(Addr::Tcp(MOCK_ADDR), addr, "Padding");
         assert!(did_remote_addr.load(Ordering::SeqCst), "Padding");
+    }
+
+    // Frame Larger Than Buffer
+    {
+        // A complete ChannelData frame of 65540 bytes cannot fit in a
+        // 1600-byte buffer. ReadFrom must reject it rather than report more
+        // bytes than it copied, and it must consume the frame so the next
+        // one still parses.
+        let mut next = ChannelData {
+            data: vec![1, 2, 3, 4, 5],
+            number: ChannelNumber(MIN_CHANNEL_NUMBER),
+            ..Default::default()
+        };
+        next.encode();
+
+        let stun_conn = StunConn::new(Box::new(MockConn::default()));
+        let mut buff = channel_data_frame(0xFFFF, 65540);
+        buff.extend_from_slice(&next.raw);
+        *stun_conn.buff.lock() = buff;
+
+        let mut payload = vec![0u8; 1600];
+        let err = stun_conn.read_from(&mut payload).await.unwrap_err();
+        assert_eq!(
+            Error::TurnFrameTooLarge.to_string(),
+            err.to_string(),
+            "Frame Larger Than Buffer"
+        );
+
+        let (n, _) = stun_conn.read_from(&mut payload).await.unwrap();
+        assert_eq!(next.raw.len(), n, "Frame Larger Than Buffer");
+    }
+}
+
+// channelDataFrame builds a ChannelData frame of total size bytes whose
+// declared length field is length.
+fn channel_data_frame(length: u16, size: usize) -> Vec<u8> {
+    let mut b = vec![0u8; size];
+    b[0..2].copy_from_slice(&MIN_CHANNEL_NUMBER.to_be_bytes());
+    b[2..4].copy_from_slice(&length.to_be_bytes());
+
+    b
+}
+
+// oldPaddedSize replicates the original uint16 padding math, widened to
+// uint32 so its arithmetic never overflows. It is the reference for proving
+// the rewritten padding formula is equivalent.
+fn old_padded_size(x: u32) -> u32 {
+    let mut s = x;
+    let padding_overflow = (s + CHANNEL_DATA_PADDING) % CHANNEL_DATA_PADDING;
+    if padding_overflow != 0 {
+        s = (s + CHANNEL_DATA_PADDING) - padding_overflow;
+    }
+
+    s
+}
+
+// TestPaddingFormulaEquivalence exhaustively proves the rewritten padding
+// formula matches the original one for every possible uint16 length.
+#[test]
+fn test_padding_formula_equivalence() {
+    for x in 0u32..=0xFFFF {
+        let padded = (x + CHANNEL_DATA_PADDING - 1) & !(CHANNEL_DATA_PADDING - 1);
+        assert_eq!(
+            old_padded_size(x),
+            padded,
+            "padding formula diverged at {x}"
+        );
+    }
+}
+
+// TestConsumeSingleTURNFrameLengthOverflow covers the length values whose
+// frame size overflowed uint16 arithmetic and wrapped to a small (or zero)
+// size, making ReadFrom return a valid frame that consumed nothing.
+#[test]
+fn test_consume_single_turn_frame_length_overflow() {
+    // ChannelData
+    for l in 0xFFF8u32..=0xFFFF {
+        // 16 available bytes can never hold a frame this large.
+        let r = consume_single_turn_frame(&channel_data_frame(l as u16, 16));
+        assert_eq!(
+            Err(Error::IncompleteTurnFrame),
+            r,
+            "ChannelData: length={l:#x}"
+        );
+    }
+
+    // STUN
+    {
+        // A declared length of 0xFFFD used to wrap to a 17-byte frame.
+        let mut b = vec![0u8; STUN_HEADER_SIZE as usize];
+        b[1] = 0x01; // binding request
+        b[2..4].copy_from_slice(&0xFFFDu16.to_be_bytes());
+        b[4..8].copy_from_slice(&0x2112A442u32.to_be_bytes()); // magic cookie
+        assert!(is_stun_message(&b), "STUN");
+
+        let r = consume_single_turn_frame(&b);
+        assert_eq!(Err(Error::IncompleteTurnFrame), r, "STUN");
+    }
+
+    // Max Frame
+    {
+        // The largest legal ChannelData frame is computed exactly.
+        let r = consume_single_turn_frame(&channel_data_frame(0xFFFF, 65540));
+        assert_eq!(Ok(65540), r, "Max Frame");
     }
 }
 
