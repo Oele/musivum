@@ -23,22 +23,22 @@
 //   `OnceLock`, set before `new` returns.
 // - `for _, c := range codecs { c.RTCPFeedback = rtcpFeedback }` of the original writes to
 //   a copy of each codec and changes nothing; it is a comment here.
-// - `applySettings` takes a copy of the settings in its first locked part, computes the
-//   layers from the copy, and reads the settings again in the second, where upstream checks
-//   that the copy is still the current one and reads it (that check came with FlexFEC, see
-//   below).
+// - Settings are values (`Option<livekit::UpdateTrackSettings>`), where the original keeps a
+//   pointer to settings that are replaced, never changed: `Bound` changes them in place (the
+//   original clones them first, as the subscription shares them), and
+//   `UpdateSubscriberSettings` keeps a copy of the merged settings it is given (the original
+//   keeps them as they are). `applySettings` takes a copy in its first locked part and
+//   computes the layers from it; the check in the second that a newer update has not
+//   replaced them compares them by value, where the original compares the pointers: settings
+//   equal to the ones it computed from are the same settings to apply.
 // - `onSubscribeStreamStarted` (`atomic.Value` upstream) is behind a lock. `on_close(None)`
 //   is upstream's nil function: it takes the callback away.
 // - The reporter (`roomobs`) is left out: the field, and in `on_stats_update` everything
 //   after the call on the telemetry listener, which only feeds it.
 // - A callback that is given an identifier gets it by reference; one that is shared with
 //   the media track's subscriptions is an `Arc`.
-// - Not here yet: downstream FlexFEC (livekit/livekit#5195), which is ported across the
-//   package in a step of its own: `EnableFlexFEC` and `OnFECSent` of the down track's params
-//   in `NewSubscribedTrack`; in `Bound`, the clone of the settings before `Disabled` is
-//   cleared; in `UpdateSubscriberSettings`, keeping the merged settings as they are given;
-//   in `applySettings`, the check that the settings are still the ones it computed from, and
-//   `SetFECProtection`.
+// - `mergeSubscriberSettings` of subscribedtrack_fec.go is in a module of this file's
+//   (subscribedtrack_fec.rs), whose tests reach the fields of the subscribed track.
 
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -62,6 +62,7 @@ use crate::sfu::TrackReceiver as _;
 use crate::sfu::buffer;
 use crate::sfu::utils::Debouncer;
 use crate::telemetry;
+use crate::telemetry::prometheus;
 use crate::utils as sutils;
 use crate::warnw;
 use crate::webrtc;
@@ -261,8 +262,8 @@ impl SubscribedTrack {
             supports_codec_change: params.subscriber.supports_codec_change(),
             enable_start_at_desired_quality: params.enable_start_at_desired_quality,
             rtx_budget: params.subscriber_config.rtx_budget,
-            enable_flex_fec: false,
-            on_fec_sent: None,
+            enable_flex_fec: params.subscriber_config.flex_fec.enabled,
+            on_fec_sent: Some(Arc::new(prometheus::record_fec_downstream)),
             listener,
         })?;
 
@@ -440,6 +441,9 @@ impl SubscribedTrack {
         self.dt().pub_mute(muted);
     }
 
+    // UpdateSubscriberSettings takes settings already merged with earlier updates
+    // by the subscription, see mergeSubscriberSettings. They are stored as is and
+    // must not be changed after the call.
     pub fn update_subscriber_settings(
         &self,
         settings: &livekit::UpdateTrackSettings,
@@ -506,16 +510,15 @@ impl SubscribedTrack {
         }
 
         let s = self.settings_lock.lock();
-        if settings_version != s.settings_version {
+        if settings_version != s.settings_version || s.settings.as_ref() != Some(&settings) {
             // a newer settings has superseded this one
             return;
         }
-        // the settings are never taken away once there are some
-        let Some(settings) = &s.settings else {
-            return;
-        };
 
         debugw!(self.logger, "applying subscriber track settings", "settings" => settings);
+        if let Some(fec) = &settings.fec {
+            dt.set_fec_protection(Some(fec));
+        }
         if settings.disabled {
             dt.mute(true);
             return;
@@ -798,6 +801,10 @@ impl sfu::DownTrackListener for SubscribedTrack {
         SubscribedTrack::on_stream_started(self, elapsed);
     }
 }
+
+#[path = "subscribedtrack_fec.rs"]
+mod subscribedtrack_fec;
+pub(super) use subscribedtrack_fec::merge_subscriber_settings;
 
 #[cfg(test)]
 #[path = "subscribedtrack_test.rs"]

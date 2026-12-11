@@ -58,9 +58,10 @@
 //   copy names every field, so the compiler asks for a new one.
 //   `UpdateDataTrackSubscriptionOptions` makes no copy of its own: the options are `Copy` and
 //   prost keeps no unknown fields.
-// - Not here yet: downstream FlexFEC (livekit/livekit#5195), which is ported across the
-//   package in a step of its own: in `mediaTrackSubscription.setSettings`, the merge of new
-//   settings with the earlier ones (`mergeSubscriberSettings`).
+// - `mediaTrackSubscription` and the three of its methods that subscribedtrack_fec_test.rs
+//   uses are visible in the package (`pub(super)`), as the original's are to its tests there;
+//   so are the types it dereferences to (`trackSubscription` and what its lock guards), not
+//   their fields.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -73,7 +74,7 @@ use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
-use super::{Error, SubscribePacer};
+use super::{Error, SubscribePacer, merge_subscriber_settings};
 use crate::go::atomic;
 #[cfg(not(test))]
 use crate::go::time::MINUTE;
@@ -1860,7 +1861,7 @@ impl SubscriptionManager {
 
 // `T` is what the lock guards of the struct this one is embedded in.
 #[derive(Default)]
-struct TrackSubscription<T> {
+pub(super) struct TrackSubscription<T> {
     subscriber_id: livekit::ParticipantId,
     track_id: livekit::TrackId,
     logger: Logger,
@@ -2092,7 +2093,7 @@ impl<T> TrackSubscriptionInner<T> {
 // --------------------------------------------------------------------------------------
 
 #[derive(Default)]
-struct MediaTrackSubscription {
+pub(super) struct MediaTrackSubscription {
     track_subscription: TrackSubscription<MediaTrackSubscriptionInner>,
 
     event_sent: atomic::Bool,
@@ -2108,7 +2109,7 @@ struct MediaTrackSubscription {
 
 // The fields of `mediaTrackSubscription` that the lock of the embedded struct guards.
 #[derive(Default)]
-struct MediaTrackSubscriptionInner {
+pub(super) struct MediaTrackSubscriptionInner {
     settings: Option<livekit::UpdateTrackSettings>,
     subscribed_track: Option<Arc<dyn SubscribedTrack>>,
     bound: bool,
@@ -2123,7 +2124,7 @@ impl Deref for MediaTrackSubscription {
 }
 
 impl MediaTrackSubscription {
-    fn new(
+    pub(super) fn new(
         subscriber_id: livekit::ParticipantId,
         track_id: livekit::TrackId,
         l: Logger,
@@ -2142,7 +2143,7 @@ impl MediaTrackSubscription {
         Arc::new(s)
     }
 
-    fn set_subscribed_track(&self, track: Option<Arc<dyn SubscribedTrack>>) {
+    pub(super) fn set_subscribed_track(&self, track: Option<Arc<dyn SubscribedTrack>>) {
         let (old_track, settings) = {
             let mut s = self.lock.write();
             let old_track = std::mem::replace(&mut s.outer.subscribed_track, track.clone());
@@ -2177,14 +2178,15 @@ impl MediaTrackSubscription {
         }
     }
 
-    fn set_settings(&self, settings: &livekit::UpdateTrackSettings) {
-        let sub_track = {
+    pub(super) fn set_settings(&self, settings: &livekit::UpdateTrackSettings) {
+        let (settings, sub_track) = {
             let mut s = self.lock.write();
+            let settings = merge_subscriber_settings(s.outer.settings.as_ref(), settings);
             s.outer.settings = Some(settings.clone());
-            s.outer.subscribed_track.clone()
+            (settings, s.outer.subscribed_track.clone())
         };
         if let Some(sub_track) = sub_track {
-            sub_track.update_subscriber_settings(settings, false);
+            sub_track.update_subscriber_settings(&settings, false);
         }
     }
 
