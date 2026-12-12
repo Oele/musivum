@@ -35,7 +35,7 @@ fn test_owd_estimator_step_rise_without_long_term_delta() {
     assert_eq!(Duration::from_millis(300).nanoseconds(), estimate);
 }
 
-// New for musivum from here on. The expected values are the original's: they were printed by a
+// New for Musivum from here on. The expected values are the original's: they were printed by a
 // Go test that feeds these same series to the estimator of mediatransportutil at
 // v0.0.0-20261014192331-dd8e31a0adc0 and reads its fields after every update. The fix of a zero
 // long term delta, which the version above has, leaves them as they are.

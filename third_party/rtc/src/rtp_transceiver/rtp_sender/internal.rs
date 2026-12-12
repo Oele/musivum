@@ -230,7 +230,7 @@ impl RTCRtpSenderInternal {
             let mut rtp_parameters = media_engine
                 .get_rtp_parameters_by_kind(self.kind(), RTCRtpTransceiverDirection::Sendonly);
 
-            // musivum's patch: the transceiver's codecs, as pion's `RTPSender.GetParameters`
+            // Musivum's patch: the transceiver's codecs, as pion's `RTPSender.GetParameters`
             // gives them (the media engine's of this kind until preferences are set), where
             // this crate gave the preferences only.
             rtp_parameters.codecs =

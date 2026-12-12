@@ -1,6 +1,6 @@
 // Ported from LiveKit, pkg/telemetry/prometheus/rooms_included.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. The gauge is musivum's own (see the module's
+// Changes: translated from Go to Rust. The gauge is Musivum's own (see the module's
 // description), a static; `prometheus.NewGauge` and `prometheus.Register` mark it as
 // registered, which cannot fail here, and only a registered gauge is gathered, so the metric
 // is exported only once `InitRoomIncludedStats` has had a pattern, as upstream. The constant
@@ -83,7 +83,7 @@ pub fn room_included_ended(room_name: &livekit::RoomName) {
 // The tests that look at the gauges of rooms exactly (`livekit_room_total` and the one of this
 // file) hold this lock to write, and the tests that start and end rooms (those of the room
 // manager and of the node's statistics) hold it to read: upstream's run in a process of their
-// own package, where all tests of the crate share these gauges here. New for musivum.
+// own package, where all tests of the crate share these gauges here. New for Musivum.
 #[cfg(test)]
 pub(crate) static ROOM_GAUGE_TESTS: RwLock<()> = RwLock::new(());
 

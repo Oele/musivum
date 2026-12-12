@@ -16,7 +16,7 @@
 // TRIALS (default 20), GAP_MS between alice's join and bob's (default 2000), PAGE_PORT
 // (default 39512), CHROME as for run.js. LOOPBACK=1 gives Chrome its loopback candidates
 // (`--allow-loopback-in-peer-connection`); on a host whose firewall rewrites loopback
-// traffic, half the joins then fail against LiveKit as against musivum, so it is off by
+// traffic, half the joins then fail against LiveKit as against Musivum, so it is off by
 // default, as in Chrome itself.
 const crypto = require('crypto');
 const fs = require('fs');

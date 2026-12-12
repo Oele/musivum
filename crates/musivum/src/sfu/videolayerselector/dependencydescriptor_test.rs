@@ -10,7 +10,7 @@
 // - `TestDependencyDescriptorSelectAllocations`: the assertion on allocations per call is
 //   left out, see there. The calls are made as often as `testing.AllocsPerRun` makes them.
 // - `hex_decode_string` stands in for Go's `hex.DecodeString`.
-// - The two tests at the end are new for musivum and say so.
+// - The two tests at the end are new for Musivum and say so.
 // - The fixture of `TestDDSelectorAppliesStructureFromPreviouslyDroppedFrame` is in
 //   ddforwarder_test.rs, as it is in the original.
 

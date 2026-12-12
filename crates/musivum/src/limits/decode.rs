@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/limits/decode.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Go's untyped constants are `usize` here, the type
-// they are compared with in musivum; a caller that needs another casts at the comparison.
+// they are compared with in Musivum; a caller that needs another casts at the comparison.
 
 // Decode budgets bound the work and memory of decoding one client message, in
 // proportion to the size limit of the path that accepts it. A message over its

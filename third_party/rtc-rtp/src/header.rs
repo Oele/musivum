@@ -107,7 +107,7 @@ pub struct Header {
     pub extensions: Vec<Extension>,
     /// Padding bytes appended to the extension block so it ends on a 32-bit boundary.
     pub extensions_padding: usize,
-    /// musivum's patch: how many padding octets follow the payload when `padding` is set, as
+    /// Musivum's patch: how many padding octets follow the payload when `padding` is set, as
     /// `Header.PaddingSize` of pion/rtp. Filled in when a packet is unmarshalled. When
     /// marshalling, zero keeps this crate's behaviour (pad to a multiple of four octets).
     pub padding_size: u8,

@@ -73,7 +73,7 @@ impl<'de> Deserialize<'de> for RoomConfiguration {
 
 // The original logs the room configuration through `logger.Proto`, which leaves out, field
 // by field, what the protocol marks as sensitive (the secrets of an egress, metadata).
-// musivum has no such logger. So that a log line cannot give those away, this writes the
+// Musivum has no such logger. So that a log line cannot give those away, this writes the
 // fields of the message itself that are not marked, the length of its metadata as the
 // protocol's format for it says, and of what lies deeper only that it is there: whether
 // there is an egress, and the names of the agents.

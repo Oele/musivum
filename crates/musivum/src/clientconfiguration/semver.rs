@@ -1,6 +1,6 @@
 //! What the Go package `golang.org/x/mod/semver` says about version strings, as far as the
 //! rules of this package ask it: whether a string is a semantic version, and which of two is
-//! the later one. Written new for musivum from Semantic Versioning 2.0.0 and from the two
+//! the later one. Written new for Musivum from Semantic Versioning 2.0.0 and from the two
 //! things that package's documentation says it does differently: a version starts with "v",
 //! and "v1" and "v1.2", with nothing behind them, are short for "v1.0.0" and "v1.2.0". The
 //! reference test holds it against the original.

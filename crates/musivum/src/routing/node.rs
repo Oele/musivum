@@ -5,7 +5,7 @@
 // statistics are `None` for a node made from a message, as nil in the original, and updating
 // them there panics as it does. `NewLocalNode` returns an `Arc` (the node is shared by the
 // router, the room manager and the signal server) and takes the configuration as an `Option`;
-// it takes the statistics' configuration from musivum's configuration, which does not read
+// it takes the statistics' configuration from Musivum's configuration, which does not read
 // `node_stats`, so the defaults are used (`DefaultNodeStatsConfig`, see nodestats.rs).
 // `runtime.NumCPU()` is `hwstats::num_cpu()`. A node whose statistics are nil panics in
 // `SecondsSinceNodeStatsUpdate`, as the original does.
@@ -66,7 +66,7 @@ impl LocalNodeImpl {
             node.ip = conf.rtc.rtc_config.node_ip.primary_ip();
             node.region = conf.region.clone();
         }
-        // `nsc = &conf.NodeStats`: not read by musivum's configuration, the defaults
+        // `nsc = &conf.NodeStats`: not read by Musivum's configuration, the defaults
         let node_stats = NodeStats::new(None, now_unix);
 
         Ok(Arc::new(LocalNodeImpl {

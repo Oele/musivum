@@ -32,7 +32,7 @@ generated and consumed inside, bandwidth estimation and pacing are its own
 (`RtcConfig::enable_bwe`, `Event::EgressBitrateEstimate`). Incoming RTCP does not reach the
 application except as a copy for debugging (`RtcConfig::enable_raw_packets`: "should not be
 enabled outside of tests and troubleshooting"), and the application can send two kinds of
-RTCP (`DirectApi::send_pli_feedback`, `send_app_specific_feedback`). On str0m, musivum
+RTCP (`DirectApi::send_pli_feedback`, `send_app_specific_feedback`). On str0m, Musivum
 would keep LiveKit's layer selection and stream allocation and replace its retransmission,
 feedback, estimation, pacing, probing and statistics from reports with str0m's: a different
 server with LiveKit's signalling, not a port. That decided it without running it. It stays
@@ -48,7 +48,7 @@ one too.
 peer connection with a background task that drives the core and does the I/O. It binds
 sockets of its own for every connection (`PeerConnectionBuilder::with_udp_addrs`), so all
 connections of a server cannot share one UDP port, which is how LiveKit is usually run and
-what a homeserver with calls built in wants from its firewall. musivum drives `rtc` itself,
+what a homeserver with calls built in wants from its firewall. Musivum drives `rtc` itself,
 as the experiment does. The 0.17 line of `webrtc`, the older direct port of pion, is in
 maintenance.
 
@@ -100,12 +100,12 @@ hard-coded.
    crate with one field more (`Header::padding_size`, as pion has it), used through
    `[patch.crates-io]`. [Upstream RTP padding issue](https://github.com/webrtc-rs/rtc/issues/327)
 2. **RTCP stops at the interceptors.** By design: an application gets RTCP when one of its
-   own interceptors marks it (`Attribute::DeliverToApplication`). musivum's own interceptor
+   own interceptors marks it (`Attribute::DeliverToApplication`). Musivum's own interceptor
    is where the ported code takes RTP and RTCP anyway.
 3. **RTX from a publisher is unwrapped above the interceptors**, and its padding-only
    packets are dropped there. LiveKit's buffer unwraps RTX itself and counts it as such. At
    the interceptor closest to the wire the packets are still as they arrived, so that is
-   where musivum takes them: the counterpart of pion's buffer factory.
+   where Musivum takes them: the counterpart of pion's buffer factory.
 4. **`RTCRtpSender::write_rtp` takes only the track's own SSRC.** RTX and padding on the
    repair SSRC go through `RTCPeerConnection::handle_write`, which takes them.
 5. **A transceiver's codecs are not pion's.** `rtc` gives a sender no codecs until codec
@@ -132,7 +132,7 @@ hard-coded.
    later nomination (a full agent to a pair of higher priority, a lite one always), selects
    a pair nominated before its check when the check succeeds, and a lite agent sends no
    checks. A client's first nominated pair usually has a peer-reflexive remote, its first
-   check coming before its candidates; when it nominated a better pair later, musivum went
+   check coming before its candidates; when it nominated a better pair later, Musivum went
    on sending DTLS and media to the first. On loopback that still arrived; behind a phone's
    hotspot ICE connected and the connection never did (found in production, 2026-11-14).
    `third_party/rtc-ice` is `rtc-ice` 0.21.3 with pion's rules (`MUSIVUM.md`,
@@ -140,7 +140,7 @@ hard-coded.
    peer-reflexive candidate by one signalled at its address (RFC 8838, 11.4), which `rtc`
    did not do either. Since 0.21.3 `rtc-ice` itself has a lite agent follow the latest
    nomination; for a full agent it keeps the first one on purpose (RFC 8445, 8.1.1), where
-   musivum follows pion. pion's rule in turn keeps a selected pair that has died against a
+   Musivum follows pion. pion's rule in turn keeps a selected pair that has died against a
    nomination of a pair of lower priority (a client whose UDP path died, moving to ICE-TCP);
    LiveKit since livekit/livekit#5333 follows such a nomination once the selected pair has
    had no STUN for 3 s (its nomination follower, a binding request handler on pion's agent),
@@ -148,7 +148,7 @@ hard-coded.
 7. **Its DTLS handshake waits a second before it sends a flight again.** `rtc` builds its
    DTLS configuration with the dtls crate's default (1 s, seven times at most) and has no
    setting for it; LiveKit sets pion's to 100 ms. With 30% loss while two browsers joined
-   (`tests/netem`, `setup-loss-30`) LiveKit connected in under a second and musivum not
+   (`tests/netem`, `setup-loss-30`) LiveKit connected in under a second and Musivum not
    within the client's ten seconds after ICE. `third_party/rtc` has the setting
    (`SettingEngineBuilder::with_dtls_retransmission_interval`), the layer's engine
    `set_dtls_retransmission_interval`, and the transport sets LiveKit's 100 ms: set-up in
@@ -161,7 +161,7 @@ hard-coded.
    compared with the security advisories pion had published for the code they port (dtls,
    stun, rtp, interceptor, webrtc: thirteen). Eleven did not apply: fixed in 0.21.2 already,
    not reachable from WebRTC (session resumption), impossible in safe Rust (a data race), or
-   in code musivum does not use (the library's interceptors; musivum's ported downtrack gives
+   in code Musivum does not use (the library's interceptors; Musivum's ported downtrack gives
    every retransmission a new RTX sequence number). Two did, in `rtc-dtls`: AES-GCM and
    AES-CCM records took a random explicit nonce, which can repeat under a key
    (GHSA-9f3f-wv7r-qc8r), and a server verified the client's certificate flight again for
@@ -185,7 +185,7 @@ None of these changes the structure of the port.
 
 ## The connection layer, and what building it found
 
-`crates/musivum/src/webrtc/peerconnection/` is musivum's peer connection on `rtc`: a node
+`crates/musivum/src/webrtc/peerconnection/` is Musivum's peer connection on `rtc`: a node
 with one UDP socket for all its connections, a `PeerConnection` with pion's method names
 and callbacks, and the door LiveKit's buffer factory came through (`PacketSink`: every
 incoming RTP packet as bytes and every RTCP packet, RTX, FEC and padding included).
@@ -363,4 +363,4 @@ done since, the others each with a stand-in on the transport's side:
 - `pkg/rtc/transport.go` is ported against `RTCPeerConnection`, whose negotiation calls have
   pion's shape; the connections of a node are driven from tasks that own one UDP socket.
 - LiveKit's two pion interceptors (`pkg/sfu/interceptor`) and its buffer factory become one
-  interceptor of musivum's.
+  interceptor of Musivum's.

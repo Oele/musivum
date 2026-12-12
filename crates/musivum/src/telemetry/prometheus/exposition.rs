@@ -1,5 +1,5 @@
 //! Prometheus' text exposition format, version 0.0.4: what a scrape of the metrics endpoint
-//! reads. Written new for musivum, after what the Go client that LiveKit is built with
+//! reads. Written new for Musivum, after what the Go client that LiveKit is built with
 //! writes (`prometheus/client_golang` v1.25.0 with `prometheus/common` v0.73.1, both
 //! Apache-2.0): its registry's `Gather` and `expfmt`'s `MetricFamilyToText` for the order
 //! and the text, `expfmt.NegotiateAccept` with goautoneg's `ParseAccept` (BSD-3-Clause) for

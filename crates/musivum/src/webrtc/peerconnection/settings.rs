@@ -79,7 +79,7 @@ pub struct SettingEngine {
     pub ignore_rid_pause_for_recv: bool,
     /// `SetDTLSRetransmissionInterval`: how long the DTLS handshake waits for an answer to a
     /// flight before it sends the flight again. `None`: the library's (1 s). `rtc` has the
-    /// setting through musivum's patch (`third_party/rtc/MUSIVUM.md`).
+    /// setting through Musivum's patch (`third_party/rtc/MUSIVUM.md`).
     pub dtls_retransmission_interval: Option<Duration>,
     /// pion's `DisableActiveTCP`, the other way round and off unless set: whether the
     /// connection has active TCP candidates (one for each address it advertises, with port

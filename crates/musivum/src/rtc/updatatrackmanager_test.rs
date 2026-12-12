@@ -2,7 +2,7 @@
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks. The manager holds its
 // participant weakly, as the participant gives it: the test holds it. The tests after
-// upstream's are new for musivum. What they expect is the original's: it is what a Go test
+// upstream's are new for Musivum. What they expect is the original's: it is what a Go test
 // laid over `pkg/rtc` at v1.13.11 printed for the same calls, but for what closing tells the
 // listener (livekit/livekit#5246) and for the tracks adding refuses (livekit/livekit#5335),
 // which are v1.14.0's.
@@ -122,7 +122,7 @@ fn test_up_data_track_manager_close() {
 }
 
 // ------------------------------------------------
-// New for musivum, from here on.
+// New for Musivum, from here on.
 
 fn new_data_track(pub_handle: u16, name: &str) -> Arc<FakeDataTrack> {
     let dt = Arc::new(FakeDataTrack::default());

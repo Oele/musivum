@@ -1,7 +1,7 @@
 // Ported from LiveKit's protocol, logger/config.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; only the struct, with the fields that YAML sets (its
-// `json` tags are not here: nothing writes or reads it as JSON in musivum). Its
+// `json` tags are not here: nothing writes or reads it as JSON in Musivum). Its
 // lock, the observers of an update (`Update`, `AddUpdateObserver`), `ResolveComponentLevel`
 // and `MarshalYAML` are left out: they belong to the logger that is set up from this, which
 // `crate::protocol::logger` does not have yet. The struct is here, next to the

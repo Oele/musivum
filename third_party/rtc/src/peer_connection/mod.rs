@@ -1476,7 +1476,7 @@ impl RTCPeerConnection {
                                 transceiver.set_direction(RTCRtpTransceiverDirection::Recvonly);
                             }
 
-                            // musivum's patch: the preferences stay, as pion's do.
+                            // Musivum's patch: the preferences stay, as pion's do.
                             transceiver.set_remote_codecs_from_remote_description(
                                 media,
                                 &self.media_engine,
@@ -1562,7 +1562,7 @@ impl RTCPeerConnection {
 
                         transceiver.set_current_direction(direction);
 
-                        // musivum's patch: the preferences stay, as pion's do.
+                        // Musivum's patch: the preferences stay, as pion's do.
                         transceiver
                             .set_remote_codecs_from_remote_description(media, &self.media_engine)?;
                     }

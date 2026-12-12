@@ -2,7 +2,7 @@
 //! peer connection and the buffers.
 //!
 //! Upstream the files of this package are pion interceptors: objects pion calls when a remote
-//! stream is bound and whose readers it passes a stream's packets through. musivum's
+//! stream is bound and whose readers it passes a stream's packets through. Musivum's
 //! connection has no interceptors of the application's; it has one [`crate::webrtc::PacketSink`].
 //! [`BufferFactorySink`] is that sink. It writes what the connection receives into the
 //! buffers of a [`crate::sfu::buffer::Factory`] and calls what the interceptors became:

@@ -7,7 +7,7 @@
 //
 // against a server started with one of run.sh's configurations, for instance
 // `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:39500.
-// With rtc 0.21.1 under musivum bob missed one of the two in 4 of 4 trials (2 of 4 with
+// With rtc 0.21.1 under Musivum bob missed one of the two in 4 of 4 trials (2 of 4 with
 // TWO_PC=1): a renegotiation made the library forget a simulcast track's streams, so a later
 // unpublish did not end it (docs/webrtc-library.md). With 0.21.2, and against LiveKit: none.
 //

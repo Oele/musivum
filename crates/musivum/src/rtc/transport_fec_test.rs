@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/rtc/transport_fec_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The offer of `TestMediaEngineRegistersFlexFEC` is made
-// by a connection of musivum's layer on a node of its own, where the original uses pion's API.
+// by a connection of Musivum's layer on a node of its own, where the original uses pion's API.
 // The subtests are blocks or loops that carry their names in the messages of their
 // assertions. `*c`, the copy of a configuration in `TestWebRTCConfigSetFlexFEC`, is a clone.
 // The transports of the single peer connection tests have the configuration of

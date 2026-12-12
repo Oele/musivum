@@ -8,7 +8,7 @@
 // regard to case; the two tests that have a mapped address validated that does not route back
 // use 127.0.0.2, on which nothing listens, where the original uses 203.0.113.1 (TEST-NET-3),
 // so that no probe is sent off the machine. The tests after `free_udp_addr` are new for
-// musivum and say so: the filters are tried on made-up lists of interfaces (the addresses
+// Musivum and say so: the filters are tried on made-up lists of interfaces (the addresses
 // are those set aside for documentation), and the STUN exchange against a server of the
 // test's own on the loopback interface. Nothing here sends a datagram off the machine: where
 // an address is validated, it is a loopback address.
@@ -220,7 +220,7 @@ fn free_udp_addr() -> SocketAddr {
 }
 
 // ---------------------------------------------------------------------------
-// New for musivum from here on.
+// New for Musivum from here on.
 
 /// A STUN server of the test's own: on the loopback interface, on a port of the system's
 /// choosing. It answers as the test says.
@@ -351,7 +351,7 @@ fn made_up_interfaces() -> Vec<Interface> {
 
 #[test]
 fn test_local_ip_addresses_from() {
-    // New for musivum.
+    // New for Musivum.
     let ifaces = made_up_interfaces();
     let local = |include_loopback, include_v6, if_filter: Option<&InterfaceFilter>, ip_filter| {
         local_ip_addresses_from(&ifaces, include_loopback, include_v6, if_filter, ip_filter)
@@ -468,7 +468,7 @@ fn test_interfaces() {
 
 #[test]
 fn test_get_external_ip() {
-    // New for musivum.
+    // New for Musivum.
     let responder = StunResponder::reflecting();
     let servers = [responder.server()];
 
@@ -704,7 +704,7 @@ fn test_determine_ip() {
 
 #[test]
 fn test_is_link_local() {
-    // New for musivum.
+    // New for Musivum.
     for (ip, expected) in [
         ("169.254.0.1", true),
         ("169.253.0.1", false),

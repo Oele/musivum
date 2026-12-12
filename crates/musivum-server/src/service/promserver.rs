@@ -144,7 +144,7 @@ static PROMHTTP_METRIC_HANDLER_REQUESTS_TOTAL: MetricVec<Counter, 1> =
     MetricVec::new(["code"], Counter::new);
 static PROMHTTP_METRIC_HANDLER_REQUESTS_IN_FLIGHT: Gauge = Gauge::new();
 
-/// `promhttp.Handler()` for musivum's metrics, with `const_labels` (the node's) on each of
+/// `promhttp.Handler()` for Musivum's metrics, with `const_labels` (the node's) on each of
 /// them.
 pub fn prom_handler(const_labels: Vec<(&'static str, String)>) -> axum::Router {
     // the codes promhttp's counter starts with

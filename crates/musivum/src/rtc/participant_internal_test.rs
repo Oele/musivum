@@ -3,7 +3,7 @@
 // Changes: translated from Go to Rust. Every participant is made by
 // `new_participant_for_test_with_opts`, as upstream, on a node of its own (on the loopback
 // interface); a test that makes one runs on the runtime, as a participant's transports do. A
-// plain pion peer connection of a test is a connection of musivum's layer, on a node of its own.
+// plain pion peer connection of a test is a connection of Musivum's layer, on a node of its own.
 // What else differs:
 // - A test that the original runs on a zero `ParticipantImpl{}` (`TestIsReady`,
 //   `TestPublishCodecFallbackSkipsRTX`) runs on what Rust can make: `TestIsReady` on a test

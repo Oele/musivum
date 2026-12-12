@@ -4,7 +4,7 @@
 //! instance not to publish a codec that its browser gets wrong.
 //!
 //! The original writes the condition of a rule as an expression of a script language (tengo),
-//! compiled when the server starts. musivum has no script interpreter: here the same
+//! compiled when the server starts. Musivum has no script interpreter: here the same
 //! expression is Rust code, a closure over the client's fields
 //! ([`script_match!`](crate::script_match)), and the types of those fields compare the way the
 //! original's do. `semver.rs`, which is written new, says of two versions what

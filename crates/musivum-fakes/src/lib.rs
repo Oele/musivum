@@ -1,4 +1,4 @@
-//! [`#[fake]`](macro@fake): fakes of traits for musivum's tests, which work like the ones
+//! [`#[fake]`](macro@fake): fakes of traits for Musivum's tests, which work like the ones
 //! counterfeiter generates from LiveKit's interfaces. Everything is written down at the macro.
 
 use proc_macro2::{Group, Ident, Span, TokenStream, TokenTree};

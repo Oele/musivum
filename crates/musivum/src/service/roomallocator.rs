@@ -150,7 +150,7 @@ impl RoomAllocator for StandardRoomAllocator {
         // whether that node is still available and whether it has reached the limits of the
         // configuration (`limit.num_tracks`, `limit.bytes_per_sec`, then
         // `routing.ErrNodeLimitReached`); both are read from the node's statistics, which
-        // musivum does not collect (the local node and its statistics are not ported). So
+        // Musivum does not collect (the local node and its statistics are not ported). So
         // there is nothing to refuse here; `validate_connect_request` checks the limits
         // against a node it is given.
         Ok(())

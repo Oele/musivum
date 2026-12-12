@@ -254,7 +254,7 @@ pub(crate) fn parse_rtx_apt(sdp_fmtp_line: &str) -> Option<PayloadType> {
         .find_map(|value| value.trim().parse::<PayloadType>().ok())
 }
 
-/// musivum's patch: pion's `filterUnattachedRTX`, which takes the RTX codecs whose primary
+/// Musivum's patch: pion's `filterUnattachedRTX`, which takes the RTX codecs whose primary
 /// codec (their `apt`) is not among `codecs` away. It takes the place of `is_repair_codec`,
 /// with which the transceiver's codecs added the media engine's repair codecs (RTX, FEC, RED)
 /// to codec preferences that left them out; pion adds nothing.

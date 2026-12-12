@@ -1,4 +1,4 @@
-# musivum for the degraded-network runs (NETEM=... ../call/run.sh musivum): the same as
+# Musivum for the degraded-network runs (NETEM=... ../call/run.sh musivum): the same as
 # reference-livekit.yaml here. The relay forwards to 127.0.0.1:39522, so the media socket
 # has to listen there (on that address only or on all of them).
 port: 39521

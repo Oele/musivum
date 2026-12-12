@@ -1,4 +1,4 @@
-# The reference server for the call test: LiveKit itself, at the version musivum is ported
+# The reference server for the call test: LiveKit itself, at the version Musivum is ported
 # from, on ports of its own and on the loopback interface only.
 port: 39500
 bind_addresses:

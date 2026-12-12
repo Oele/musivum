@@ -5,7 +5,7 @@
 // for and the header extension are taken by reference; the id of a header extension is an
 // `i32`, as it is in `webrtc::RtpHeaderExtensionParameter`; `strings.EqualFold` with "apt" is
 // `eq_ignore_ascii_case` (no other character folds to one of those three). `fecEnabledRegex`
-// is written out as `fec_enabled_regex_match_string`: musivum has no regular expressions. The
+// is written out as `fec_enabled_regex_match_string`: Musivum has no regular expressions. The
 // `switch` of `is_fec_enabled` is a chain of `if`s.
 
 use crate::protocol::codecs::mime;
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(Err(Error::CodecNotFound), found);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_rtx_payload_type_is_found_by_its_apt() {
         let haystack = [
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(0, find_rtx_payload_type(96, &[]));
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_id_of_a_header_extension_is_found_by_its_uri() {
         let extensions = [
@@ -270,7 +270,7 @@ mod tests {
         );
     }
 
-    // New for musivum. An expected payload type or SSRC of 0 is not checked, and the version
+    // New for Musivum. An expected payload type or SSRC of 0 is not checked, and the version
     // is checked first, then the payload type, then the SSRC.
     #[test]
     fn a_packet_is_validated_by_version_payload_type_and_ssrc() {
@@ -318,7 +318,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn simulcast_is_one_spatial_layer_per_stream() {
         use livekit::video_layer::Mode;

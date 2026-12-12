@@ -5,7 +5,7 @@
 // test compares with are this module's where they were pion's; a test that the original
 // skips without the loopback addresses it needs returns early; `startSTUNServer` takes no
 // network (the address says the family) and gives back a `StunServer` that stops the server
-// when it is dropped (`t.Cleanup`). The tests after `start_stun_server` are new for musivum
+// when it is dropped (`t.Cleanup`). The tests after `start_stun_server` are new for Musivum
 // and say so: what `new_webrtc_config` makes of the options, on made-up lists of interfaces
 // and, where the system's own are used, held to the loopback interface by the filter on
 // addresses.
@@ -329,7 +329,7 @@ pub(crate) fn start_stun_server(
 }
 
 // ---------------------------------------------------------------------------
-// New for musivum from here on.
+// New for Musivum from here on.
 
 fn strings(s: &[&str]) -> Vec<String> {
     s.iter().map(|s| s.to_string()).collect()
@@ -992,7 +992,7 @@ fn test_new_webrtc_config_options() {
 
 #[test]
 fn test_new_webrtc_config_ports() {
-    // New for musivum.
+    // New for Musivum.
 
     // Neither a port nor a range (not validated): any port.
     let conf = new_webrtc_config(&loopback_only(RtcConfig::default()), true).unwrap();

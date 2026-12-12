@@ -1,8 +1,8 @@
-//! The sink of one connection: what stands between musivum's peer connection and the buffers.
+//! The sink of one connection: what stands between Musivum's peer connection and the buffers.
 //!
 //! pion gave LiveKit every received packet through two doors: a buffer factory, which its
 //! SRTP sessions ask for a buffer per SSRC, and interceptors, which it tells about every
-//! remote stream. musivum's connection has one door, [`PacketSink`], and
+//! remote stream. Musivum's connection has one door, [`PacketSink`], and
 //! [`BufferFactorySink`] is what LiveKit's side of both doors becomes behind it: it feeds the
 //! connection's [`buffer::Factory`] as pion's sessions did, and runs what LiveKit's
 //! interceptors did ([`RtxInfoExtractor`], [`RttFromXr`]).

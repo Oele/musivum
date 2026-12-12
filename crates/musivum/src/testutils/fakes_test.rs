@@ -1,5 +1,5 @@
 // Tests of `#[musivum_fakes::fake]` and of `testutils::fakes`, which its generated code is
-// built from. Written new for musivum, except the two parts that say where they are ported
+// built from. Written new for Musivum, except the two parts that say where they are ported
 // from: they are there to show that a test written against counterfeiter's fakes translates
 // line by line.
 

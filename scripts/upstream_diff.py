@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # What changed upstream, between the pinned version of LiveKit (upstream.toml) and a newer
-# one, in the files musivum's Rust files are ported from. docs/PORTING.md ("Following
+# one, in the files Musivum's Rust files are ported from. docs/PORTING.md ("Following
 # upstream") has the procedure this is a step of. Run it as scripts/upstream-diff.sh.
 #
 #   scripts/upstream-diff.sh [--from <tag>] <new-tag>
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "target" / "upstream"
 PROTOBUFS = "crates/musivum-protocol/protobufs"
 
-# The packages of LiveKit's server that musivum ports (docs/PORTING.md): a file that is new in
+# The packages of LiveKit's server that Musivum ports (docs/PORTING.md): a file that is new in
 # one of them gets a decision, ported or left out. In LiveKit's modules, and in LiveKit's other
 # directories, the directories that have a ported file count as ported.
 LIVEKIT_PACKAGES = (

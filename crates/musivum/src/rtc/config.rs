@@ -1,6 +1,6 @@
 // Ported from LiveKit, pkg/rtc/config.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust, against musivum's connection layer
+// Changes: translated from Go to Rust, against Musivum's connection layer
 // (`crate::webrtc::peerconnection`) where the original is written against pion.
 // - `NewWebRTCConfig` is `WebRtcConfig::new`. It returns the error of `rtcconfig`, the only
 //   one there is to return (`rtc::Error` cannot hold it: that one is `Clone` and `Eq`).

@@ -1,11 +1,11 @@
-//! New for musivum: `musivum_server::embed` as asaroton uses it. musivum is started in this
+//! New for musivum: `musivum_server::embed` as asaroton uses it. Musivum is started in this
 //! process without an HTTP listener of its own, on loopback ports 39601 to 39607 (39620 to
 //! 39639 for TURN relays, which no test allocates); its routes are nested under asaroton's
 //! prefix in an application of the test's own, served with `ConnectInfo<SocketAddr>`, which
 //! also receives the webhooks; a client of the test's own (a WebSocket for the signalling, a
-//! peer connection of musivum's for the media) joins through that prefix. The build has
+//! peer connection of Musivum's for the media) joins through that prefix. The build has
 //! rustls with ring and with aws-lc-rs and no default provider for the process, as
-//! asaroton's build has before it installs one: whatever of musivum made a TLS configuration
+//! asaroton's build has before it installs one: whatever of Musivum made a TLS configuration
 //! from the default would panic.
 
 use std::net::SocketAddr;
@@ -43,7 +43,7 @@ const RTC_TCP_PORT: u16 = 39602;
 const TURN_UDP_PORT: u16 = 39603;
 const TURN_TLS_PORT: u16 = 39604;
 const PROMETHEUS_PORT: u16 = 39606;
-// `port`: the HTTP listener of musivum's own, which an embedded musivum does not open
+// `port`: the HTTP listener of Musivum's own, which an embedded Musivum does not open
 const HTTP_PORT: u16 = 39607;
 
 const WAIT: Duration = Duration::from_secs(15);
@@ -103,7 +103,7 @@ webhook:
     Config::new(&yaml, true).unwrap()
 }
 
-// asaroton's application: musivum's routes under its prefix, a fallback of its own, and the
+// asaroton's application: Musivum's routes under its prefix, a fallback of its own, and the
 // receiver of the webhooks, served with the clients' addresses. Stopped by the token.
 fn serve(
     listener: tokio::net::TcpListener,
@@ -424,14 +424,14 @@ async fn musivum_runs_inside_another_server() {
     let mut seen = Vec::new();
     let (mut hooks, stop, served) = serve(listener, &embedded);
 
-    // no HTTP listener of musivum's own, and no metrics without asking
+    // no HTTP listener of Musivum's own, and no metrics without asking
     assert!(tcp_free(HTTP_PORT), "musivum's HTTP port is bound");
     assert!(tcp_free(PROMETHEUS_PORT), "the Prometheus port is bound");
     // the media sockets and TURN are
     assert!(!udp_free(RTC_UDP_PORT) && !tcp_free(RTC_TCP_PORT));
     assert!(!udp_free(TURN_UDP_PORT) && !tcp_free(TURN_TLS_PORT));
 
-    // the token check through the prefix: musivum sees its own path (the CORS header is
+    // the token check through the prefix: Musivum sees its own path (the CORS header is
     // added for `/rtc/validate` only)
     let token = join_token("alice", "a-room");
     let (status, head, body) =

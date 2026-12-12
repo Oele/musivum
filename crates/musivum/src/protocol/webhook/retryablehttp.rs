@@ -5,7 +5,7 @@
 //! What it does was taken from its documentation (a client with automatic retries and
 //! exponential backoff; a retry on a connection error and on a 500-range status except 501;
 //! when the retries run out, the body is closed and an error says how many attempts were
-//! made) and from a Go test of musivum's that calls what it exports and looks at the results,
+//! made) and from a Go test of Musivum's that calls what it exports and looks at the results,
 //! run at LiveKit's pin (v0.7.8):
 //!
 //! - `NewClient` waits at least 1 s and at most 30 s between attempts and retries 4 times;
@@ -43,7 +43,7 @@
 //! reqwest would make it otherwise (the system's root certificates, TLS 1.2 and 1.3, HTTP/1.1
 //! by ALPN). reqwest takes the process's default provider where one is installed and ring
 //! where none is; rustls panics where a configuration is made from the default and the build
-//! has two providers and none was installed. A server that builds musivum in may have both
+//! has two providers and none was installed. A server that builds Musivum in may have both
 //! (`musivum_server::embed`): whatever it installs, the webhooks go out with ring, as the TLS
 //! listener of the TURN server does.
 

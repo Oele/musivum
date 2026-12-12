@@ -1,6 +1,6 @@
 # The port map
 
-What every file of LiveKit's `pkg/sfu` and `pkg/rtc` at v1.13.11 becomes in musivum, what it
+What every file of LiveKit's `pkg/sfu` and `pkg/rtc` at v1.13.11 becomes in Musivum, what it
 depends on and what its tests need: the survey made from the source on 2026-11-14, before
 the port. The steps below describe that original plan. The [port status](port-status.md)
 records what was implemented, including the single-node portions of `pkg/service`,
@@ -18,7 +18,7 @@ gives them. "Tests" is the `_test.go` file next to a source file where there is 
      packet types and their marshalling). These are data and stay data in Rust.
    - small descriptions: `webrtc.RTPCodecParameters`, `RTPCodecCapability`, `RTPCodecType`,
      `PayloadType`, `SSRC`, `RTCPFeedback`, `RTPHeaderExtensionParameter`, `RTPParameters`,
-     and a few SDP constants (the URIs of header extensions). Plain structs; musivum has
+     and a few SDP constants (the URIs of header extensions). Plain structs; Musivum has
      its own copies, ported from pion.
    - four seams where pion calls in or is called: `webrtc.TrackLocal` (`Bind`, `Unbind`)
      with `TrackLocalWriter` and `TrackLocalContext` in `downtrack.go`; `webrtc.RTPReceiver`
@@ -53,7 +53,7 @@ gives them. "Tests" is the `_test.go` file next to a source file where there is 
    `v1.53.1-0.20261023175527-46332a036e25`. Version 16 added moving participants, 17 the
    packet trailer, 18 negotiated data channels. Clients name their version when they
    connect; the server answers each according to what its version supports, which is the
-   list in that file. musivum says 19: it has upstream's 0d762b4 (livekit/livekit#5122,
+   list in that file. Musivum says 19: it has upstream's 0d762b4 (livekit/livekit#5122,
    after v1.13.11), which finds a publisher's m-section that recycles the m-line of a
    stopped transceiver, and with it tells clients that they can stop transceivers.
 
@@ -84,7 +84,7 @@ gives them. "Tests" is the `_test.go` file next to a source file where there is 
 One library crate, with modules that mirror upstream's paths, so that a file and its origin
 are found from each other without a table:
 
-| Upstream | In musivum |
+| Upstream | In Musivum |
 |---|---|
 | `livekit/livekit` `pkg/sfu/x/y.go` | `crates/musivum/src/sfu/x/y.rs` |
 | `livekit/livekit` `pkg/rtc/x.go` | `crates/musivum/src/rtc/x.rs` |
@@ -131,7 +131,7 @@ Kept the same everywhere, so that a ported file reads like its original:
   port of `pion/rtp`'s header code into `src/webrtc` (about 600 lines, MIT).
 - RTCP: `rtc-rtcp`, the port of `pion/rtcp`, on the same terms.
 
-These two crates have small dependencies (`bytes`, `rtc-shared`) and do not commit musivum
+These two crates have small dependencies (`bytes`, `rtc-shared`) and do not commit Musivum
 to the rest of webrtc-rs.
 
 ## The layers of `pkg/sfu`, in the order they are ported
@@ -246,7 +246,7 @@ the code is written against the Rust library. X = left out.
 | `mediatracksubscriptions.go` | 366 | L | The subscribers of a track: makes down tracks and adds them to subscribers' transports. |
 | `subscribedtrack.go` | 506 | L | One subscription from the subscriber's side: settings, mute, layers. |
 | `subscribedtrack_fec.go` | added in v1.14.0 | L | The merge of a subscriber's FEC preset with its other settings (livekit/livekit#5195). Ported as a module of `subscribedtrack.rs`. |
-| `nominationfollower.go` | added in v1.14.0 | L | LiveKit's nomination follower, ahead of the release in musivum's `third_party/rtc-ice` (its `MUSIVUM.md`); the switch `DisableNominationFollower` is not carried. |
+| `nominationfollower.go` | added in v1.14.0 | L | LiveKit's nomination follower, ahead of the release in Musivum's `third_party/rtc-ice` (its `MUSIVUM.md`); the switch `DisableNominationFollower` is not carried. |
 | `subscriptionmanager.go` | 1741 / 1077 | L | Desired against actual subscriptions, reconciled; permissions; retries. |
 | `uptrackmanager.go` | 459 / 329 | L | Published tracks and the subscription permissions on them. |
 | `roomtrackmanager.go` | 263 | L | The tracks of a room and who waits for them. |
@@ -267,7 +267,7 @@ the code is written against the Rust library. X = left out.
 
 ## The rest of LiveKit's server
 
-| Package | Size | In musivum |
+| Package | Size | In Musivum |
 |---|---|---|
 | `pkg/config` | 1220 / 392 | The structs that `pkg/sfu` and `pkg/rtc` read are ported with their defaults (`RTCConfig`, `AudioConfig`, `VideoConfig`, `RoomConfig`, `CongestionControlConfig`, the stream tracker settings, the limits). Loading from LiveKit's YAML file is an open question of the plan. |
 | `pkg/limits` | added after v1.13.11 | Ported: the fixed bounds on client input that upstream gathered in one package with 042900449 (livekit/livekit#5335), without its two files of agent bounds. |
@@ -278,7 +278,7 @@ the code is written against the Rust library. X = left out.
 | `pkg/telemetry` | 1786 / 950 | Ported: the service that turns the room's and participants' calls into webhooks and statistics. The analytics sent to LiveKit's recorder are left out (a null service). |
 | `pkg/telemetry/prometheus` | 1432 / 127 | See "How Go becomes Rust". |
 | `pkg/agent`, `pkg/metric` | 5300 | Left out. |
-| `test/` | 5055 | LiveKit's integration tests with its Go client. `singlenode_test.go` and `scenarios.go` are the list of behaviours a call has to show; they are run against musivum from outside (see `docs/PORTING.md`, "How it is checked"), not ported. |
+| `test/` | 5055 | LiveKit's integration tests with its Go client. `singlenode_test.go` and `scenarios.go` are the list of behaviours a call has to show; they are run against Musivum from outside (see `docs/PORTING.md`, "How it is checked"), not ported. |
 
 ## From `livekit/mediatransportutil`
 

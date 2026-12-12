@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/limits/doc.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The package doc is this module's. Its files
-// agentroutes.go and agentstreams.go, bounds for agent endpoints, are not ported: musivum has
+// agentroutes.go and agentstreams.go, bounds for agent endpoints, are not ported: Musivum has
 // no agents. depguard's rule that the package imports only the standard library is kept by
 // these files importing nothing.
 

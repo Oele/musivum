@@ -2,7 +2,7 @@
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the mocks are channels that do not block, as those of
-// musivum's layer do not. The original's `mockDataChannelWriter` holds a `Write` until
+// Musivum's layer do not. The original's `mockDataChannelWriter` holds a `Write` until
 // `nextWriteCompleteAt` or the deadline; here the channel is taken until
 // `next_write_complete_at` (it reports a byte that has not drained), drains then and tells
 // its low-threshold callback, and the waiting and the deadline are the writer's, which is
@@ -475,7 +475,7 @@ fn test_data_channel_writer_over_a_connection() {
     const SIZE: usize = 4096;
     const COUNT: usize = 64;
 
-    // A server as musivum is run, and a client on a socket of its own.
+    // A server as Musivum is run, and a client on a socket of its own.
     let server = PeerConnection::new(
         &Node::new(NodeConfig::default()).unwrap(),
         Configuration {

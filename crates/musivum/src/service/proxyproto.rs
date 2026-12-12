@@ -1,7 +1,7 @@
 //! What LiveKit's TURN listener (`turn.rs`) takes from go-proxyproto (Apache-2.0): a listener
 //! whose connections open with a PROXY protocol header, version 1 (text) or 2 (binary), as
 //! HAProxy's specification of the protocol describes them, and whose remote address is then the
-//! client's the header names. Written for musivum after that specification, with the behaviour
+//! client's the header names. Written for Musivum after that specification, with the behaviour
 //! of go-proxyproto v0.15.0's `Listener` and `Conn`:
 //!
 //! - `Listener::accept` asks the connection policy with the upstream (the proxy's) and the

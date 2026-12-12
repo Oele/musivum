@@ -3,7 +3,7 @@
 //!
 //! The WebRTC library that does the transport meets the ported code at the traits the port
 //! has where pion's objects were ([`track`]). [`peerconnection`] is the only place that knows
-//! that library: musivum's peer connection, which stands where pion's did. What else of the
+//! that library: Musivum's peer connection, which stands where pion's did. What else of the
 //! library the ported code names (as it names pion's packages `rtcp`, `sdp`, `ice` and `stun`)
 //! it names through the modules of those names here, never from the library's crate.
 

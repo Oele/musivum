@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/routing/nodestats.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The configuration is pkg/config's `NodeStatsConfig`
-// with its `DefaultNodeStatsConfig`, both here because musivum's configuration does not read
+// with its `DefaultNodeStatsConfig`, both here because Musivum's configuration does not read
 // `node_stats` (it is for the nodes of a cluster). The statistics come from
 // `telemetry::prometheus::get_node_stats`, and their history is a
 // ring of `Option`s, `None` where the original has nil. The configuration's `host_cpu`

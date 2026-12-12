@@ -1,5 +1,5 @@
 # Once a week and by hand: whether LiveKit has released a version newer than the pin
-# (upstream.toml), and if it has, what changed in the files musivum is ported from
+# (upstream.toml), and if it has, what changed in the files Musivum is ported from
 # (scripts/upstream-diff.sh). The report's summary goes into an issue of this repository
 # titled "LiveKit vX.Y.Z", unless an open issue has that title; the whole report with its diffs
 # is the run's artifact. docs/PORTING.md, "Following upstream", is what is done with it.

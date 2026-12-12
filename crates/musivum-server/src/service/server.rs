@@ -48,7 +48,7 @@
 //   form; axum's router does not, and such a path is not found.
 // - The Prometheus listener (`promServer`) is `PromServer` of promserver.rs, made, started
 //   and stopped here where the original does it; it is stopped with the HTTP server.
-// - New, for a server that builds musivum in (`crate::embed`): `initialize_server_state` is
+// - New, for a server that builds Musivum in (`crate::embed`): `initialize_server_state` is
 //   the part of `initialize_server` before the routes; `new_server_state_with` takes a
 //   notifier that gets the webhook events beside those of the configuration; `ServerState`
 //   also keeps the room service (behind the Twirp server) for calls without HTTP.
@@ -876,7 +876,7 @@ fn go_time_string(t: Option<Time>) -> String {
 /// NewHTTPHandler builds the node's public HTTP handler. Of the original's API chain it has
 /// the request body limit and the API key authentication (when there is a key provider),
 /// and the path normalisation over all of it; the agent endpoint's chain is left out with
-/// agents. The peer's address is put into each request as musivum's `RemoteAddr` (Go's
+/// agents. The peer's address is put into each request as Musivum's `RemoteAddr` (Go's
 /// `r.RemoteAddr`), for a server that serves this with `ConnectInfo<SocketAddr>`.
 pub fn new_http_handler(
     conf: &Config,
@@ -934,7 +934,7 @@ async fn api_decode_guard(guard: Arc<ApiDecodeGuard>, r: Request, next: Next) ->
         .await
 }
 
-// `NewAPIKeyAuthMiddleware(keyProvider)` as a middleware of axum: musivum's function says
+// `NewAPIKeyAuthMiddleware(keyProvider)` as a middleware of axum: Musivum's function says
 // whether the request goes on (with its grants) or what to answer.
 async fn api_key_auth(
     auth_middleware: Arc<ApiKeyAuthMiddleware>,

@@ -3,7 +3,7 @@
 //! [`get_external_ip`]), and what the connections of a node are made from ([`new_webrtc_config`]).
 //!
 //! The options and what they mean are the original's. The code that applies them is written
-//! against musivum's connection layer (`crate::webrtc::peerconnection`) where the original
+//! against Musivum's connection layer (`crate::webrtc::peerconnection`) where the original
 //! is written against pion: `webrtc_config.rs` says for every option where it goes, and logs
 //! the ones the layer cannot honour yet.
 //!

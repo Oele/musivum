@@ -1,5 +1,5 @@
-// New for musivum. The first half feeds a sink by hand, with a buffer factory and no
-// connection. The second half runs two of musivum's peer connections against each other in
+// New for Musivum. The first half feeds a sink by hand, with a buffer factory and no
+// connection. The second half runs two of Musivum's peer connections against each other in
 // one process, over the loopback interface on ports the system chooses, with helpers after
 // those of `webrtc/peerconnection/peerconnection_test.rs`; its simulcast case follows the
 // first case of upstream's `test/rtx_pairing_integration_test.go`, which tests the same

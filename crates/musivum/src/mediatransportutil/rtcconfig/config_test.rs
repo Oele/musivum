@@ -10,7 +10,7 @@ use super::*;
 
 #[test]
 fn test_defaults() {
-    // New for musivum.
+    // New for Musivum.
     let expected = RtcConfig {
         udp_port: PortRange { start: 0, end: 0 },
         tcp_port: 0,
@@ -87,7 +87,7 @@ fn local_node_ip() -> NodeIp {
 
 #[test]
 fn test_validate() {
-    // New for musivum. Nothing here asks a STUN server: `use_external_ip` is off.
+    // New for Musivum. Nothing here asks a STUN server: `use_external_ip` is off.
 
     // development: one port
     let mut conf = RtcConfig::default();
@@ -191,7 +191,7 @@ fn test_validate() {
 
 #[test]
 fn test_port_range_unmarshal_string() {
-    // New for musivum. The start and the end that were read, or the text of the error.
+    // New for Musivum. The start and the end that were read, or the text of the error.
     type Expected = Result<(i64, i64), &'static str>;
     let test_cases: [(&str, Expected); 20] = [
         ("", Ok((0, 0))),

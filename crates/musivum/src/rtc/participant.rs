@@ -53,7 +53,7 @@
 //   track at its first packet, with its codec. `GetPacer` returns the subscriber transport's
 //   pacer, which a sending transport always has (`TransportManager::get_subscriber_pacer` is an
 //   `Option` for a transport that does not send).
-// - Left out, because musivum has not ported what they belong to: LiveKit's observability
+// - Left out, because Musivum has not ported what they belong to: LiveKit's observability
 //   (`roomobs`, `observability`: the reporter, its resolver, the session timer, the logger's
 //   deferred resolver, `disconnectedAt`, which only the reporter reads, and what `NewParticipant`
 //   registers with the reporter), the metrics of `pkg/metric` (`MetricConfig`, the timestamper,
@@ -66,7 +66,7 @@
 //   stands at the place of each.
 // - Copies of what is private elsewhere: `isFirefox` and `isOBS` of clientinfo.go (private in
 //   clientinfo.rs), `strings.EqualFold` (`equal_fold`, as other files have it). New for
-//   musivum, as the port has no dependency for them: the LRU cache of hashicorp/golang-lru
+//   Musivum, as the port has no dependency for them: the LRU cache of hashicorp/golang-lru
 //   (`UpdateCache`, as the participant uses it) and `uuid.NewString()` (`new_uuid_string`).
 // - `PerformRpc`'s channels are tokio channels, written to with `try_send`: a send that the
 //   original does without `select` blocks until it is received, here it is dropped when the
@@ -6624,7 +6624,7 @@ impl PendingTracks {
 /// `lru.Cache[livekit.ParticipantID, participantUpdateInfo]` of hashicorp/golang-lru/v2, as
 /// the participant uses it: `Get` makes an entry the most recently used, `Peek` does not,
 /// `Add` makes it the most recent and evicts the least recently used one when the cache is
-/// full, `Keys` are from the oldest to the newest. New for musivum (the port has no such
+/// full, `Keys` are from the oldest to the newest. New for Musivum (the port has no such
 /// cache): a list, which for 128 entries is as quick as a map with a list would be.
 pub(super) struct UpdateCache {
     size: usize,

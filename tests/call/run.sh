@@ -7,7 +7,7 @@
 #                          ~/.cache/musivum/gobin/livekit-server, LiveKit's release binary
 #                          for linux/amd64 checked against the release's checksums.txt),
 #                          started here with reference-livekit.yaml
-#   ./run.sh musivum       musivum (target/release/musivum-server, built here), started
+#   ./run.sh musivum       Musivum (target/release/musivum-server, built here), started
 #                          with musivum.yaml, which has the same ports
 #
 # Everything listens on the loopback interface, on ports 39500 to 39511.

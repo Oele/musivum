@@ -46,7 +46,7 @@ The first change, a transceiver's codecs, in five places:
   still made from the preferences. pion maps incoming payload types through its media
   engine, which has what was negotiated.
 
-Why: LiveKit, which musivum is a port of, reads a sender's codecs before it has set any
+Why: LiveKit, which Musivum is a port of, reads a sender's codecs before it has set any
 preferences (`configureSenderCodecs`, `configureSenderAudio` in `pkg/rtc/transport.go`), and
 sets preferences whose parameters have to reach the description: `sprop-stereo=1` in Opus's
 fmtp line, NACK taken away, in an answer the payload type the offer gave Opus, FlexFEC left
@@ -56,7 +56,7 @@ client's next offer carries its own codecs, NACK and no stereo. None of this can
 the crate: its media engine cannot be read once a connection has it, and a local description
 has to be set as the crate wrote it. What pion at LiveKit's pin writes for the same steps was
 checked with Go tests laid over the reference (`pkg/rtc`, with LiveKit's own
-`configureSenderAudio`), and is what musivum's `test_codec_preferences_reach_the_description`,
+`configureSenderAudio`), and is what Musivum's `test_codec_preferences_reach_the_description`,
 `test_codec_preferences_outlive_an_answer`, `test_codec_preferences_outlive_an_offer` and
 `test_codec_preferences_leave_repair_codecs_out` expect;
 `test_media_after_a_renegotiation_has_its_codec` sends media both ways after a renegotiation
@@ -75,7 +75,7 @@ The second change: `SettingEngineBuilder::with_dtls_retransmission_interval`
 (`src/peer_connection/transport/dtls/mod.rs`). The crate built its DTLS configuration with the
 dtls crate's default, a flight sent again after a second, seven times at most; LiveKit sets
 100 ms. With 30% of the packets lost while two browsers joined (`tests/netem`,
-`setup-loss-30`), LiveKit was connected in under a second and musivum not within the ten
+`setup-loss-30`), LiveKit was connected in under a second and Musivum not within the ten
 seconds the client waits after ICE ("could not establish pc connection"); with 100 ms it
 connects in 0.9 s. Unset, nothing changes.
 

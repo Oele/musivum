@@ -139,7 +139,7 @@ mod tests {
         }
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_probe_that_does_not_congest_resets_the_interval_and_lengthens_the_probe() {
         let mut p = new_regulator();
@@ -163,7 +163,7 @@ mod tests {
         }
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_next_probe_waits_for_the_interval() {
         let mut p = new_regulator();

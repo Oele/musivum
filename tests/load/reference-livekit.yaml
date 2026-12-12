@@ -1,4 +1,4 @@
-# The reference server for the load test: LiveKit itself, at the version musivum is ported
+# The reference server for the load test: LiveKit itself, at the version Musivum is ported
 # from, on the loopback interface and on ports of its own (39560 to 39562). One UDP port for
 # all peer connections (LiveKit's UDP mux), the same as musivum.yaml. No TURN, no webhooks,
 # no Prometheus port.

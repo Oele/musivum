@@ -1,6 +1,6 @@
 // Ported from LiveKit's protocol, webhook/stats.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. The collectors are musivum's own
+// Changes: translated from Go to Rust. The collectors are Musivum's own
 // (`crate::telemetry::prometheus`) and are statics, so `InitWebhookStats` with its `sync.Once`
 // has no counterpart: the constant labels it takes are left to whoever serves the metrics, as
 // those of LiveKit's other collectors are. `collect` is new: it hands the two collectors to

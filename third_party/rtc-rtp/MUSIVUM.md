@@ -8,8 +8,8 @@ crates.io, with one change, `MUSIVUM.patch`:
   packet with `padding` set and a non-zero `padding_size` writes that many padding octets
   instead of padding to a multiple of four.
 
-Why: the WebRTC library musivum stands on (`rtc`) carries RTP as this crate's `Packet`, and
-LiveKit's logic, which musivum is a port of, sends padding of a size it chooses (up to 255
+Why: the WebRTC library Musivum stands on (`rtc`) carries RTP as this crate's `Packet`, and
+LiveKit's logic, which Musivum is a port of, sends padding of a size it chooses (up to 255
 octets, to probe for bandwidth) and counts the padding it receives. pion/rtp, which LiveKit
 uses, has the same field (`Header.PaddingSize`).
 

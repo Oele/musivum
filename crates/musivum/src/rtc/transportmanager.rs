@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/rtc/transportmanager.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, against the transport of `transport_impl.rs` and
-// musivum's connection layer. What else differs:
+// Musivum's connection layer. What else differs:
 //
 // - `NewTransportManager` is `TransportManager::new` and gives an `Arc`. Its params have the
 //   node the transports are on (`node`, new: one per process, made by the owner), which it

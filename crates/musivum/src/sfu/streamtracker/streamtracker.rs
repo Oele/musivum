@@ -548,7 +548,7 @@ mod tests {
         }
     }
 
-    // New for musivum. The worker's tickers are an hour away: the test makes the reports.
+    // New for Musivum. The worker's tickers are an hour away: the test makes the reports.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_bitrate_report_counts_the_bytes_of_each_temporal_layer() {
         let (tracker, _) = new_tracker(time::HOUR, time::HOUR);
@@ -632,7 +632,7 @@ mod tests {
         tracker.stop();
     }
 
-    // New for musivum. Every check is made when what is checked cannot change any more, so
+    // New for Musivum. Every check is made when what is checked cannot change any more, so
     // that the test does not depend on how fast it runs.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_worker_checks_the_status_and_reports_the_bitrate() {
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(snapshot(), (all, 6, Stopped, vec![0, 0, 0, 0], 4));
     }
 
-    // New for musivum. Each of the two tickers ends the worker when the generation has
+    // New for Musivum. Each of the two tickers ends the worker when the generation has
     // changed: one tracker whose bitrate ticker is an hour away, one whose status ticker is.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_worker_ends_at_the_tick_after_a_change_of_generation() {

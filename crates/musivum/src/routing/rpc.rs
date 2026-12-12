@@ -23,7 +23,7 @@
 //   server that has an error of another kind turns it into one, as psrpc's server does
 //   (`service::Error` has a `From` for this). psrpc's `NoSubscriberError`, which its broker
 //   gives for a request no server is subscribed to, is not here: only egress and ingress,
-//   which musivum leaves out, look for it.
+//   which Musivum leaves out, look for it.
 // - Not here: the `Register...Topic`, `Deregister...Topic`, `Shutdown` and `Kill` of the
 //   generated servers (the bus has the registration), the `Close` of the clients does
 //   nothing, `ClientParams` (a client is made from the bus alone), and the other services of

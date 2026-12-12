@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/telemetry/telemetryservice.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `context.Context` that is the first parameter of
-// the event methods is dropped from every method: musivum carries no tracing context
+// the event methods is dropped from every method: Musivum carries no tracing context
 // (`pkg/utils/context.go` is not ported). A message of the protocol is borrowed, and so are an
 // identifier and the stats key; `client_info` and `client_meta` of `participant_joined`, which
 // upstream is handed nil for, are `Option`s. A guard is an `Option<Arc<ReferenceGuard>>`: the
@@ -1216,7 +1216,7 @@ mod tests {
         assert_eq!(0, fake.send_stats_call_count());
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_null_service_can_be_called_through_a_trait_object() {
         let telemetry: Arc<dyn TelemetryService> = Arc::new(NullTelemetryService::default());

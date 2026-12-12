@@ -1,4 +1,4 @@
-# musivum for the load test: reference-livekit.yaml's configuration, with the same ports, for
+# Musivum for the load test: reference-livekit.yaml's configuration, with the same ports, for
 # target/release/musivum-server.
 port: 39560
 bind_addresses:

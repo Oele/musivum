@@ -1,4 +1,4 @@
-// New for musivum, up to the tests that are upstream's own (from
+// New for Musivum, up to the tests that are upstream's own (from
 // `test_wrapped_receiver_bindable_codecs` to the end), whose header is at their place.
 //
 // The steps of the tests that are new were also run against the Go original (a test laid

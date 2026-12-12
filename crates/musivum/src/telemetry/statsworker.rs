@@ -483,7 +483,7 @@ mod tests {
     use super::*;
     use crate::go::time::{SECOND, timestamppb_new};
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_guard_starts_unused_and_is_logged_with_the_keys_of_the_original() {
         let guard = ReferenceGuard::default();
@@ -498,7 +498,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn condense_stat_sums_the_streams_of_a_valid_stat() {
         let t0 = Time::unix(1_700_000_000, 0);

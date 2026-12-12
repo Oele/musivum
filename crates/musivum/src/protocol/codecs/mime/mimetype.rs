@@ -3,7 +3,7 @@
 // Changes: translated from Go to Rust; `MimeTypeCodec` and `MimeType` are enums, and their
 // `String()` is `as_str()`, which like the original does not allocate, and `Display`;
 // `MimeType.ReporterType()`, the conversion to the type of `observability/roomobs`, is left
-// out: musivum does not have that reporting; `strings.EqualFold` is the function `equal_fold`
+// out: Musivum does not have that reporting; `strings.EqualFold` is the function `equal_fold`
 // at the end. The tests are new: the original has none.
 
 use std::fmt;
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(MimeTypeCodec::default(), MimeTypeCodec::Unknown);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn every_mime_type_comes_back_from_its_text_in_any_case() {
         for mime_type in MIME_TYPES {
@@ -441,7 +441,7 @@ mod tests {
         }
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn every_codec_comes_back_from_its_text_in_any_case() {
         for (codec, mime_type) in MIME_TYPE_CODECS.into_iter().zip(MIME_TYPES) {
@@ -486,7 +486,7 @@ mod tests {
         assert!(!is_mime_type_codec_string_h264("h265"));
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn folding_is_go_s() {
         // strings.EqualFold folds these two to ASCII letters as well
@@ -506,7 +506,7 @@ mod tests {
         assert!(!equal_fold("[", "{"));
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn what_kind_a_mime_type_is() {
         for mime_type in MIME_TYPES {

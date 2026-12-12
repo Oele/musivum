@@ -1,6 +1,6 @@
 // Ported from LiveKit, pkg/rtc/transport_media_sections_test.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust. The client is a connection of musivum's layer on a
+// Changes: translated from Go to Rust. The client is a connection of Musivum's layer on a
 // node of its own; `webrtc.NewTrackLocalStaticRTP` is `StaticTrack` here, a local track that
 // binds to the first codec of its MIME type it is offered, as pion's does. `t.Cleanup` is the
 // harness's `Drop`. The waits of the harness are on the runtime. `multiCodecTrack` embeds the

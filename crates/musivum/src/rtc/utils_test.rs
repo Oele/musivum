@@ -73,7 +73,7 @@ fn test_chunk_proto_batch() {
     assert_eq!(updates.len(), count);
 }
 
-// New for musivum, as all tests from here on. Where a test says that its expected values are
+// New for Musivum, as all tests from here on. Where a test says that its expected values are
 // the original's, they were printed by a Go test that ran the original at the pin with the
 // same inputs.
 

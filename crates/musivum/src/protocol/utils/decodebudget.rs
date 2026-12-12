@@ -2,7 +2,7 @@
 // v1.56.1-0.20261208141146-21c02abf2b6c, the version upstream's 042900449 (livekit/livekit#5335)
 // builds with.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust, for the decoders musivum has: prost for the binary
+// Changes: translated from Go to Rust, for the decoders Musivum has: prost for the binary
 // encoding, serde_json with pbjson for JSON.
 // - The budget is upstream's (`Proto`), and so is what counts against it: each occurrence of a
 //   field on the wire and each value of a packed run, of unknown fields too; nesting, with the
@@ -18,7 +18,7 @@
 //   prost returns by value (protobuf-go allocates it). The margin of 5% stays.
 // - Extensions are unknown fields: prost decodes none. Not here: `Unmarshal` (the caller
 //   decodes with prost after `validate`, see `utils::unmarshal_proto_bounded`) and the
-//   dynamicpb model. Nor `JSON` (json.go), a bound on the tokens of any JSON: nothing musivum
+//   dynamicpb model. Nor `JSON` (json.go), a bound on the tokens of any JSON: nothing Musivum
 //   has uses it.
 // - The JSON forms of the well-known types (protojson_wkt.go) are walked as values that no
 //   field takes, and `Any` is not looked into. The JSON is read with serde_json's

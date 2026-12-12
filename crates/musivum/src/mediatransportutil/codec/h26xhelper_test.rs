@@ -122,7 +122,7 @@ fn test_parse_h264_sps_unbounded_poc_type_loop() {
 }
 
 // ------------------------------------------
-// New for musivum from here on: payloads that the original's tests do not have. Every one was
+// New for Musivum from here on: payloads that the original's tests do not have. Every one was
 // given to the original, and what it answered is what is expected, also where the answer
 // looks wrong (those places say so).
 

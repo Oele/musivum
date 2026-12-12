@@ -9,7 +9,7 @@
 // `to_http` gives the status psrpc's `ToHttp` makes of that code. Not here: the errors of
 // egress, ingress and SIP (`ErrEgressNotFound`, `ErrIngressNotConnected`, `ErrIngressNotFound`,
 // `ErrIngressNonReusable`, `ErrSIPNotConnected`, `ErrSIPTrunkNotFound`,
-// `ErrSIPDispatchRuleNotFound`, `ErrSIPParticipantNotFound`), which musivum leaves out;
+// `ErrSIPDispatchRuleNotFound`, `ErrSIPParticipantNotFound`), which Musivum leaves out;
 // `ErrEgressNotConnected` is here, as the room service answers with it when there is no
 // egress. For the room service (roomservice.rs) there are also an error made as a Twirp error,
 // an error that came back through psrpc (`routing::PsrpcError`), `psrpc_error`, which finds the

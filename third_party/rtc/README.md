@@ -1,6 +1,6 @@
 This is the upstream README for `rtc` 0.21.3. The examples and workspace commands below
 use the [upstream checkout](https://github.com/webrtc-rs/rtc/tree/faec193535109de6d2d3ce4fda5185e2f03c23ba).
-See [MUSIVUM.md](MUSIVUM.md) for the changes in the copy used by musivum.
+See [MUSIVUM.md](MUSIVUM.md) for the changes in the copy used by Musivum.
 
 <h1 align="center">
  <a href="https://webrtc.rs"><img src="https://raw.githubusercontent.com/webrtc-rs/webrtc-rs.github.io/master/res/rtc.png" alt="WebRTC.rs"></a>

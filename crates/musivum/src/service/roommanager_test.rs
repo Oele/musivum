@@ -1,6 +1,6 @@
-// Tests of the room manager, new for musivum. The original's one test function,
+// Tests of the room manager, new for Musivum. The original's one test function,
 // `TestRoomCompositeEgressOnCreateRoom` of roommanager_test.go, is about the room composite
-// egress that `CreateRoom` and `StartSession` start, which musivum leaves out with egress: it
+// egress that `CreateRoom` and `StartSession` start, which Musivum leaves out with egress: it
 // is not ported, and neither are its helpers (`fakeEgressLauncher`, `newTestRoomManager`
 // with an egress launcher, `roomPresetConfig`).
 //

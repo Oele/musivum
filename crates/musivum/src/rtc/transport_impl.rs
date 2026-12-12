@@ -1,6 +1,6 @@
 // Ported from LiveKit, pkg/rtc/transport.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust, against musivum's connection layer
+// Changes: translated from Go to Rust, against Musivum's connection layer
 // (`crate::webrtc::peerconnection`, docs/webrtc-library.md) where the original is written
 // against pion. The file is `transport_impl.rs`, because `rtc::transport` is the subpackage
 // `pkg/rtc/transport`; `PCTransport` is `rtc::PcTransport`. What else differs:
@@ -69,7 +69,7 @@
 // - Upstream's nomination follower (`nominationfollower.go` and its test), which
 //   `newPeerConnection` installs on the pion agent of an answerer that is not migrated in as
 //   a binding request handler, is not a file here: `rtc` has no such handler, and the follower
-//   is a rule of the controlled selector of musivum's copy of `rtc-ice` (third_party/rtc-ice,
+//   is a rule of the controlled selector of Musivum's copy of `rtc-ice` (third_party/rtc-ice,
 //   MUSIVUM.md), on for a full agent, which a migrated-in answerer is not (it is ICE lite).
 //   Its switch `DisableNominationFollower` (in these parameters and the manager's) has
 //   nothing to turn off there and is not carried; LiveKit's server never sets it.

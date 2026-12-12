@@ -1,10 +1,10 @@
 # The port
 
-What musivum takes from LiveKit and how, what it stands on, and how it is checked against
+What Musivum takes from LiveKit and how, what it stands on, and how it is checked against
 LiveKit. `docs/port-map.md` is the survey of LiveKit's source made before the port, file by
-file; `docs/port-status.md` says what is done and how musivum compares with LiveKit.
+file; `docs/port-status.md` says what is done and how Musivum compares with LiveKit.
 
-## What musivum is
+## What Musivum is
 
 A media server that LiveKit's client SDKs can hold a call through without knowing that it is
 not LiveKit: join a room, publish audio, video and screen sharing with simulcast, receive the
@@ -18,11 +18,11 @@ It is a library first, with a server binary around it.
 LiveKit's server at v1.13.11, the version the port began from, is about 85,000 lines of Go that people wrote, and about 48,000
 lines of tests (whole files, generated fakes not counted).
 
-| Part of LiveKit's server | Size | Tests | In musivum |
+| Part of LiveKit's server | Size | Tests | In Musivum |
 |---|---|---|---|
 | `pkg/sfu`: receiving, buffering and forwarding media; choosing layers; estimating bandwidth | 35k lines | 16.5k | **Ported**, with its tests. This is the reason for porting at all. It needs pion only for packet types and at four seams. |
 | `pkg/rtc`: rooms, participants, tracks, subscriptions, the signalling messages | 26k | 7.7k | **Ported where it is logic** (who gets what, when); the parts that are wiring to the WebRTC library (`transport.go` above all) are written for the Rust one. |
-| `pkg/service`: the WebSocket and HTTP endpoints, the room API, webhooks, tokens, TURN | ~12k | ~6k | **Ported for one node**: the signalling endpoint, the room API over Twirp, the room manager, the embedded TURN server, authentication. The HTTP server itself is musivum's own (axum), and the library offers the endpoints over the `http` crate's types. |
+| `pkg/service`: the WebSocket and HTTP endpoints, the room API, webhooks, tokens, TURN | ~12k | ~6k | **Ported for one node**: the signalling endpoint, the room API over Twirp, the room manager, the embedded TURN server, authentication. The HTTP server itself is Musivum's own (axum), and the library offers the endpoints over the `http` crate's types. |
 | `pkg/routing`, `pkg/telemetry` | ~4k | ~2k | **Ported for one node**: the local router and node, the telemetry service with its webhooks and Prometheus metrics. |
 | `pkg/agent`, the rest of `pkg/service` | ~9k | ~6k | **Left out**: running as a cluster, agents, analytics sent to LiveKit, egress, ingress, SIP, WHIP. Recording, ingest and telephony are separate programs upstream. |
 
@@ -34,7 +34,7 @@ it: `livekit/mediatransportutil` (about 2,800 lines and 2,200 of tests) and part
 ## What it stands on
 
 LiveKit is written against pion, the WebRTC library for Go (connection setup, DTLS, SRTP,
-RTP and RTCP, data channels: far more code than LiveKit itself). That is not ported. musivum
+RTP and RTCP, data channels: far more code than LiveKit itself). That is not ported. Musivum
 stands on **`rtc`**, the protocol core of webrtc-rs (MIT or Apache-2.0): no I/O of its own,
 pion's vocabulary (peer connection, transceivers, interceptors), and, what decided it, it
 hands over RTP and RTCP as they are and leaves retransmission, feedback, bandwidth estimation
@@ -144,7 +144,7 @@ In this order: a survey of LiveKit's source (`docs/port-map.md`); all of `pkg/sf
 tests, leaves first, which needs no network; the choice of the WebRTC library and a
 connection layer on it; `pkg/rtc` (rooms, participants, transports, subscriptions); the
 signalling endpoint, the room manager and the server binary; then the first call through
-musivum with LiveKit's JavaScript SDK in a browser, and the comparisons with LiveKit below.
+Musivum with LiveKit's JavaScript SDK in a browser, and the comparisons with LiveKit below.
 The room API, webhooks, metrics, ICE over TCP and the embedded TURN server followed.
 
 ## Coverage and limits
@@ -162,7 +162,7 @@ The room API, webhooks, metrics, ICE over TCP and the embedded TURN server follo
 - **The ported tests.** A ported file is done when its ported tests pass.
 - **Real clients against both servers.** The same scripted call (`tests/call`: two
   participants with LiveKit's JavaScript SDK in headless Chrome) against LiveKit and against
-  musivum; what the clients observe has to match (20 observations, and a 21st for a variant
+  Musivum; what the clients observe has to match (20 observations, and a 21st for a variant
   through TURN only). Element Call and Element X were run behind a homeserver as well.
 - **A degraded network.** `NETEM=all tests/call/run.sh <target>` runs the scripted call with
   all media through an impairment relay in user space (`tests/netem`, `netem-relay`): loss
@@ -239,7 +239,7 @@ close to their originals so that each release can be followed as a diff. Per rel
 Of v1.14.0, what is not taken is said in the headers of the files it falls in. In short:
 `EnableDTLSPQC` (#5310) and `DisableNominationFollower`, which `rtc` cannot honour;
 `RecordSessionJoinLatency`; and, as before, agents, SIP, egress, ingress, WHIP, WebTransport
-and Redis, which musivum does not have. Downstream FlexFEC (#5195) is ported and, as
+and Redis, which Musivum does not have. Downstream FlexFEC (#5195) is ported and, as
 upstream, off unless `rtc.flexfec.downstream_enabled` is set.
 
 ### Fixes taken from upstream's main ahead of a release
@@ -268,5 +268,5 @@ no fix is taken ahead of a release at present.
   The local `rtc` crate also supplies the DTLS retransmission interval.
 - The remaining CPU difference under load, in small rooms (against v1.14.0 level with
   LiveKit in a room of 10 and 2% more in calls of four; at v1.13.11 it was 4 to 8%; with 50
-  or 100 subscribers in a room musivum uses less): most of it is in the write of each packet
+  or 100 subscribers in a room Musivum uses less): most of it is in the write of each packet
   through `rtc`'s pipeline (`docs/port-status.md`, "Under load").

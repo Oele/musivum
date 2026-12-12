@@ -9,7 +9,7 @@
 // with a * in a directory's name for several runs of the target (runs/*/reference for
 // runs/1/reference-<scenario>.json, runs/2/..., ...: the three-run sets are in runs/). For
 // example `node compare.js 'runs/*/reference' 'runs/*/musivum'`, or `node compare.js
-// baseline/reference musivum` for musivum's latest run against LiveKit's single baseline.
+// baseline/reference musivum` for Musivum's latest run against LiveKit's single baseline.
 // runs/<n>/ is the n-th `NETEM=all ../call/run.sh <target>` of each target, its out/ files
 // copied (the targets taken in turn, each run started below a load average of 2); a run the
 // harness flags MACHINE BUSY is run once more, the flagged one kept as

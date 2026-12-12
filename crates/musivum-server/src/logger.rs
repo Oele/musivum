@@ -1,6 +1,6 @@
 //! The log of the server, set up from the configuration's `logging` section: what LiveKit's
 //! `config.InitLoggerFromConfig` does (protocol's `logger.InitFromConfig`, which builds a zap
-//! logger), done with `tracing-subscriber` for the `tracing` events that musivum's logger
+//! logger), done with `tracing-subscriber` for the `tracing` events that Musivum's logger
 //! (`musivum::protocol::logger`) writes. Written new.
 //!
 //! What is kept of the original:
@@ -9,15 +9,15 @@
 //!   nothing, is `info`.
 //! - `component_levels`, resolved as `ResolveComponentLevel` does: the level of the
 //!   component, else of the component it is under (`sfu.downtrack`, then `sfu`), else
-//!   `level`. musivum's logger names its component in the field `component` of an event.
+//!   `level`. Musivum's logger names its component in the field `component` of an event.
 //!   Events of other crates (the WebRTC library through `log`, the HTTP server) are taken
 //!   for component `pion`: they are what pion is to LiveKit, and `pion_level` (which
 //!   `Config::new` turns into the levels of `pion` and `transport.pion`) sets them.
 //! - `json`: one JSON object per line; otherwise lines for a console, as zap's development
 //!   encoder writes them. Both go to standard error.
 //!
-//! Left out: sampling (`sample` and the settings after it), which musivum's logger does not
-//! do; the logger's name (`livekit`), which musivum's logger has per logger; updates of the
+//! Left out: sampling (`sample` and the settings after it), which Musivum's logger does not
+//! do; the logger's name (`livekit`), which Musivum's logger has per logger; updates of the
 //! configuration while the server runs.
 
 use std::collections::HashMap;
@@ -33,7 +33,7 @@ use tracing_subscriber::fmt::format::debug_fn;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
-// The target of the events of musivum's logger.
+// The target of the events of Musivum's logger.
 const MUSIVUM_TARGET: &str = "musivum";
 // The component the events of other crates are counted under.
 const PION_COMPONENT: &str = "pion";

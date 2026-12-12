@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(payload_types, vec![96, 98, 100, 125, 108, 123, 35, 116]);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_codec_of_the_protocol_becomes_the_parameters_of_its_mime_type() {
         for (mime, fmtp, expected) in [

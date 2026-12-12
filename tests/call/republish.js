@@ -17,7 +17,7 @@
 // that m-line, with a new mid, ahead of the sections the server added to send the others'
 // tracks (JSEP 5.2.2, recycling an m-line). Its video sections list H264 before VP8, while the
 // track it announces is VP8. The server has to find that section as a new one of the offer and
-// put the track's codec first in its answer; musivum before upstream's 0d762b4
+// put the track's codec first in its answer; Musivum before upstream's 0d762b4
 // (livekit/livekit#5122) looked only behind the last answered section of the kind, so it
 // answered H264 and logged "could not find codec for webrtc receiver ... mime=H264", then
 // "unbound buffer overflowing, dropping packets", and nobody received the new camera.
@@ -31,7 +31,7 @@
 // does not fails as not reproducing the case.
 // Results, 2026-12-08, Chrome 158: with SWIFT=1 every trial had the case (the old camera's
 // section, mid 2 at position 2 of 7, stopped and rejected; the new camera in mid 7 at position
-// 2, ahead of the four sections that receive alice and cas, H264 first). musivum at 7fe5f7d
+// 2, ahead of the four sections that receive alice and cas, H264 first). Musivum at 7fe5f7d
 // answered H264 there and logged "could not find codec for webrtc receiver" once per simulcast
 // layer (no "unbound buffer overflowing" in the 11 s a trial lasts after that); alice and
 // cas were never subscribed to the new camera: 3 of 3 trials failed. At

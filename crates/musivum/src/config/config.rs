@@ -5,7 +5,7 @@
 //   each struct; the decoding is `yaml.rs`. The original starts from its defaults by writing
 //   them as YAML and reading that into an empty struct; here it starts from a copy of
 //   `DEFAULT_CONFIG`, which is the same but for what YAML cannot tell apart.
-// - The sections for what musivum leaves out (`IgnoredSection`: Redis, the node selector,
+// - The sections for what Musivum leaves out (`IgnoredSection`: Redis, the node selector,
 //   the relay and RPC between nodes, ingress, SIP, agents, the debug listener, tracing,
 //   WebTransport, node statistics, and `room.room_configurations`) take any YAML and are not
 //   read; `Config::new` logs each one that a file has. Their structs and defaults
@@ -1257,7 +1257,7 @@ impl Config {
             conf.limit.max_room_name_length = conf.room.max_room_name_length;
         }
 
-        // not in the original: what the file sets that musivum does not read
+        // not in the original: what the file sets that Musivum does not read
         for (section, ignored) in conf.ignored_sections() {
             if ignored.is_present() {
                 warnw!(

@@ -220,7 +220,7 @@ mod tests {
             .get()
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[tokio::test(flavor = "multi_thread")]
     async fn connections_count_what_they_read_and_write() {
         let (incoming, outgoing) = (

@@ -1,4 +1,4 @@
-# The version of LiveKit that musivum is ported from. Every ported file names this tag at
+# The version of LiveKit that Musivum is ported from. Every ported file names this tag at
 # its top; moving the pin means going through what changed upstream between the two tags
 # for the files that were ported (see docs/PORTING.md).
 [livekit]

@@ -2,7 +2,7 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Every transport is on a node of its own (on the
 // loopback interface, a port of the system's choosing), where the original's has sockets of
-// its own; a plain pion peer connection of a test is a connection of musivum's layer.
+// its own; a plain pion peer connection of a test is a connection of Musivum's layer.
 // `&WebRTCConfig{}` is a configuration with nothing set that the transport reads
 // (`web_rtc_config`); `registerCodecs(&me, codecs, fb, false)` is `create_media_engine` with
 // that feedback and nothing else, which registers the same (`register_codecs` is private to

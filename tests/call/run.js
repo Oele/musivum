@@ -1,6 +1,6 @@
 // The scripted call: two participants in a headless browser, each with LiveKit's JavaScript
 // SDK, against a server that speaks LiveKit's protocol. It writes down what the two clients
-// observed, so that the same call against LiveKit and against musivum can be compared.
+// observed, so that the same call against LiveKit and against Musivum can be compared.
 //
 //   node run.js <name> <ws url> <api key> <api secret>
 //

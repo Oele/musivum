@@ -51,9 +51,9 @@
 //   original passes as one.
 // - New, a deliberate difference: `set_advertised_turn_tls_port`. The `turns:` URL of the ICE
 //   servers names port 443 whatever `turn.tls_port` is, as upstream (which expects a load
-//   balancer on 443), unless a server that builds musivum in names another port: it has no
+//   balancer on 443), unless a server that builds Musivum in names another port: it has no
 //   proxy in front of it to rewrite the URL (`musivum_server::embed`).
-// - New: `get_rooms`, every room of the node, for a server that builds musivum in and sends
+// - New: `get_rooms`, every room of the node, for a server that builds Musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
 // - Left out: `EnableDTLSPQC: true` of the participant's parameters (livekit/livekit#5310) is
 //   false here, as `rtc` cannot choose the DTLS key exchange groups (rtc/transport_impl.rs).

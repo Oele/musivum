@@ -7,7 +7,7 @@
 // closure keeps the caller's pointers: the events are made of the copies. The webhook
 // options of `NotifyEvent` are a slice. `egress.GetEgressNotifyOptions` of the protocol's
 // `egress/notify_options.go` (Copyright 2025 LiveKit, Inc., Apache-2.0) is
-// `get_egress_notify_options` at the end, since musivum has nothing else of that package.
+// `get_egress_notify_options` at the end, since Musivum has nothing else of that package.
 // `newRoomEvent`, `newParticipantEvent` and `newTrackEvent` take the room, the participant and
 // the track as `Option`s, which nil is upstream; `toMinimalRoom` gives one. `timestamppb.Now()`
 // is the time of `go::time::now()`.

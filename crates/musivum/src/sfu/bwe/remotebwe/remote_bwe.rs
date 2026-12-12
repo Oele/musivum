@@ -906,7 +906,7 @@ mod tests {
         }
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn lasting_loss_congests_at_what_is_expected_to_be_used_less_the_loss() {
         let s = Session::new();
@@ -952,7 +952,7 @@ mod tests {
         );
     }
 
-    // New for musivum. A new probe controller has the invalid cluster, so that one being
+    // New for Musivum. A new probe controller has the invalid cluster, so that one being
     // done counts as its own: ported as it is.
     #[test]
     fn the_invalid_cluster_being_done_is_a_probe_without_estimates() {
@@ -983,7 +983,7 @@ mod tests {
         );
     }
 
-    // New for musivum. The values are the original's (printed by the harness).
+    // New for Musivum. The values are the original's (printed by the harness).
     #[test]
     fn the_defaults_are_the_originals_and_the_rest_of_the_interface_does_nothing() {
         assert_eq!(

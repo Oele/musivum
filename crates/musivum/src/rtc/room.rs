@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/rtc/room.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
-// - Left out, because musivum has no agents, no egress and not LiveKit's observability:
+// - Left out, because Musivum has no agents, no egress and not LiveKit's observability:
 //   `AgentStore`, `agentDispatch`, `agentJob`, `ErrJobShutdownTimeout`, the methods
 //   `GetAgentDispatches`, `AddAgentDispatch`, `DeleteAgentDispatch`, `launchRoomAgents`,
 //   `launchTargetAgents`, `handleNewJobs`, `createAgentDispatch`,

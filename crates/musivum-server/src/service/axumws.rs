@@ -1,4 +1,4 @@
-//! axum's WebSocket as musivum's [`SignalWebSocket`]: what the signalling endpoint hands to
+//! axum's WebSocket as Musivum's [`SignalWebSocket`]: what the signalling endpoint hands to
 //! [`WsSignalConnection::new`](musivum::service::WsSignalConnection::new). Written new.
 //!
 //! ```ignore

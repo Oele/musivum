@@ -1,5 +1,5 @@
 // Ported from LiveKit, pkg/rtc/transportmanager_test.go at v1.14.0, which upstream added after
-// v1.13.11; the tests after "New for musivum from here on." are musivum's own, from the time
+// v1.13.11; the tests after "New for Musivum from here on." are Musivum's own, from the time
 // the original had no test of transportmanager.go.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Where the original takes the manager of a participant
@@ -15,7 +15,7 @@
 // negotiated data channel made once the SCTP association is up (said at the test), so the
 // server's channels never open there.
 //
-// musivum's own tests run a manager on real transports over the loopback interface, against
+// Musivum's own tests run a manager on real transports over the loopback interface, against
 // a client side made of the same transports (each on a node of its own, as in
 // transport_test.rs, whose helpers are private to transport_impl.rs and are written out
 // again here).
@@ -651,7 +651,7 @@ async fn test_ice_restart_after_shutdown_ice() {
     tm.close();
 }
 
-// New for musivum from here on.
+// New for Musivum from here on.
 
 // The two modes negotiate with a client and reach "fully established"; an offer of the
 // client goes to the publisher transport and its answer comes back through the publisher

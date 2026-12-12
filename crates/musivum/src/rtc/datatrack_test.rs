@@ -5,7 +5,7 @@
 // `GetReporterReturns` is left out with the reporter. A `defer dt.Close()` is a call at the
 // end of its block. The data track manager of the tests is given its participant weakly, as
 // the participant gives it, and the test holds the participant. Goroutines are threads. The
-// benchmark is left out. The tests after upstream's ("New for musivum") are new: upstream's
+// benchmark is left out. The tests after upstream's ("New for Musivum") are new: upstream's
 // do not reach the down tracks. What they expect is the original's: it is what a Go test
 // laid over `pkg/rtc` at v1.13.11 printed for the same calls; v1.14.0 changes none of it.
 // The counts of the byte statistics follow from the sizes of the packets.
@@ -427,7 +427,7 @@ fn test_data_track_close_notifies_unpublish() {
 }
 
 // ------------------------------------------------
-// New for musivum, from here on.
+// New for Musivum, from here on.
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len())

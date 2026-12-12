@@ -13,7 +13,7 @@ retransmit timer. The crate waited the configured interval every time.
 
 Why: the crate gives up a flight after seven retransmissions (`maximum_retransmit_number`),
 so with a fixed interval the interval is also the handshake's whole budget divided by eight.
-LiveKit sets pion's interval to 100 ms, which pion's backoff makes safe; musivum set the same
+LiveKit sets pion's interval to 100 ms, which pion's backoff makes safe; Musivum set the same
 through `rtc` (`third_party/rtc`, `with_dtls_retransmission_interval`) to recover from a
 lost packet quickly, and without the backoff a handshake had 0.8 s in all. An iPhone behind
 a TURN relay on a mobile network did not answer in time, and the handshake failed with

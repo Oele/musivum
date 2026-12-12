@@ -1,6 +1,6 @@
 //! The Go package `github.com/livekit/livekit-server/pkg/utils`: what `pkg/sfu` and `pkg/rtc`
 //! use of it. `context.go` is not here: it keeps an attempt number and a logger in a Go
-//! `context.Context` for the service layer, which musivum writes new.
+//! `context.Context` for the service layer, which Musivum writes new.
 
 mod changenotifier;
 mod iceconfigcache;

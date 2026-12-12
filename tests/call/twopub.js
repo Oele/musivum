@@ -17,8 +17,8 @@
 // LiveKit's JavaScript SDK puts three audio and three video sections, recvonly, into its first
 // offer, and the server uses those first, so the call goes well; PLACEHOLDERS=0 leaves them out
 // (as the SDK does under React Native), and it adds sections only when the server asks for them.
-// With PLACEHOLDERS=0, musivum at 4054e46 failed 5 of 5 trials that way (alice, and bob too
-// after alice's reconnect); LiveKit and musivum without PLACEHOLDERS=0: none, 2026-12-08. With
+// With PLACEHOLDERS=0, Musivum at 4054e46 failed 5 of 5 trials that way (alice, and bob too
+// after alice's reconnect); LiveKit and Musivum without PLACEHOLDERS=0: none, 2026-12-08. With
 // pion's rule for reusing a transceiver in third_party/rtc (its MUSIVUM.md): none of 5, with
 // SECOND=screen none of 3, with TWO_PC=1 none of 3.
 //

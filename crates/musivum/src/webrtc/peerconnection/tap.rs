@@ -1,4 +1,4 @@
-//! The interceptor of musivum's own, closest to the wire: the counterpart of pion's buffer
+//! The interceptor of Musivum's own, closest to the wire: the counterpart of pion's buffer
 //! factory, and of the one use LiveKit makes of pion's interceptors (learning about streams).
 //!
 //! `rtc` hands every decrypted RTP and RTCP packet of a connection to its interceptor chain

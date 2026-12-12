@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/routing/localrouter_test.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the original's one test is the last here, and the
-// tests before it are new for musivum (below). Its `countingNode` is the fake of `LocalNode`,
+// tests before it are new for Musivum (below). Its `countingNode` is the fake of `LocalNode`,
 // whose calls are counted, and `require.Never` is a loop over the same span and tick.
 
 //! Tests of the local router, new for musivum: the original has none of it, and none of its

@@ -1,4 +1,4 @@
-# musivum for the call test: reference-livekit.yaml's configuration, with the same ports,
+# Musivum for the call test: reference-livekit.yaml's configuration, with the same ports,
 # for target/release/musivum-server. Its WebRTC sockets are bound to all IPv4 addresses on
 # those ports and advertise 127.0.0.1 only.
 port: 39500

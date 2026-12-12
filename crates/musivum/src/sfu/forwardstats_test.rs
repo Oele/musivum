@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/sfu/forwardstats_test.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
-// Changes: translated from Go to Rust; `initPrometheus` has no counterpart, as musivum's
+// Changes: translated from Go to Rust; `initPrometheus` has no counterpart, as Musivum's
 // counters are statics that need no initialization; a `ForwardStats` without a worker, which
 // the original writes as a struct literal, is made by the helper `forward_stats`; the
 // goroutines of the concurrency test are threads; the benchmark `BenchmarkForwardStatsUpdate`
@@ -509,7 +509,7 @@ async fn test_new_forward_stats_ring_sizing() {
 // `benchArrival` and `BenchmarkForwardStatsUpdate` are left out.
 
 // ---------------------------------------------------------------------------
-// New for musivum.
+// New for Musivum.
 // ---------------------------------------------------------------------------
 
 // The counters are shared with every test that flushes or reports while this one runs, so

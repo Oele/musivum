@@ -3,7 +3,7 @@
 // Changes: translated from Go to Rust. `ErrUnsupportedSelector` is in errors.rs. A node is
 // taken and returned by value: the original returns the pointer it was given, here a copy.
 // `CreateNodeSelector` takes the selector's configuration, `NodeSelectorConfig`, which is
-// pkg/config's and is here because musivum's configuration does not read `node_selector`
+// pkg/config's and is here because Musivum's configuration does not read `node_selector`
 // (it is for a cluster); it has no `Regions`. The kind "regionaware" gives
 // `UnsupportedSelector`: the region aware selector (`regionaware.go`) is not ported, since
 // one node has no other region to prefer.

@@ -162,7 +162,7 @@ pub(super) mod stats_test;
 mod tests {
     use super::*;
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_key_for_a_track_has_what_it_was_made_of_and_one_for_data_no_track() {
         let key = stats_key_for_track(

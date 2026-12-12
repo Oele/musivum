@@ -1,5 +1,5 @@
 //! What psrpc's local message bus carries between the router and the servers of one node.
-//! Written new for musivum.
+//! Written new for Musivum.
 //!
 //! Upstream even a single node reaches its own room manager and signal server through psrpc
 //! over an in-process bus: the router's clients (`SignalClient`, `RoomManagerClient`) send to

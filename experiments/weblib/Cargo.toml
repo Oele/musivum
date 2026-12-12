@@ -1,5 +1,5 @@
 # The experiment that chooses the WebRTC library (docs/PORTING.md, step 3). A workspace of its
-# own, so that what it pulls in stays out of musivum's.
+# own, so that what it pulls in stays out of Musivum's.
 [workspace]
 resolver = "3"
 members = ["rtc-forwarder"]

@@ -1,7 +1,7 @@
 //! LiveKit's `pkg/service`, as far as one node needs it: the outer layer that clients and
 //! API callers talk to.
 //!
-//! musivum is a library first: it does not own the HTTP server. What it offers here are
+//! Musivum is a library first: it does not own the HTTP server. What it offers here are
 //! functions over the `http` crate's request types (`http::request::Parts`, its headers,
 //! URI and extensions), which any server calls, and a WebSocket that comes in through the
 //! small trait [`SignalWebSocket`]. Upstream this layer is middleware and handlers of Go's

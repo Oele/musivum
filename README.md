@@ -1,6 +1,6 @@
-# musivum
+# Musivum
 
-musivum is a Rust media server for voice and video calls that speaks the
+Musivum is a Rust media server for voice and video calls that speaks the
 [LiveKit protocol](https://livekit.io). It ports LiveKit's selective forwarding unit,
 which receives each participant's audio and video and forwards it to the others.
 
@@ -9,19 +9,19 @@ which receives each participant's audio and video and forwards it to the others.
 ## Why
 
 MatrixRTC clients such as Element Call and Element X can use a LiveKit-compatible server
-for calls. musivum provides a second implementation that those clients can use unchanged.
+for calls. Musivum provides a second implementation that those clients can use unchanged.
 It can run as a standalone service or as a library inside a Rust homeserver.
 [asaroton](https://asaroton.org/) ([source](https://github.com/Oele/asaroton)) embeds it for
 calls; its [calls page](https://asaroton.org/calls/) says how, and what was tested.
 
 ## Where it stands
 
-musivum ports LiveKit's server at v1.14.0 file by file, with LiveKit's own tests ported
+Musivum ports LiveKit's server at v1.14.0 file by file, with LiveKit's own tests ported
 alongside the code. The upstream revision is recorded in [upstream.toml](upstream.toml).
 
 - A scripted call of two participants with LiveKit's JavaScript SDK in headless Chrome
   (joining, simulcast video and audio, layer switching, data messages, active speakers,
-  mute, connection quality, leaving) gave the same 20 observations against musivum as
+  mute, connection quality, leaving) gave the same 20 observations against Musivum as
   against LiveKit. A variant that required all media to pass through TURN also passed.
 - Behind a homeserver, two- and three-participant calls worked in Chrome with Element Call,
   as did calls between a browser and Element X on Android and, at v1.14.0, on a real iPhone.
@@ -32,7 +32,7 @@ alongside the code. The upstream revision is recorded in [upstream.toml](upstrea
   delay, bandwidth caps and a blackout. After a bandwidth cap was lifted, both servers
   returned to 720p at the full frame rate in the extended runs. Under load (up to 100
   subscribers of one track, or 10 calls of four), every subscriber received its media.
-  Against LiveKit v1.14.0, musivum used 60 to 70% of its memory at the peak, and its CPU
+  Against LiveKit v1.14.0, Musivum used 60 to 70% of its memory at the peak, and its CPU
   ranged from 28% less than LiveKit's (50 subscribers in a room) to 2% more (calls of four).
 
 Firefox passed all 20 checks. Playwright's Linux WebKit passed the same 17 of 20 checks
@@ -53,7 +53,7 @@ repository includes the ported tests and the results of comparisons with LiveKit
   The port includes simulcast and SVC layer selection, dynacast, RED, FlexFEC,
   retransmission, bandwidth estimation and the stream allocator, active speakers,
   connection quality and data tracks.
-- **TURN.** The embedded TURN server accepts UDP and TLS connections. For TLS terminated by musivum,
+- **TURN.** The embedded TURN server accepts UDP and TLS connections. For TLS terminated by Musivum,
   new connections pick up renewed certificate and key files without a server restart.
 - **Services.** The server implements the room API over Twirp, webhooks and Prometheus
   metrics, and reads LiveKit-format configuration files.
@@ -104,7 +104,7 @@ let mut events = lk.events();                                   // the webhook e
 lk.shutdown(std::time::Duration::from_secs(5)).await;
 ```
 
-The host application serves the routes. musivum starts its media listeners, the room manager
+The host application serves the routes. Musivum starts its media listeners, the room manager
 and any configured TURN listeners and webhooks. When embedding from a separate Cargo
 workspace, include the four `[patch.crates-io]` overrides from the root [Cargo.toml](Cargo.toml)
 in your own workspace manifest, with paths to the copies in this checkout. See the
@@ -117,7 +117,7 @@ in your own workspace manifest, with paths to the copies in this checkout. See t
   runs it on pushes to `main` and on pull requests. The [browser call](.github/workflows/call.yml)
   runs weekly and on demand.
 - `scripts/upstream-diff.sh <tag>` reports what a new release of LiveKit changed in the files
-  musivum is ported from. The [upstream workflow](.github/workflows/upstream.yml) runs
+  Musivum is ported from. The [upstream workflow](.github/workflows/upstream.yml) runs
   weekly and opens an issue when it detects a newer release.
   [Following upstream](docs/PORTING.md#following-upstream) describes the procedure.
 - [`tests/call/run.sh`](tests/call/run.sh) runs the browser call against `musivum` or
@@ -133,6 +133,6 @@ in your own workspace manifest, with paths to the copies in this checkout. See t
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). musivum is a derived work of
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Musivum is a derived work of
 LiveKit, © LiveKit, Inc., and is not affiliated with or endorsed by LiveKit, Inc. It contains
 code ported from pion (MIT) and patched copies of four webrtc-rs crates (MIT or Apache-2.0).

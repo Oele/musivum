@@ -1,7 +1,7 @@
 // Ported from LiveKit's mediatransportutil, pkg/rtcconfig/webrtc_config.go at
 // v0.0.0-20261116220501-6af81419a977.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust, and written against musivum's connection layer
+// Changes: translated from Go to Rust, and written against Musivum's connection layer
 // (`crate::webrtc::peerconnection`) where the original is written against pion. What that
 // changes:
 // - `WebRTCConfig.SettingEngine` is a `SettingEngineConfig`: the settings the original makes

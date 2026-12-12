@@ -1,5 +1,5 @@
 //! What travels through a participant's signalling, and the end of a channel it is read
-//! from. Written new for musivum.
+//! from. Written new for Musivum.
 //!
 //! Upstream a message is a `proto.Message`, any message of the protocol, and whoever is
 //! handed one looks at what it is. Two kinds are ever written: what a client asks

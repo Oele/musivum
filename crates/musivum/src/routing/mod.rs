@@ -1,7 +1,7 @@
 //! LiveKit's `pkg/routing`, as far as one node needs it: the node, its statistics and limits,
 //! and the start of a participant's session on it.
 //!
-//! musivum is one node. What LiveKit routes between nodes (`RedisRouter`, the relay of
+//! Musivum is one node. What LiveKit routes between nodes (`RedisRouter`, the relay of
 //! signalling over psrpc to another node, the region aware choice of a node) is left out.
 //! What is here:
 //!

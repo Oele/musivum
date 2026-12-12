@@ -538,7 +538,7 @@ fn test_turn_credentials_file() {
 }
 
 // ---------------------------------------------------------------------------
-// New for musivum.
+// New for Musivum.
 //
 // What the port holds for a configuration is held against what the original holds for the
 // same: every value as a line (`Dump`), next to the lines a Go test laid over the original
@@ -586,7 +586,7 @@ fn test_default_config_equals_the_original() {
 
 // New for musivum: LiveKit's sample file with the options it has as comments set
 // (testdata/make-sample.py made it) loads, strictly, and gives what the original holds for
-// it. What the file sets for parts musivum leaves out is logged, a line each.
+// it. What the file sets for parts Musivum leaves out is logged, a line each.
 #[test]
 fn test_sample_config_equals_the_original() {
     let mut loaded = None;

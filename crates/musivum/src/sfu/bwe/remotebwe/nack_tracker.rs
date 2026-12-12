@@ -238,7 +238,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_window_of_the_time_without_a_probe_is_longer() {
         // at least 2 s: what triggers after 500 ms while probing does not here
@@ -255,7 +255,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn without_a_minimum_nothing_triggers_and_without_a_maximum_the_window_does_not_end() {
         let mut n = new_tracker(NackTrackerConfig::default());
@@ -294,7 +294,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_counts_wrap_as_the_originals_do() {
         let mut n = new_tracker(DEFAULT_NACK_TRACKER_CONFIG_NON_PROBE);
@@ -315,7 +315,7 @@ mod tests {
         );
     }
 
-    // New for musivum. The values are the original's (printed by the harness); how a tracker
+    // New for Musivum. The values are the original's (printed by the harness); how a tracker
     // is logged is this port's.
     #[test]
     fn the_defaults_are_the_originals_and_a_tracker_is_logged_with_its_window() {

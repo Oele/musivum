@@ -5,7 +5,7 @@
 // half without a preset is ported: named room configurations are left out (see
 // `apply_named_room_configuration`), and `require.Same` is equality, since the request comes
 // back as a copy. `SelectRoomNode(t)` of the original is not a test (its name does not start
-// with `Test`, so Go never runs it); it needs node statistics, which musivum does not
+// with `Test`, so Go never runs it); it needs node statistics, which Musivum does not
 // collect, and is not ported. The node of "update a stored room without an internal record"
 // is not made either: the allocator takes no router.
 // "switching auto-egress shape replaces the stored one" is not ported (egress, see

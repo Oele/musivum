@@ -45,7 +45,7 @@ For the other origins the first two lines are:
 Take the copyright year from the original file. The "Changes" line is honest and short: say
 what a reader comparing the two files would trip over (a type that became an enum, a method
 that moved, something left out and why). A test file has the same header, naming the test
-file it comes from. A file written new for musivum has no header.
+file it comes from. A file written new for Musivum has no header.
 
 ## Names
 

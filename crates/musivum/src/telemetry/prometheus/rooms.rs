@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/telemetry/prometheus/rooms.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Only the functions that ported code calls are here,
-// more are added as they are needed. The collectors are musivum's own (see the module's
+// more are added as they are needed. The collectors are Musivum's own (see the module's
 // description) and are statics, so there is no `initRoomStats` to call first; the constant
 // labels `node_id` and `node_type` are left to whoever serves the metrics. The labels of
 // `promPubSubTime` are written out, where the original appends to `promStreamLabels` of

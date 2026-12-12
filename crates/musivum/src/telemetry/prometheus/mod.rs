@@ -4,7 +4,7 @@
 //! (`prometheus.RecordForwardLatency(p90)`, `prometheus.IncrementKeyFrames(direction)`), which
 //! write to collectors of the Prometheus client library. The ported code calls the same
 //! functions here, under the same names in Rust's spelling. They write to collectors of
-//! musivum's own ([`Counter`], [`Gauge`], [`Histogram`] and [`MetricVec`], written new): each
+//! Musivum's own ([`Counter`], [`Gauge`], [`Histogram`] and [`MetricVec`], written new): each
 //! is a `static` that counts into atomics from the start of the process, so nothing has to
 //! be initialized (there is no `Init`) and the library has no dependency for it. A test reads
 //! a collector back directly (`PROM_FORWARD_LATENCY_HIST.snapshot()`); whoever serves
@@ -79,7 +79,7 @@ pub fn gather() -> Vec<MetricFamily> {
     datapacket::collect(&mut families);
     // the collectors of the protocol's webhook package, which upstream registers with these
     crate::protocol::webhook::collect(&mut families);
-    // musivum's own: the WebRTC layer's sockets
+    // Musivum's own: the WebRTC layer's sockets
     transport::collect(&mut families);
     families
 }

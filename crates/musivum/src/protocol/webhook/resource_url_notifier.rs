@@ -18,7 +18,7 @@
 // `newHTTPClient` sets the client's transport as `retryablehttp.rs` has it: its header says what
 // of Go's transport is not there (`maxResponseHeaderBytes`). The error handler drops the
 // response, which closes its body, where the original reads up to 4 KiB of it first.
-// `utils.RedactUrlQueryValues` (utils/redact.go of the protocol, which musivum does not have
+// `utils.RedactUrlQueryValues` (utils/redact.go of the protocol, which Musivum does not have
 // otherwise) is here. `Stop` waits for the queues to drain on the caller's thread, which
 // `block_in_place` lets the runtime's other tasks run beside.
 

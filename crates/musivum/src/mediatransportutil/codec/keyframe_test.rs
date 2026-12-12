@@ -20,7 +20,7 @@ fn test_is_vp9_key_frame_empty_payload() {
     assert!(!is_vp9_key_frame(None, &payload));
 }
 
-// New for musivum from here on: the original's one test is all it has for keyframe.go. Every
+// New for Musivum from here on: the original's one test is all it has for keyframe.go. Every
 // payload below was given to the original, at v0.0.0-20261014192331-dd8e31a0adc0, and what it
 // answered is what is expected, also where the answer looks wrong (those places say so). The
 // payloads of `key_frames_as_the_original_finds_them` were given again to the version above,

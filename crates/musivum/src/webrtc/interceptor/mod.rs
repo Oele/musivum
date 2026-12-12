@@ -1,4 +1,4 @@
-//! What musivum uses of `github.com/pion/interceptor`, ported: the recorder that builds
+//! What Musivum uses of `github.com/pion/interceptor`, ported: the recorder that builds
 //! transport-wide congestion control feedback ([`twcc`]). The interceptors themselves are not
 //! here; LiveKit does its feedback outside of pion's interceptor chain. Also here: the
 //! description of a negotiated header extension ([`RtpHeaderExtension`]) and the FlexFEC-03

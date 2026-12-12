@@ -1,5 +1,5 @@
 //! Reading and writing JSON the way the Go code of this package does. Written new for
-//! musivum.
+//! Musivum.
 //!
 //! The original reads the claims of a token with Go's `encoding/json`, and the room
 //! configuration in them with protojson. What LiveKit takes for a token has to be taken here

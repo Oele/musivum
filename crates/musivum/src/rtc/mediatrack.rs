@@ -37,7 +37,7 @@
 // - `AddReceiver` takes the connection layer's `RtpReceiver` and an `sfu::TrackRemote` in
 //   `Arc`s. `wr.(*sfu.WebRTCReceiver)`, which upstream asserts without checking, is
 //   `as_web_rtc_receiver` at the end of the file, and `expect`s.
-// - New for musivum in `add_receiver`: a stream that is announced again, whose buffer the
+// - New for Musivum in `add_receiver`: a stream that is announced again, whose buffer the
 //   open receiver of its codec has already, is left as it is (`(false, true)` is returned,
 //   and the RTCP reader keeps the callback it was given the first time). The connection
 //   layer announces every remote stream again after each renegotiation

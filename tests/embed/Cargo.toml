@@ -19,7 +19,7 @@ musivum-protocol = { version = "0.0.0", path = "../../crates/musivum-protocol" }
 musivum-server = { version = "0.0.0", path = "../../crates/musivum-server" }
 # The certificate of the TURN server's TLS listener. Already in the build through rtc.
 rcgen = "0.14.10"
-# rustls with aws-lc-rs as well as ring (which musivum has): the two providers in one build,
+# rustls with aws-lc-rs as well as ring (which Musivum has): the two providers in one build,
 # with none installed for the process, as in asaroton's build. Apache-2.0 OR ISC OR MIT;
 # aws-lc-rs 1.19 is ISC AND (Apache-2.0 OR ISC); aws-lc-sys 0.47 (built with cmake and a C
 # compiler) is ISC, Apache-2.0, MIT and BSD-3-Clause in parts. A test-only dependency.

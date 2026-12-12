@@ -231,7 +231,7 @@ impl RTCRtpTransceiverInternal {
                 return Err(Error::ErrRTPTransceiverCodecUnsupported);
             }
         }
-        // musivum's patch: as pion's `RTPTransceiver.SetCodecPreferences` keeps them.
+        // Musivum's patch: as pion's `RTPTransceiver.SetCodecPreferences` keeps them.
         let codecs = filter_unattached_rtx(codecs);
 
         if let Some(sender) = self.sender_mut() {
@@ -350,7 +350,7 @@ impl RTCRtpTransceiverInternal {
         self.set_codec_preferences(codecs, media_engine)
     }
 
-    // musivum's patch: a remote description for a transceiver that was there before it keeps
+    // Musivum's patch: a remote description for a transceiver that was there before it keeps
     // the codec preferences, as pion's does (it sets them only for a transceiver a remote offer
     // creates, above), where this crate replaced them each time. What the description gives is
     // what the receiver maps incoming payload types through, and is returned.

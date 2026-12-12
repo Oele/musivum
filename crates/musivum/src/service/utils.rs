@@ -21,7 +21,7 @@
 // the boundary of a character at or before its 1024th byte, where Go cuts at that byte (the
 // header is read as UTF-8 here). `checkTokenRoomConfigLimits` does not check the thread IDs
 // of the token's agent dispatches (`agent.ValidateThreadID`, livekit/livekit#5160, with
-// `ErrInvalidAgentThreadID`): musivum has no agents, nor the protocol's `agent` package.
+// `ErrInvalidAgentThreadID`): Musivum has no agents, nor the protocol's `agent` package.
 
 use std::collections::HashMap;
 use std::fmt;

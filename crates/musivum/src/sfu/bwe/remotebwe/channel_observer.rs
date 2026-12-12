@@ -293,7 +293,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_falling_estimate_is_congesting_by_the_estimate() {
         let falling: Vec<i64> = (0..13).map(|i| 2_000_000 - i * 50_000).collect();
@@ -358,7 +358,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_flat_estimate_is_inconclusive() {
         series(
@@ -395,7 +395,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_trend_follows_an_estimate_that_turns() {
         // down, and up again: congesting, then nothing, then clearing
@@ -454,7 +454,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn lasting_loss_is_congesting_by_loss_unless_the_estimate_falls_too() {
         // in a probe: a window of at least 500 ms and at most 1 s, triggered above 0.04
@@ -525,7 +525,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_seed_is_a_sample_of_the_trend_but_not_an_estimate() {
         let mut c = new_observer("probe", DEFAULT_CHANNEL_OBSERVER_CONFIG_PROBE);
@@ -552,7 +552,7 @@ mod tests {
         );
     }
 
-    // New for musivum. The texts and the values are the original's (printed by the harness);
+    // New for Musivum. The texts and the values are the original's (printed by the harness);
     // how an observer is logged is this port's.
     #[test]
     fn the_texts_and_the_defaults_are_the_originals_and_an_observer_is_logged_with_its_trend() {

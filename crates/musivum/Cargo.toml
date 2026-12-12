@@ -47,7 +47,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 # The system's root certificates for that configuration, as reqwest reads them. Already in the
 # build through reqwest. Apache-2.0 OR ISC OR MIT.
 rustls-native-certs = "0.8.5"
-# The WebRTC library musivum stands on (docs/webrtc-library.md). Its RTP crate is patched in
+# The WebRTC library Musivum stands on (docs/webrtc-library.md). Its RTP crate is patched in
 # the workspace root (third_party/rtc-rtp).
 rtc = "0.21"
 rtc-rtcp = "0.21"

@@ -1,12 +1,12 @@
 // Ported from LiveKit, pkg/rtc/types/ice.go at v1.14.0.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust; the candidates are those of the WebRTC library musivum
+// Changes: translated from Go to Rust; the candidates are those of the WebRTC library Musivum
 // stands on, under the names the connection layer gives them: pion's `webrtc.ICECandidate`,
 // `webrtc.ICECandidatePair` and the types of a candidate's fields are in
 // `webrtc::peerconnection`, its `ice.Candidate` and `ice.UnmarshalCandidate` in
 // `webrtc::ice`. A candidate line is parsed by `rtc`, which is stricter than pion in some
 // places and laxer in others (the test file lists them). `ICEConnectionType` is an enum, its
-// order the original's, without `ReporterType()`: musivum does not have the reporting of
+// order the original's, without `ReporterType()`: Musivum does not have the reporting of
 // `observability/roomobs`. The candidates of the lists are values, not pointers:
 // `isCandidateEqualTo` has no nil to look at, and `GetInfo` copies them. A candidate that
 // may be nil where the original looks ("end-of-candidates") is an `Option`. The errors of

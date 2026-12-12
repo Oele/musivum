@@ -2,10 +2,10 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Only the interface and its null implementation are
 // here: `analyticsService`, which sends to LiveKit's analytics recorder, is not ported
-// (musivum has no analytics service). The `context.Context` that is the first parameter of
-// every method is dropped: musivum carries no tracing context. `RoomProjectReporter` is left
+// (Musivum has no analytics service). The `context.Context` that is the first parameter of
+// every method is dropped: Musivum carries no tracing context. `RoomProjectReporter` is left
 // out, with a comment at its place: it returns a `roomobs.ProjectReporter`, of the
-// protocol's `observability` package, which musivum does not have. A message is borrowed;
+// protocol's `observability` package, which Musivum does not have. A message is borrowed;
 // the original's implementation writes an id and the node into the message it is handed,
 // which an implementation here does in a copy.
 

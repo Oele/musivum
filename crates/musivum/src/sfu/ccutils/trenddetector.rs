@@ -362,7 +362,7 @@ mod tests {
         assert_eq!(t.get_highest(), 500);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_flat_series_is_inconclusive() {
         let mut t = new_trend_detector::<i64>(config());
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(t.get_direction(), TrendDirection::Inconclusive);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_falling_series_is_downward_below_the_threshold() {
         let mut t = new_trend_detector::<f64>(config());
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(t.get_direction(), TrendDirection::Inconclusive);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_falling_series_is_downward_early_when_it_has_lasted_the_max_wait() {
         let mut t = new_trend_detector::<i64>(TrendDetectorConfig {
@@ -457,7 +457,7 @@ mod tests {
         assert_eq!(t.get_direction(), TrendDirection::Downward);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn samples_older_than_the_validity_window_are_dropped() {
         let mut t = new_trend_detector::<i64>(TrendDetectorConfig {
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(t.get_direction(), TrendDirection::Inconclusive);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_seed_is_only_taken_when_there_are_no_samples() {
         let mut t = new_trend_detector::<i64>(config());

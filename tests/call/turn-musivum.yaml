@@ -1,4 +1,4 @@
-# musivum for the relay-only call (TURN=1 ./run.sh musivum): turn-livekit.yaml's configuration,
+# Musivum for the relay-only call (TURN=1 ./run.sh musivum): turn-livekit.yaml's configuration,
 # with the same ports, for target/release/musivum-server.
 port: 39500
 bind_addresses:

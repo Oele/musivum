@@ -1,4 +1,4 @@
-//! Tests of the reading of YAML, new for musivum. What it gives for whole configurations is
+//! Tests of the reading of YAML, new for Musivum. What it gives for whole configurations is
 //! held against the original in `config_test.rs`; these are for the parts.
 
 use std::collections::HashMap;

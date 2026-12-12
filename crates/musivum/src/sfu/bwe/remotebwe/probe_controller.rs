@@ -339,7 +339,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_cluster_that_starts_while_another_is_probing_takes_its_place() {
         let mut p = new_controller();
@@ -358,7 +358,7 @@ mod tests {
         assert!(p.probe_cluster_is_goal_reached(2_000_001));
     }
 
-    // New for musivum. A new controller has the invalid cluster, so that one being done
+    // New for Musivum. A new controller has the invalid cluster, so that one being done
     // counts as its own: ported as it is.
     #[test]
     fn the_invalid_cluster_being_done_puts_a_new_controller_in_hangover() {
@@ -372,7 +372,7 @@ mod tests {
         assert!(!p.probe_cluster_is_goal_reached(1_000_001));
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn the_round_trip_time_is_smoothed() {
         let mut p = new_controller();
@@ -388,7 +388,7 @@ mod tests {
         );
     }
 
-    // New for musivum. The hangover is set back in time, as the harness did, not waited for.
+    // New for Musivum. The hangover is set back in time, as the harness did, not waited for.
     #[test]
     fn the_hangover_lasts_five_round_trips_within_its_bounds() {
         for (rtt, ago, expected) in [
@@ -435,7 +435,7 @@ mod tests {
         }
     }
 
-    // New for musivum. The texts and the values are the original's (printed by the harness).
+    // New for Musivum. The texts and the values are the original's (printed by the harness).
     #[test]
     fn the_texts_and_the_defaults_are_the_originals() {
         assert_eq!(ProbeControllerState::None.to_string(), "NONE");

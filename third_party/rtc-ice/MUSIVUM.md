@@ -6,7 +6,7 @@ crates.io, with three changes, `MUSIVUM.patch`. Of the published crate `src`, `e
 its unchanged `Cargo.toml` names, so that `cargo test` runs here), the licences and the README
 are here.
 
-The first change is in how a controlled agent (musivum's side of every peer connection a client
+The first change is in how a controlled agent (Musivum's side of every peer connection a client
 opens, and of those it opens when the client answers as controlling) takes the controlling
 agent's nominations, `ControlledSelector::handle_binding_request` and
 `handle_success_response` in `src/agent/agent_selector.rs`. It now follows pion's controlled
@@ -58,7 +58,7 @@ one's place adds none, so the limit applies only to one that is added (merged by
 the copy moved from 0.21.1 to 0.21.2).
 
 The third change is LiveKit's nomination follower (`pkg/rtc/nominationfollower.go`, in
-livekit/livekit since 05318853f, livekit/livekit#5333, after the release musivum is ported
+livekit/livekit since 05318853f, livekit/livekit#5333, after the release Musivum is ported
 from), in the controlled selector: a full agent follows a nomination of a valid pair of lower
 priority, which the first change's rule (pion's) ignores, once the selected pair has had no
 STUN request or response for 3 s (`should_follow_nomination` in `src/agent/agent_selector.rs`).

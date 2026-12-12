@@ -787,7 +787,7 @@ mod tests {
         check("stopped again", &[], [Active, Stopped, Stopped], (0, 0), 5);
     }
 
-    // New for musivum, with the worker at work. Every check is made when what is checked
+    // New for Musivum, with the worker at work. Every check is made when what is checked
     // cannot change any more, or waits for what is bound to come.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_worker_reports_the_bitrate_until_the_generation_changes() {
@@ -852,7 +852,7 @@ mod tests {
         assert_eq!(dd_tracker.generation.load(), 3);
     }
 
-    // New for musivum, and for what is different here: the original dereferences the
+    // New for Musivum, and for what is different here: the original dereferences the
     // descriptor and its frame dependencies without looking, and its parser sets both.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_descriptor_or_frame_dependencies_that_are_absent() {

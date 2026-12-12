@@ -792,7 +792,7 @@ impl Session {
     }
 }
 
-// New for musivum.
+// New for Musivum.
 #[test]
 fn a_session_gives_what_the_original_gives() {
     let mut s = Session::new();

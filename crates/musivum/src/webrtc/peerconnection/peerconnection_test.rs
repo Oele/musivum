@@ -1,5 +1,5 @@
-//! Two of musivum's peer connections talking to each other in one process, over the loopback
-//! interface on ports the system chooses: an ICE-lite "server" on a node socket, as musivum
+//! Two of Musivum's peer connections talking to each other in one process, over the loopback
+//! interface on ports the system chooses: an ICE-lite "server" on a node socket, as Musivum
 //! is run, and a full-ICE "client" on a node of its own, standing in for a browser.
 
 use std::sync::Arc;
@@ -2579,7 +2579,7 @@ fn codec_lines(sdp: &str, media: &str) -> Vec<String> {
     lines
 }
 
-/// New for musivum. A sender's codecs, as pion's `RTPSender.GetParameters` gives them: the
+/// New for Musivum. A sender's codecs, as pion's `RTPSender.GetParameters` gives them: the
 /// transceiver's codecs, which are the media engine's of its kind until codec preferences are
 /// set (`rtc` gives none until then), also for a transceiver that only sends and so has no
 /// receiver to ask. Once preferences are set, the preferred codecs, with the media engine's
@@ -2649,7 +2649,7 @@ async fn test_sender_codecs_before_preferences() {
     server.pc.close().unwrap();
 }
 
-/// New for musivum. A transceiver made from a kind to send has a sender, as pion's has.
+/// New for Musivum. A transceiver made from a kind to send has a sender, as pion's has.
 /// pion gives it a track of its own that writes nothing; here it has none, as LiveKit leaves
 /// it after `SetSender(sender, nil)`, and nothing is bound until it is given one. Its codecs
 /// can be asked, and a track can take the place of none without a negotiation of its own:
@@ -2703,7 +2703,7 @@ async fn test_sender_of_a_transceiver_from_kind() {
     client.pc.close().unwrap();
 }
 
-/// New for musivum. What codec preferences say reaches the description, as with pion: the
+/// New for Musivum. What codec preferences say reaches the description, as with pion: the
 /// fmtp line of the preferred codec (LiveKit adds `sprop-stereo=1` to Opus's), its feedback
 /// (LiveKit takes NACK away) and its payload type (LiveKit's answer echoes the one the offer
 /// gave). The expected lines are what pion at the pin writes for the same, in an offer and
@@ -2813,7 +2813,7 @@ fn configure_sender_audio(transceiver: &RtpTransceiver, offer_payload_type: Opti
     transceiver.set_codec_preferences(codecs).unwrap();
 }
 
-/// New for musivum. Codec preferences outlive the other side's answer, as with pion: a
+/// New for Musivum. Codec preferences outlive the other side's answer, as with pion: a
 /// sender configured as LiveKit configures one (stereo on, NACK off) is offered, the other
 /// side answers without `sprop-stereo` (as a browser does), and the next offer still says
 /// what the preferences say. `rtc` took the answer's codecs as the transceiver's preferences.
@@ -2886,7 +2886,7 @@ async fn test_codec_preferences_outlive_an_answer() {
     client.close().unwrap();
 }
 
-/// New for musivum. Codec preferences outlive the other side's next offer, as with pion: on a
+/// New for Musivum. Codec preferences outlive the other side's next offer, as with pion: on a
 /// single connection the client offers, the server answers with a sender configured as LiveKit
 /// configures one (stereo on, NACK off, the offer's payload type), and when the client offers
 /// again what it offered first (as a browser does: its own codecs, NACK and no stereo), the
@@ -2970,7 +2970,7 @@ async fn test_codec_preferences_outlive_an_offer() {
     client.close().unwrap();
 }
 
-/// New for musivum. Media arrives with its codec after a renegotiation that kept the codec
+/// New for Musivum. Media arrives with its codec after a renegotiation that kept the codec
 /// preferences, both ways on one connection as LiveKit's single connection has it. `rtc` maps
 /// an incoming payload type through codecs the receiver keeps, which it used to take from the
 /// preferences it set from every remote description, and which are now what the latest remote
@@ -3225,7 +3225,7 @@ async fn send_until_bound(
     );
 }
 
-/// New for musivum. Codec preferences that leave repair codecs out leave them out of the
+/// New for Musivum. Codec preferences that leave repair codecs out leave them out of the
 /// description and of the sender's codecs, as with pion: an RTX whose codec is not preferred
 /// is dropped (pion's `filterUnattachedRTX`), and nothing is added: not the RTX of a
 /// preferred codec, not FEC, not RED. `rtc` added the media engine's back. The expected lines
@@ -3338,7 +3338,7 @@ mod tcp_test;
 #[path = "ports_test.rs"]
 mod ports_test;
 
-/// New for musivum. `add_track` reuses a transceiver only for a section the other side
+/// New for Musivum. `add_track` reuses a transceiver only for a section the other side
 /// receives on, as pion's `RTPTransceiver.isSendAllowed`: on a single connection LiveKit adds
 /// a subscribed track with `AddTrack` on the connection the client publishes on, and `rtc`
 /// took the transceiver that received the client's own microphone (audio, no sender), made it

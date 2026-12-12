@@ -1,5 +1,5 @@
 //! What the server makes of a client's `User-Agent` header: browser, operating system and
-//! device, in the words of the parser LiveKit uses. Written new for musivum.
+//! device, in the words of the parser LiveKit uses. Written new for Musivum.
 //!
 //! LiveKit's `AugmentClientInfo` (`utils.rs`) parses the header with `ua-parser/uap-go` and
 //! the regular expressions of `uap-core` (about 1,500 of them), plus one rule of its own for

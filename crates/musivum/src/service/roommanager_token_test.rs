@@ -2,7 +2,7 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The original makes a bare `RoomManager` with only its configuration and ICE configuration cache; here it
 // is made with `RoomManager::new_local`, as a server makes it, on a node of its own, and
-// stopped at the end. Its configuration starts from musivum's defaults, with what the test
+// stopped at the end. Its configuration starts from Musivum's defaults, with what the test
 // sets and what of the defaults would differ from Go's zero configuration (the TCP port, the
 // STUN servers) set as the original's has it.
 

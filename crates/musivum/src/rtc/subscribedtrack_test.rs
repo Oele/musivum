@@ -1,4 +1,4 @@
-// New for musivum, but for the last test of this file, which is upstream's own: its header
+// New for Musivum, but for the last test of this file, which is upstream's own: its header
 // is at its place.
 //
 // The steps of these tests were also run against the Go original (see the top of

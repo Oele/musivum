@@ -1,7 +1,7 @@
 // Ported from LiveKit's protocol, utils/mono/mono.go at v1.56.1-0.20261208141146-21c02abf2b6c.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the monotonic clock anchored to the wall clock at start
-// is `crate::go::time`, which every time value of musivum comes from, so only the entry points
+// is `crate::go::time`, which every time value of Musivum comes from, so only the entry points
 // remain here. `FromTime`, `Unix` and `Parse` have no counterpart: there are no times with a
 // wall-clock part to convert from.
 

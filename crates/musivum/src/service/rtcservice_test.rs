@@ -6,7 +6,7 @@
 // never its body, so a body cannot be read, nor counted (`unreadBody`), and both tests pass
 // without the fix.
 //
-// The tests marked "New for musivum" run the endpoint as a server would: a request's parts
+// The tests marked "New for Musivum" run the endpoint as a server would: a request's parts
 // (with the grants of `ApiKeyAuthMiddleware` where a token is needed), the local router with
 // a signal server of the test's own on its bus in place of the room manager, and an in-memory
 // socket (`pair`) for the upgrade. The expected values are those of a run of the original
@@ -277,7 +277,7 @@ fn test_stamp_join_request_time() {
 }
 
 // ---------------------------------------------------------------------------------------
-// The endpoint, new for musivum.
+// The endpoint, new for Musivum.
 
 const KEY: &str = "APIkey";
 const SECRET: &str = "somesecretencodedinbase62extendto32bytes";

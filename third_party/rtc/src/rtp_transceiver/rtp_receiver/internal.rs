@@ -39,7 +39,7 @@ pub(crate) struct RTCRtpReceiverInternal {
 
     receive_codings: Vec<RTCRtpCodingParameters>,
     receive_codecs: Vec<RTCRtpCodecParameters>,
-    // musivum's patch: the codecs the latest remote description gave this receiver's media
+    // Musivum's patch: the codecs the latest remote description gave this receiver's media
     // section, see `get_codec_preferences`.
     remote_codecs: Option<Vec<RTCRtpCodecParameters>>,
 
@@ -149,7 +149,7 @@ impl RTCRtpReceiverInternal {
             let (c, match_type) =
                 codec_parameters_fuzzy_search(&codec.rtp_codec, &media_engine_codecs);
             if match_type != CodecMatch::None {
-                // musivum's patch: the preferred codec, as pion's `RTPTransceiver.getCodecs`
+                // Musivum's patch: the preferred codec, as pion's `RTPTransceiver.getCodecs`
                 // keeps it (its fmtp line, its payload type, of its feedback what the media
                 // engine has for the codec), where this crate took the media engine's.
                 let mut codec = codec.clone();
@@ -164,7 +164,7 @@ impl RTCRtpReceiverInternal {
             }
         }
 
-        // musivum's patch: what the preferences leave out stays out, and an RTX whose codec is
+        // Musivum's patch: what the preferences leave out stays out, and an RTX whose codec is
         // not there goes, as pion's `RTPTransceiver.getCodecs` has it; this crate added the
         // media engine's repair codecs (RTX of a kept codec, FEC, RED) back.
         filter_unattached_rtx(filtered_codecs)
@@ -189,7 +189,7 @@ impl RTCRtpReceiverInternal {
         // self.last_returned_parameters = None;
     }
 
-    // musivum's patch: every caller of this function maps incoming payload types through what
+    // Musivum's patch: every caller of this function maps incoming payload types through what
     // it gives. That is the codecs the latest remote description gave this media section (pion
     // maps them through its media engine, which has what was negotiated), and the preferences
     // only until there is one, since the preferences no longer follow remote descriptions.
@@ -204,7 +204,7 @@ impl RTCRtpReceiverInternal {
         self.last_returned_parameters = None;
     }
 
-    // musivum's patch: see `get_codec_preferences`. The parameters are made anew, as at every
+    // Musivum's patch: see `get_codec_preferences`. The parameters are made anew, as at every
     // remote description before: what the media engine negotiated may have changed.
     pub(crate) fn set_remote_codecs(&mut self, codecs: Vec<RTCRtpCodecParameters>) {
         self.remote_codecs = Some(codecs);

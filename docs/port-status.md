@@ -5,15 +5,15 @@ upstream test functions that were ported and pass, of the number upstream has; a
 is explained in the notes. The [port map](port-map.md) records the original survey.
 
 After the table: the options of LiveKit's configuration that are read but not applied, where
-the port cannot be the original, and how musivum compares with LiveKit in real calls, on a
+the port cannot be the original, and how Musivum compares with LiveKit in real calls, on a
 degraded network and under load.
 
 ## Done
 
-Paths in musivum are under `crates/musivum/src/`. "mtu" is `livekit/mediatransportutil`,
+Paths in Musivum are under `crates/musivum/src/`. "mtu" is `livekit/mediatransportutil`,
 "protocol" is `livekit/protocol`.
 
-| Upstream | In musivum | Tests | Notes |
+| Upstream | In Musivum | Tests | Notes |
 |---|---|---|---|
 | mtu `pkg/utils/wraparound.go` | `mediatransportutil/utils/wraparound.rs` | 6 / 6 | |
 | mtu `pkg/bucket/bucket.go`, `errors.go` | `mediatransportutil/bucket/` | 6 / 6 | `GetPacket` on a nil bucket is the caller's `None`. Also run against the Go original: 288,000 operations, identical. |
@@ -24,7 +24,7 @@ Paths in musivum are under `crates/musivum/src/`. "mtu" is `livekit/mediatranspo
 | mtu `pkg/codec/vp8.go`, `h26xhelper.go`, `helpers.go`, `keyframe.go` | `mediatransportutil/codec/` (same names) | 6 / 6 | Twelve tests added (`vp8.go` and `keyframe.go` have none upstream). `reference_test.rs` compares the port with what the Go original says about 326 payloads, pinned in `testdata/` with the Go test that printed it. Also run against the original with about 700,000 generated payloads: identical, the two panics below included. |
 | pion/rtp `codecs/vp9_packet.go`, `common.go`, `error.go` | `webrtc/rtp/codecs/` (same names) | 5 / 7 | Only `VP9Packet` and what it stands on: the payloader and the other depacketizers are not used by LiveKit. The tests of allocations assert that buffers stay where they are instead. `Vp9Packet.payload` is a copy of the payload (`Vec<u8>`): a cost per VP9 packet, to be looked at with the buffer. |
 | mtu `pkg/red/red.go` | `mediatransportutil/red/red.rs` | 4 / 4 | Also run against the original with 60 generated streams: identical. |
-| mtu `pkg/rtcconfig/config.go`, `ip.go`, `webrtc_config.go`, `rtc_unix.go` | `mediatransportutil/rtcconfig/` (same names) | 3 / 3 | The `rtc:` section of LiveKit's configuration with its defaults, validation and error texts; 23 tests added, with values from a run of the original. What it produces is for musivum's connection layer: a `NodeConfig` and a `SettingEngineConfig` (data, since `rtc`'s setting engine cannot be copied and changed per connection as pion's is). Options the layer cannot honour yet are accepted and logged as not applied: see the table below. No test sends anything off the machine (STUN goes to a responder of the test's own). |
+| mtu `pkg/rtcconfig/config.go`, `ip.go`, `webrtc_config.go`, `rtc_unix.go` | `mediatransportutil/rtcconfig/` (same names) | 3 / 3 | The `rtc:` section of LiveKit's configuration with its defaults, validation and error texts; 23 tests added, with values from a run of the original. What it produces is for Musivum's connection layer: a `NodeConfig` and a `SettingEngineConfig` (data, since `rtc`'s setting engine cannot be copied and changed per connection as pion's is). Options the layer cannot honour yet are accepted and logged as not applied: see the table below. No test sends anything off the machine (STUN goes to a responder of the test's own). |
 | mtu `helpers.go` | `mediatransportutil/helpers.rs` | 1 / 1 | Two tests added (the way back from NTP time, RTT from a receiver report). |
 | pion/rtp `packet.go`, `error.go` | `webrtc/rtp/packet.rs`, `error.rs` | 43 / 43 | Four tests added. Benchmarks left out. Run against pion with 432,008 generated inputs: every output identical, error texts and the cases where pion panics included. |
 | pion/rtp `abssendtimeextension.go`, `audiolevelextension.go`, `transportccextension.go`, `playoutdelayextension.go`, `abscapturetimeextension.go` | `webrtc/rtp/` (same names) | 20 / 20 | Benchmarks left out. |
@@ -82,7 +82,7 @@ Paths in musivum are under `crates/musivum/src/`. "mtu" is `livekit/mediatranspo
 | `pkg/sfu/rtpextension/playoutdelay/playoutdelay.go` | `sfu/rtpextension/playoutdelay/playoutdelay.rs` | 1 / 1 | |
 | `pkg/sfu/rtpextension/abscapturetime/abscapturetime.go` | `sfu/rtpextension/abscapturetime/abscapturetime.rs` | none upstream | One test added. |
 | `pkg/sfu/datachannel/bitrate.go` | `sfu/datachannel/bitrate.rs` | 6 / 6 | |
-| `pkg/sfu/datachannel/datachannel_writer.go` | `sfu/datachannel/datachannel_writer.rs` | 3 / 3 | Where pion's write blocks until a deadline, the writer waits for the channel's buffered amount to fall to a threshold (64 KiB, a number of musivum's: pion waits on the association's pending queue, which the layer cannot see) and fails at the original's deadline. It waits only when asked to, as upstream blocks only with a slow threshold configured. Three tests added. Not run against a real channel pair. |
+| `pkg/sfu/datachannel/datachannel_writer.go` | `sfu/datachannel/datachannel_writer.rs` | 3 / 3 | Where pion's write blocks until a deadline, the writer waits for the channel's buffered amount to fall to a threshold (64 KiB, a number of Musivum's: pion waits on the association's pending queue, which the layer cannot see) and fails at the original's deadline. It waits only when asked to, as upstream blocks only with a slow threshold configured. Three tests added. Not run against a real channel pair. |
 | `pkg/sfu/buffer/videolayerutils.go` | `sfu/buffer/videolayerutils.rs` | 7 / 7 | Qualities are taken and returned as the protocol's enum: a number that is no value of the enum comes back as the default where Go returns the number. Also compared with the original over 290 track infos in every rid space: identical. |
 | `pkg/sfu/buffer/frameintegrity.go` | `sfu/buffer/frameintegrity.rs` | 3 / 3 | A frame entity is handed the packet history instead of pointing to it. Also compared with the original (100,000 queries): identical. |
 | `pkg/sfu/buffer/datastats.go` | `sfu/buffer/datastats.rs` | 2 / 2 | |
@@ -96,25 +96,25 @@ Paths in musivum are under `crates/musivum/src/`. "mtu" is `livekit/mediatranspo
 | `pkg/rtc/transport/negotiationstate.go` | `rtc/transport/negotiationstate.rs` | none upstream | |
 | `pkg/rtc/clientinfo.go`, `errors.go`, `user_packet_deduper.go`, `subscribepacer.go`, `utils.go`, `participant_data_blob.go` | `rtc/` (same names) | 14 / 14 | Twenty tests added, with values from the original. `Recover` is `recover` and `recover_async` around `catch_unwind`. `is_eof` recognises broken-pipe and unexpected-end-of-input I/O errors. |
 | `pkg/clientconfiguration/` (four files) | `clientconfiguration/` (same names, with `semver.rs`) | 4 / 4 | A rule is a closure written through `script_match!` with the upstream expression as its body, token for token; the client's fields carry the script language's comparisons. Two table cases that expect a script error are compile errors here. `NewScriptMatch` with a string at run time is left out (nothing feeds it). Also run against the original with 989 clients and 1,962 version pairs: all agreed; 93 lines pinned. |
-| `pkg/config/config.go` | `config/` (`config.rs`, with `yaml.rs`, `fields.rs`, `logger.rs`, `webhook.rs`, `metric.rs`) | 11 / 16 | LiveKit's configuration file, read as LiveKit reads it: defaults first, the file over them, strict mode, yaml.v3's rules for scalars (a decoder of musivum's own on `saphyr-parser`, following yaml.v3's; serde cannot decode onto defaults or switch strictness at run time). Compared with the original value by value: 315 values of the defaults, 320 of the sample file with every option uncommented, 353 of a file of edge cases, and the texts of 31 errors with their line numbers: all agree. Twelve sections for what musivum leaves out (`redis`, `agents`, `sip`, `ingress`, `psrpc`, ...) are accepted and ignored (`prometheus` and `prometheus_port` are read since the metrics endpoint) with a log line each; strict mode does not look inside them. Not ported: the generated command line flags (two tests), `psrpc` (two tests), a test that reflects over struct tags. 21 tests added. |
+| `pkg/config/config.go` | `config/` (`config.rs`, with `yaml.rs`, `fields.rs`, `logger.rs`, `webhook.rs`, `metric.rs`) | 11 / 16 | LiveKit's configuration file, read as LiveKit reads it: defaults first, the file over them, strict mode, yaml.v3's rules for scalars (a decoder of Musivum's own on `saphyr-parser`, following yaml.v3's; serde cannot decode onto defaults or switch strictness at run time). Compared with the original value by value: 315 values of the defaults, 320 of the sample file with every option uncommented, 353 of a file of edge cases, and the texts of 31 errors with their line numbers: all agree. Twelve sections for what Musivum leaves out (`redis`, `agents`, `sip`, `ingress`, `psrpc`, ...) are accepted and ignored (`prometheus` and `prometheus_port` are read since the metrics endpoint) with a log line each; strict mode does not look inside them. Not ported: the generated command line flags (two tests), `psrpc` (two tests), a test that reflects over struct tags. 21 tests added. |
 | `pkg/service/interfaces.go`, `localstore.go`, `roomallocator.go`, `auth.go`, `utils.go`, `wsprotocol.go`, `errors.go` | `service/` (same names, with `useragent.rs`) | 5 / 7 | The foundation of the outer layer, for one node, over the `http` crate's types (no HTTP server in the library). Authentication of a request and validation of a connect request return the original's status codes and texts (compared with a run of it). Signal messages on a WebSocket through a small async trait a server implements for its socket, with gorilla's handling of control frames. The user agent is read by a small recogniser that gives uap-core's names for the browsers, systems and devices the client rules name (41 user agents, all equal to the original's answers). Not ported: the preset half of `TestCreateRoom` (named room configurations are left out), `TestRemoveDoubleSlashes` (Go's HTTP plumbing). Node selection, agents, SIP, ingress and egress are left out. |
 | `pkg/service/roommanager.go`, `signal.go` (the server half) | `service/roommanager.rs`, `signal.rs` | 1 / 2 | The room manager of one node: sessions started through the local router create or find the room, make and join the participant, and run its signal loop; resumes; the room-side operations of the room API. Six tests added on a real room manager through the router (the join response for protocols 16 and 18 compared with the original's, a second participant announced, a mute, close and idle close, a resume, every room-side operation with the original's errors). Not ported: the egress test of `roommanager_test.go`. Left out: agents, egress, WHIP, the embedded TURN server's part of the ICE servers. |
 | `pkg/service/roomservice.go`, `twirp.go`; the room and participant servers of protocol `rpc` | `service/roomservice.rs`, `twirp.rs`, `protojson.rs`; `routing/rpc.rs` | 4 / 5 | The room API over Twirp (`/twirp/livekit.RoomService/<Method>`, protobuf and JSON), framework-neutral like the rest of `service`. psrpc's room and participant servers are traits registered per topic on the local bus. 61 requests (every method in both encodings, missing token or grant, limits, not found, routing errors, malformed bodies) answered with the same status, content type and body as the original's Twirp server. Not ported: `TestAgentDispatchMetadataLimits` (agents). The room manager is the room's and each participant's server on the bus (registered per topic, killed at close and at `Stop`, as upstream); the binary serves the prefix. |
 | `pkg/service/rtcservice.go` | `service/rtcservice.rs` | 1 / 1 | The signalling endpoint (`/rtc`, `/rtc/v1` and their `validate`), framework-neutral: a server authenticates, calls `v0`/`v1`, and runs the `RtcUpgrade` it gets on the upgraded socket. Gorilla's handshake checks are made in its order. Six tests added, their expected values from one run of the original: the `StartSession` of five requests (`join_request` gzip and plain, the query form, reconnects), a session over an in-memory socket, twelve `validate` cases, the refusals. |
 | pion/turn's server side (`server.go`, `server_config.go`, `lt_cred.go`, the relay address generators, `internal/server`, `internal/allocation`, `internal/auth`, `internal/ipnet`, `internal/proto`) | `webrtc/turn/` | 49 / 61 | The TURN server, on tokio with rustls; message types of `rtc-stun`/`rtc-turn`. Not ported: the client, RFC 6062 TCP relays (Connect, ConnectionBind: LiveKit refuses TCP relays; a TCP Allocate gets LiveKit's 508, Connect and ConnectionBind get no answer where LiveKit's answers 447 and 400; browsers send neither) with their 12 tests, and the virtual network (`TestServerVNet`). Tests use ephemeral ports or 39545..=39559, never 3478. A failed TLS handshake is logged at the level of what it points at, where pion logs every one as an error: debug for a peer that went away, spoke no or another TLS, or did not finish in ten seconds (on a server reachable from the internet, scanners all day); warn for a peer that refused the server's certificate; error for a failure of the server's own TLS. Four tests added. |
-| `pkg/service/turn.go`, `turnrelay.go`, `turnquota.go`; `pkg/telemetry/statsconn.go`'s relay generator | `service/turn.rs`, `turnrelay.rs`, `turnquota.rs`, `proxyproto.rs` (new); `telemetry/statsconn.rs` | 35 / 35 | LiveKit's embedded TURN server: UDP and TLS listeners (certificate files, `external_tls`, the PROXY protocol), the relay policy (only the node's media ports; `allow_restricted_peer_cidrs`, `deny_peer_cidrs`), the per-user quota, credentials from the API keys handed out in the join response. New: the TLS certificate is read again when its files change (a renewal needs no restart; LiveKit reads it once), with three tests. Wired into `musivum-server` (made in `Start`, closed in `Stop`). A relay-only variant of the browser call (`RELAY=1 tests/call/run.sh`, Chrome with `iceTransportPolicy: 'relay'`, TURN on ports 39540..39559) gives 21 of 21 against musivum, over UDP and TLS and over TLS alone, as against LiveKit. |
-| (new: embedding) | `musivum-server/src/embed.rs`, `tests/embed` | | musivum inside another program's process: `Embedded::start` from a configuration on the caller's runtime, without an HTTP listener of its own; `router()` for the program to nest under its own prefix; direct room calls (create, list participants, remove); the webhook events in process; the TURN TLS port the join response names (`turns:...:443` as LiveKit, or a port the program names); `shutdown` with a timeout, after which every port is free; `shutdown_for_restart` for a program that restarts, which sends every participant LiveKit's full-reconnect leave (action `RECONNECT`, reason `MIGRATION`) so clients come back to the new process, and marks the events of that shutdown (`disconnect_reason` `MIGRATION`, `room_finished` with `ROOM_END_SUPERSEDED`). Tested by a crate that builds as such a program would (rustls with ring and aws-lc-rs, no process default), with a WebSocket join and a peer connection through the nested router. In the homeserver it is built into, restarted in the middle of an Element Call call of two browsers: both participants were back 0.65 and 0.74 s after the stop (2.3 s when the process only exited), no call membership ended, and video went on. |
+| `pkg/service/turn.go`, `turnrelay.go`, `turnquota.go`; `pkg/telemetry/statsconn.go`'s relay generator | `service/turn.rs`, `turnrelay.rs`, `turnquota.rs`, `proxyproto.rs` (new); `telemetry/statsconn.rs` | 35 / 35 | LiveKit's embedded TURN server: UDP and TLS listeners (certificate files, `external_tls`, the PROXY protocol), the relay policy (only the node's media ports; `allow_restricted_peer_cidrs`, `deny_peer_cidrs`), the per-user quota, credentials from the API keys handed out in the join response. New: the TLS certificate is read again when its files change (a renewal needs no restart; LiveKit reads it once), with three tests. Wired into `musivum-server` (made in `Start`, closed in `Stop`). A relay-only variant of the browser call (`RELAY=1 tests/call/run.sh`, Chrome with `iceTransportPolicy: 'relay'`, TURN on ports 39540..39559) gives 21 of 21 against Musivum, over UDP and TLS and over TLS alone, as against LiveKit. |
+| (new: embedding) | `musivum-server/src/embed.rs`, `tests/embed` | | Musivum inside another program's process: `Embedded::start` from a configuration on the caller's runtime, without an HTTP listener of its own; `router()` for the program to nest under its own prefix; direct room calls (create, list participants, remove); the webhook events in process; the TURN TLS port the join response names (`turns:...:443` as LiveKit, or a port the program names); `shutdown` with a timeout, after which every port is free; `shutdown_for_restart` for a program that restarts, which sends every participant LiveKit's full-reconnect leave (action `RECONNECT`, reason `MIGRATION`) so clients come back to the new process, and marks the events of that shutdown (`disconnect_reason` `MIGRATION`, `room_finished` with `ROOM_END_SUPERSEDED`). Tested by a crate that builds as such a program would (rustls with ring and aws-lc-rs, no process default), with a WebSocket join and a peer connection through the nested router. In the homeserver it is built into, restarted in the middle of an Element Call call of two browsers: both participants were back 0.65 and 0.74 s after the stop (2.3 s when the process only exited), no call membership ended, and video went on. |
 | `cmd/server/main.go`, `commands.go`, `pkg/service/server.go` | `crates/musivum-server` (`main.rs`, `commands.rs`, `service/server.rs`, `service/utils.rs` for the middlewares) | | The server binary: LiveKit's flags and environment (compared with LiveKit's `getConfig` at the pin), dev mode, `generate-keys`, `ports`, `create-join-token`; binding, the health check, graceful stop, the request body limit, path normalisation, authentication. The WebSocket adapter for `SignalWebSocket` on axum (`axumws.rs`, new): no permessage-deflate, which tungstenite does not have, so the server declines it and runs uncompressed. Prometheus' endpoint is served on `prometheus.port` with basic auth (`promserver.rs`, `basic_auth.rs`): the text format only, no gzip, no Go runtime metrics. The server exposes `/rtc` and `/rtc/v1`. The [browser call](../tests/call/run.sh) exercises signalling against the running server. |
 | `pkg/utils/opsqueue.go`, `changenotifier.go`, `incrementaldispatcher.go`, `math.go`, `slice.go`, `iceconfigcache.go`, `logging.go`, `protocol.go` | `utils/` (same names) | 8 / 8 | Fourteen tests added. The ops queue's worker is a thread (an op may block, and `stop().wait()` has to work from a thread of the runtime): one thread per queue. `context.go` is not ported (only the service and the router use it). |
 | (new, in place of `sfufakes`, `typesfakes`, `routingfakes`, `transportfakes`) | `crates/musivum-fakes`, `testutils/fakes.rs` | | A procedural macro that makes a trait's fake at compile time, with counterfeiter's calls. 18 tests of its own; the uses of fakes in `downtrack_downstream_integration_test.go` and `room_test.go` were written out with it line for line as a check. A trait of 150 methods adds about a third of a second to a check of the tests. |
-| (new) | `webrtc/track.rs`, `webrtc/peerconnection/` | | Written new: the traits `pkg/sfu` meets the WebRTC library through, and musivum's peer connection on `rtc`. Twelve tests. See `docs/webrtc-library.md`. |
+| (new) | `webrtc/track.rs`, `webrtc/peerconnection/` | | Written new: the traits `pkg/sfu` meets the WebRTC library through, and Musivum's peer connection on `rtc`. Twelve tests. See `docs/webrtc-library.md`. |
 | `pkg/routing/interfaces.go` (the message sink and source, `ParticipantInit`), `messagechannel.go`, `errors.go` | `routing/` (same names, with `message.rs`) | 1 / 1 | Only what one node needs: no relay between nodes. A message is an enum of signal request and signal response. A reader awaits `recv()` or blocks on `blocking_recv()`. Four tests added. |
 | `pkg/routing/interfaces.go` (the router), `localrouter.go`, `node.go`, `nodestats.go`, `roommanager.go`, `signal.go` (one node's path) | `routing/` (same names, with `bus.rs` new) | none upstream | The router of one node. psrpc's local bus, which LiveKit passes a session's start through even on one node, is `bus.rs`: a direct call where psrpc stood, in the original's order of steps (compared with a run of the original's local router over psrpc's local bus). `redisrouter.go` is left out. Two tests added. |
 | `pkg/routing/selector/` | `routing/selector/` | 8 / 8 | The limits and availability of a node by its statistics, as the connect validation checks them. `regionaware.go` (choosing among nodes of several regions) is left out. |
 | protocol `utils/hwstats`, with go-osstat's Linux readers | `protocol/utils/hwstats/` | 7 / 8 | The system's CPU and memory load for the node's statistics, read from `/proc` and cgroups; other systems report zero. Not ported: the process monitor (egress), `TestAggregateMemoryStats`. |
 | (new: Prometheus' text format) | `telemetry/prometheus/exposition.rs` | | The collectors written as client_golang writes them (text format 0.0.4, the content type `expfmt.Negotiate` gives for an `Accept` header), with the node's constant labels: byte for byte equal to the Go client's output for every kind of collector and 22 float cases, and the content type for 17 `Accept` headers. |
 | `pkg/telemetry/prometheus` (`GetNodeStats`, `RoomStarted`, `RoomEnded`, the join counters; `rooms_included.go`) | `telemetry/prometheus/` (`node.rs`, `rooms.rs`, `packets.rs`, `rooms_included.rs`) | 4 / 4 (`rooms_included_test.go`) | The node's statistics read the same counters the telemetry service writes. Traffic control statistics are zero (they need netlink). The opt-in gauge `livekit_room_included_total` takes `prometheus.room_exclude_regex` with the `regex` crate, RE2's syntax as Go's `regexp`, but Unicode-aware `\d`, `\w`, `\s` and `\b`. |
-| (new: the WebRTC sockets' counters) | `telemetry/prometheus/transport.rs` | | musivum's own: `musivum_node_datagrams_total{outcome}` (received; dropped for want of a connection at the sender's address, or a full queue; sent, or not taken by the socket) and `musivum_node_tcp_streams_total{outcome}`, the totals of every open node. LiveKit has none: pion's mux drops what it cannot route without counting it. |
+| (new: the WebRTC sockets' counters) | `telemetry/prometheus/transport.rs` | | Musivum's own: `musivum_node_datagrams_total{outcome}` (received; dropped for want of a connection at the sender's address, or a full queue; sent, or not taken by the socket) and `musivum_node_tcp_streams_total{outcome}`, the totals of every open node. LiveKit has none: pion's mux drops what it cannot route without counting it. |
 | `pkg/rtc/signalling/` (ten files) | `rtc/signalling/` (same names) | 2 / 2 | The three interfaces are traits with default method bodies where Go embeds an "unimplemented" struct. Nine messages built by `signalling.rs` are compared byte for byte with the original's. Nothing of psrpc is ported. `ParticipantCloseReason` and `SignallingCloseReason` of `types/interfaces.go` are ported with it. |
 | `pkg/rtc/types/interfaces.go` | `rtc/types/interfaces.rs` | none upstream | The seventeen interfaces as traits with fakes: 327 of 330 methods (left out: the three that return zap's deferred fields or the observability reporters). The rules by which a signature became Rust's are in `docs/porting-guide.md`. Seven tests added; the tables of close reasons are compared with a run of the original. |
 | `pkg/rtc/testutils.go` | `rtc/testutils.rs` | none upstream | The mock participant and track that most tests of the package start from. One test added. |
@@ -127,7 +127,7 @@ Paths in musivum are under `crates/musivum/src/`. "mtu" is `livekit/mediatranspo
 | `pkg/rtc/wrappedreceiver.go`, `subscribedtrack.go`, `mediatracksubscriptions.go`, `mediatrackreceiver.go` | `rtc/` (same names) | none upstream | 25 tests added, most with values from the same steps run against the original (receiver chosen by negotiated codec, a dummy receiver upgraded, settings applied after the debounce, a subscriber added, refused twice, removed, a cached transceiver reused through `replace_track`, receivers ordered by priority, a codec regression). Upstream's two tests of `mediatrack.go` already pass against `MediaTrackReceiver`. |
 | `pkg/rtc/subscribedtrack_fec.go` | `rtc/subscribedtrack_fec.rs`, a module of `subscribedtrack.rs` | 5 / 5 | The merge of a subscriber's FEC preset with its earlier settings (livekit/livekit#5195). The tests run on a subscribed track made by `SubscribedTrack::new`. |
 | `pkg/rtc/mediatrack.go` | `rtc/mediatrack.rs` | 2 / 2 | Eight tests added that run `add_receiver` with real buffers from a buffer factory, their values from the same steps against the original (three simulcast layers, a backup codec, RED both ways, mute, dynacast, close). A second announcement of the same SSRC, which `rtc` makes after every renegotiation, is harmless here, where upstream would close the track: the one place this file leaves the original, tested. |
-| `pkg/rtc/transport.go` | `rtc/transport_impl.rs` (`rtc::transport` is taken by the subpackage) | 24 / 25 | LiveKit's wrapper around one peer connection, on musivum's connection layer: the negotiation state machine, ICE candidates and their filtering, data channels with their writers, the estimator, pacer and stream allocator of a subscriber connection, the packet sink. All three test files on real connections over the loopback interface, ten runs in a row. Ignored, with the gap named: the test of skipping DTLS HelloVerify (`rtc` has no such setting). The two tests of configuring a send-only audio transceiver pass since a patch of `rtc` gives a sender pion's codecs (`third_party/rtc`). The server's peer connection does not gather relay candidates of its own. Clients can connect through the embedded TURN server. A TCP listener supplies TCP candidates. Migration stops where the layer has no `SetMid`, so a participant moving between nodes reconnects fully. |
+| `pkg/rtc/transport.go` | `rtc/transport_impl.rs` (`rtc::transport` is taken by the subpackage) | 24 / 25 | LiveKit's wrapper around one peer connection, on Musivum's connection layer: the negotiation state machine, ICE candidates and their filtering, data channels with their writers, the estimator, pacer and stream allocator of a subscriber connection, the packet sink. All three test files on real connections over the loopback interface, ten runs in a row. Ignored, with the gap named: the test of skipping DTLS HelloVerify (`rtc` has no such setting). The two tests of configuring a send-only audio transceiver pass since a patch of `rtc` gives a sender pion's codecs (`third_party/rtc`). The server's peer connection does not gather relay candidates of its own. Clients can connect through the embedded TURN server. A TCP listener supplies TCP candidates. Migration stops where the layer has no `SetMid`, so a participant moving between nodes reconnects fully. |
 | `pkg/rtc/transportmanager.go` | `rtc/transportmanager.rs` | none upstream | A participant's one or two transports: routing of signalling, data messages, ICE configuration and the fallbacks from UDP to TCP to TURN. Five tests added on real transports over the loopback interface (two connections and one, a failed connection and the next attempt's ICE configuration); the 22 rows of the fallback decisions compared with the original's answers for the same inputs. The decisions are ported exactly; with no TURN in the connection layer, a fallback to TURN changes the preference and nothing else. |
 | `pkg/rtc/room.go` | `rtc/room.rs` | 10 / 10 | Joining and leaving, updates to the others, subscriptions, active speakers, data messages and RPC between participants, connection quality, the room's timeouts. Agents, egress and the observability reporters are left out (a comment at the first place of each). The tests run against the fake telemetry service: no upstream test asserts on telemetry. 20 runs in a row. |
 | `pkg/rtc/participant.go`, `participant_signal.go`, `participant_sdp.go`, `participant_data_track.go` | `rtc/` (same names) | 21 / 21 | The participant: publishing and subscribing, signal requests, the SDP munging, data tracks and data blobs, RPC between participants, the state machine and its close paths. Re-read against the original by a second agent (which found and fixed a close path that let go of the participant too early). Left out: the observability reporters, `pkg/metric`, the migration data cache; and the wait in `onMediaTrack` for a first packet to learn a payload type, which the connection layer makes unneeded (it announces a track at its first packet, with its codec). 10 runs in a row. |
@@ -205,7 +205,7 @@ IPv6, `interfaces`/`ips` (a socket per address), `udp_port` as a range, `port_ra
 On 2026-11-14 the scripted call of `tests/call` (two participants with LiveKit's JavaScript
 SDK in headless Chrome: join, publish simulcast video and audio, subscribe, layer switching
 by element size, data of both kinds, active speakers, mute, connection quality, unpublish,
-leave) went through musivum with all 20 observations as against LiveKit, in four runs in a
+leave) went through Musivum with all 20 observations as against LiveKit, in four runs in a
 row. The call needed no fix to go through; comparing its signalling and logs with LiveKit's
 found three differences, fixed: the connection layer announced a remote stream again after
 every renegotiation (`on_track` is now once per stream, as pion's), the setting engine left
@@ -222,14 +222,14 @@ reads it as Firefox gives it now). WebKit (Playwright's Linux build, WebKit's We
 Safari): 17 of 20 against both servers, failing the same three checks, because that build
 sends one of the three simulcast layers it announces; everything else (join, media both
 ways, data, speakers, mute, leave) as with LiveKit, and over four runs each the same 2 to 3
-key frames per call (one early musivum run had 15, which did not repeat). This comparison did not run Safari on macOS or iOS.
+key frames per call (one early Musivum run had 15, which did not repeat). This comparison did not run Safari on macOS or iOS.
 
 ## Behind asaroton
 
-On 2026-11-14 asaroton's lab ran musivum in place of `livekit-server`, with the configuration
+On 2026-11-14 asaroton's lab ran Musivum in place of `livekit-server`, with the configuration
 asaroton writes for LiveKit: a call of two Element Web peers in Element Call (90 s) worked as
 with LiveKit (both over UDP, each receiving both 720p videos for the whole call). It found
-one bug: no webhook ever left the server binary, because the senders ran on musivum's own
+one bug: no webhook ever left the server binary, because the senders ran on Musivum's own
 runtime, which had no network IO (fixed, with a test of the server made as `main` makes it;
 after the fix asaroton received the same 14 webhooks as from LiveKit, and its delayed leave
 events went out 2 ms after a participant closed). Also as with LiveKit: a three-way browser
@@ -242,8 +242,8 @@ phone's Wi-Fi hotspot connected ICE but never the connection, over UDP. Two caus
 fixed: `rtc`'s controlled ICE agent kept the first nominated pair when the client nominated
 another (`third_party/rtc-ice`, `docs/webrtc-library.md` item 6; confirmed with a capture in
 asaroton's lab, where media now goes to the address the browser sends from), and DTLS sent a
-lost flight again only after a second (item 7; with 30% loss during set-up musivum did not
-connect where LiveKit did, and now connects in 0.9 s). A call forced through musivum's own TURN on that path (UDP
+lost flight again only after a second (item 7; with 30% loss during set-up Musivum did not
+connect where LiveKit did, and now connects in 0.9 s). A call forced through Musivum's own TURN on that path (UDP
 and ICE over TCP blocked, the relay reached through the router's hairpin) sometimes got no
 media from the iPhone, where LiveKit's worked: the selected remote stayed the peer-reflexive
 address of the relay where LiveKit's became the relay candidate signalled at that address.
@@ -265,13 +265,13 @@ policy refused the host's other local addresses and took only the one in
 `allow_restricted_peer_cidrs`. A call over ICE over TCP alone (no UDP, the TURN name not
 resolvable): both peers on host candidates over TCP, video both ways. A call of 30 minutes
 with two browsers: every video at 18.8 to 20.1 fps in every 15 s interval (the fake camera
-sends 20), no stall; musivum's memory 41 MB at the start and 47 MB at the end, 62 s of CPU
+sends 20), no stall; Musivum's memory 41 MB at the start and 47 MB at the end, 62 s of CPU
 in the 30 minutes; no warnings or panics. These lab comparisons did not cover Safari, iOS,
 Element X through TURN, calls with more than three participants, federation or a multi-host deployment.
 
-At v1.14.0 (2026-12-11, musivum at 4f335f7), where the server answers `a=setup:passive` to
-the SDKs that LiveKit v1.14.0 makes DTLS clients, these clients made calls through musivum
-behind a homeserver, each against musivum only: a three-browser call and Element X on
+At v1.14.0 (2026-12-11, Musivum at 4f335f7), where the server answers `a=setup:passive` to
+the SDKs that LiveKit v1.14.0 makes DTLS clients, these clients made calls through Musivum
+behind a homeserver, each against Musivum only: a three-browser call and Element X on
 Android in an emulator, as before; an encrypted call with LiveKit's Rust SDK 0.11; the call
 tests of a Matrix client built on LiveKit's JavaScript SDK 2.24.0, Android SDK 2.30.0 (every
 connection now with the client as DTLS client) and Swift SDK 2.21.0, the last in the
@@ -281,76 +281,76 @@ from the browser), the phone's audio received, DTLS 1.2 with the browser as clie
 
 ## On a degraded network
 
-At v1.14.0 (2026-12-11; musivum at fe4e8db against LiveKit's v1.14.0 release; three runs of
+At v1.14.0 (2026-12-11; Musivum at fe4e8db against LiveKit's v1.14.0 release; three runs of
 each scenario against each server, the two taken in turn, each run started below a load
 average of 2, none flagged busy; `tests/netem/runs/`,
-`node tests/netem/compare.js 'runs/*/reference' 'runs/*/musivum'`): no metric of musivum's
-is worse than LiveKit's beyond its tolerance in any scenario. Ranges apart in musivum's
+`node tests/netem/compare.js 'runs/*/reference' 'runs/*/musivum'`): no metric of Musivum's
+is worse than LiveKit's beyond its tolerance in any scenario. Ranges apart in Musivum's
 favour: under 5% loss in bursts 2 freezes in each run against 4 (0.84 [0.83–3.36] against
 4.01 [1.42–4.16] s), and in the blackout no frame dropped against 1 [1–4]. Ranges apart
 against it, within the tolerance: under 2% loss 17.0 [16.6–17.3] fps during the loss against
 17.7 [17.6–17.8], and 37 [36–46] frames dropped against 33 [31–33]. Under the 150 ms delay
-musivum went down to 180p in two runs of three (LiveKit to 360p in all three) and was back
+Musivum went down to 180p in two runs of three (LiveKit to 360p in all three) and was back
 at 720p within the run once (LiveKit never). Under the capped downlink both went down to
-180p (LiveKit in one run of three); musivum's round trip during the cap stays at 2 ms where
-LiveKit's is 4 to 71. Against musivum's own runs at v1.13.11 (below): nothing worse beyond
+180p (LiveKit in one run of three); Musivum's round trip during the cap stays at 2 ms where
+LiveKit's is 4 to 71. Against Musivum's own runs at v1.13.11 (below): nothing worse beyond
 the tolerance; under the capped downlink 9 [9–10] frames dropped against 5 [2–6].
 
 At v1.13.11, the seven scenarios of `tests/netem`, three runs of each against each server
-(2026-11-14, musivum after the fan-out change; the two taken in turn, each run started below
+(2026-11-14, Musivum after the fan-out change; the two taken in turn, each run started below
 a load average of 2, none flagged busy; `tests/netem/runs-v1.13.11/`,
 `node tests/netem/compare.js 'runs-v1.13.11/*/reference' 'runs-v1.13.11/*/musivum'`). The relay's loss has the
 same seed in every run, so the spread is that of timing. Medians [ranges], LiveKit against
 musivum: a clean network, no freeze in either. 2% random loss: 1 [0–1] freeze in each, 720p
 throughout. 5% loss in bursts: 5 [4–5] freezes against 4 [3–4] (1.7 against 1.3 s), 720p
-throughout. 150 ms delay with jitter: 2 [2–3] freezes in each, both down to 360p (musivum once
-to 180p); back at 720p within the run in none of LiveKit's runs, in two of musivum's (22 and
+throughout. 150 ms delay with jitter: 2 [2–3] freezes in each, both down to 360p (Musivum once
+to 180p); back at 720p within the run in none of LiveKit's runs, in two of Musivum's (22 and
 23 s). Subscriber's downlink capped: both down to 180p in all six runs, 2 [1–4] against
 2 [1–2] freezes (3.2 [3.0–7.3] against 2.5 [2.5–2.6] s). Publisher's uplink capped: 360p
 during, recovered in 18 [18–21] against 20 [17–21] s. 3 s blackout: one freeze of 3.2 s and
 11 s to recover in both (LiveKit once not at all).
 
-The differences the single runs suggested were noise: musivum's freezes under 2% loss did not
+The differences the single runs suggested were noise: Musivum's freezes under 2% loss did not
 repeat, and the other two were LiveKit's baseline being the odd one out (its three new runs
 also go down to 180p under the capped downlink and also receive no frame in the blackout).
 What holds up (ranges apart in all three runs, which happens by chance one time in ten for a
-metric): at the end of the capped-downlink run the subscriber has 720p at 5 fps from musivum
+metric): at the end of the capped-downlink run the subscriber has 720p at 5 fps from Musivum
 and at 10 fps from LiveKit. Both climb the same way (360p at 10 fps, 720p at 5, 720p at 10);
-musivum reaches 720p sooner, LiveKit takes the next step within the run (once only after 24 s
+Musivum reaches 720p sooner, LiveKit takes the next step within the run (once only after 24 s
 at 720p/5). A longer run told (`cap-down-500-long`, 115 s after the cap instead of 25, three
 runs each, 2026-11-15, `tests/netem/runs-long/`): back to 720p at the full frame rate after
-39, 32 and 69 s from LiveKit and 46, 29 and 29 s from musivum; 720p at 10 fps after 24 and
-61 s from LiveKit and 19 and 20 s from musivum (of the second and third runs). The frame
+39, 32 and 69 s from LiveKit and 46, 29 and 29 s from Musivum; 720p at 10 fps after 24 and
+61 s from LiveKit and 19 and 20 s from Musivum (of the second and third runs). The frame
 rate does not climb more slowly; 25 s were too short for either.
 
 The connection's set-up under loss (`setup-loss-30`: 30% of every packet lost, both ways,
 from before the two join until bob is subscribed): LiveKit connected in 0.6 to 1.0 s;
-musivum did not connect at all until its DTLS sent a lost flight again after 100 ms instead
+Musivum did not connect at all until its DTLS sent a lost flight again after 100 ms instead
 of a second (`docs/webrtc-library.md`, item 7), and since then in 0.9 s. After such a set-up
-bob reached 720p at 20 fps after 6.8 to 17.3 s from musivum (median 11.4) and 2.0 to 22.8 s
+bob reached 720p at 20 fps after 6.8 to 17.3 s from Musivum (median 11.4) and 2.0 to 22.8 s
 from LiveKit (median 8.3), seven runs each, with both allocators "optimal" throughout: the
 ranges overlap almost entirely, and where the loss falls during the set-up decides it (on
 a clean set-up 1.8 and 1.7 s); the difference four runs each had suggested did not hold.
-In one such run musivum sent bob's media to another of the browser's ports than the browser sent from
+In one such run Musivum sent bob's media to another of the browser's ports than the browser sent from
 (in the 42 recorded runs on a clean set-up the two never differ, nor in LiveKit's runs). The
-browser has one peer connection, which it offers, so musivum is the controlled side and
+browser has one peer connection, which it offers, so Musivum is the controlled side and
 follows the browser's nominations by pion's rule, to a pair of higher priority only; a
 browser that nominates a pair of lower priority later is not followed, by LiveKit either. Smaller
-and consistent: under the 150 ms delay musivum keeps 11 fps where LiveKit drops to 7–10, but
+and consistent: under the 150 ms delay Musivum keeps 11 fps where LiveKit drops to 7–10, but
 conceals more audio (434 against 327 ms) and has a 9 ms higher round trip; under loss its
 subscriber counts about 10% fewer lost packets.
 
 ## Under load
 
-At v1.14.0 (2026-12-11; musivum at fe4e8db against LiveKit's v1.14.0 release, three runs
+At v1.14.0 (2026-12-11; Musivum at fe4e8db against LiveKit's v1.14.0 release, three runs
 of each scenario against each server, taken in turn; `tests/load/runs/`,
 `python3 -I tests/load/compare.py 'runs/*/reference' 'runs/*/musivum'`): every subscriber gets
-all its media in all runs, with no loss and no errors. musivum's memory is 14 MB idle
+all its media in all runs, with no loss and no errors. Musivum's memory is 14 MB idle
 against 52, and 60 to 70% of LiveKit's at the peak. Steady CPU in cores, median [range],
 LiveKit against musivum: a 0.050 [0.049–0.051] against 0.050; b 0.232 [0.228–0.235] against
 0.166 [0.165–0.166]; c 0.321 [0.316–0.324] against 0.327 [0.326–0.329], 2% more; d
 0.217 [0.213–0.217] against 0.177 [0.176–0.177]. The load generator uses 5 to 7% more CPU
-against musivum in a and b (0.093 against 0.088 cores, 0.280 against 0.263), the same in c
+against Musivum in a and b (0.093 against 0.088 cores, 0.280 against 0.263), the same in c
 and d.
 
 At v1.13.11: `tests/load` (LiveKit's `lk load-test`), three runs of each scenario against
@@ -358,12 +358,12 @@ each server (2026-11-14, the two taken in turn, each run started below a load av
 `tests/load/runs-v1.13.11/`, `python3 -I tests/load/compare.py 'runs-v1.13.11/*/reference'
 'runs-v1.13.11/*/musivum'`).
 In all runs every subscriber gets all its media, with no loss and no join errors, up to
-100 subscribers of one track and 10 calls of 4. musivum's memory is lower in every run (idle
+100 subscribers of one track and 10 calls of 4. Musivum's memory is lower in every run (idle
 13 MB against 50; at the peak 49 to 63% of LiveKit's). Its CPU is lower than LiveKit's with
 50 subscribers in a room (b), level with 100 (d), and 4 to 8% higher in the small rooms (a,
 c). Steady CPU in cores, median [range]:
 
-| Scenario | LiveKit | musivum at first (one run) | after the fan-out change | now |
+| Scenario | LiveKit | Musivum at first (one run) | after the fan-out change | now |
 |---|---|---|---|---|
 | a: one room, 2 publishers, 10 subscribers | 0.049 [0.048–0.050] | 0.054 | 0.051 [0.051–0.053] | the same |
 | b: the same with 50 subscribers | 0.202 [0.201–0.206] | 0.838 | 0.236 [0.235–0.237] | 0.176 [0.175–0.192] |
@@ -373,15 +373,15 @@ c). Steady CPU in cores, median [range]:
 "Now" is after the second change below, which only b and d reach; their three runs were taken
 late on 2026-11-14, when the machine was busier (LiveKit's own b and d came out 0.216 and
 0.195 then). Of two runs of d taken in turn with LiveKit's, the one on a quiet machine gave
-musivum 0.183 against LiveKit's 0.205, with the load generator at 0.267 cores against each.
+Musivum 0.183 against LiveKit's 0.205, with the load generator at 0.267 cores against each.
 
 The load generator (all the subscribers in one Go process) used 10 to 30% more CPU against
-musivum, for the same media. What it gets was counted at both servers' sockets and signal
+Musivum, for the same media. What it gets was counted at both servers' sockets and signal
 connections (with counters in builds of both made for the purpose, not kept): the same RTP
 packets, in the same order, with the same header extensions (none: `lk` declines
 `abs-send-time`); the same sender and receiver reports; the same signal messages, type for
-type; 50 STUN binding requests a second more from musivum, 100 RTCP XR a second fewer.
-What differed was timing: musivum wrote a packet to 100 subscribers in 144 µs, LiveKit in
+type; 50 STUN binding requests a second more from Musivum, 100 RTCP XR a second fewer.
+What differed was timing: Musivum wrote a packet to 100 subscribers in 144 µs, LiveKit in
 426 µs, so the load generator found up to 100 of its goroutines ready at once and spent the
 difference in Go's scheduler and in cache misses on every packet it read. Not a cost a real
 subscriber, with a process of its own, would see; it went away with the second change.
@@ -405,7 +405,7 @@ same; the difference is in the layer underneath, about 2,780 samples against pio
 spread over `rtc`'s handlers, each 0.3 to 0.6% (the SRTP context's hash lookup, the SCTP
 association asked on every packet, statistics, the moves from queue to queue), and in the
 write of each packet: `rtc`'s sans-I/O pipeline
-passes it through every handler with queues and copies (19 to 25% of musivum's CPU in b),
+passes it through every handler with queues and copies (19 to 25% of Musivum's CPU in b),
 where pion writes straight through; closing that means changing the connection layer or
 `rtc`. Not measured yet: latency and freezes under load, runs of minutes, joins and leaves
 during a run. Each ops queue is a thread of its own (four per participant): they cost

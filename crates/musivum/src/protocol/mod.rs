@@ -1,4 +1,4 @@
-//! What musivum uses of `github.com/livekit/protocol`: ported parts of its Go packages, and
+//! What Musivum uses of `github.com/livekit/protocol`: ported parts of its Go packages, and
 //! the protocol's messages (generated, in the crate `musivum-protocol`).
 
 pub mod auth;

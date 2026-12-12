@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/limits/track.go at v1.14.0.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Go's untyped constants are `usize` here, the type
-// they are compared with in musivum; a caller that needs another casts at the comparison.
+// they are compared with in Musivum; a caller that needs another casts at the comparison.
 
 // Bounds on track descriptions, which are kept for the life of a publication.
 // A request over a bound is rejected.

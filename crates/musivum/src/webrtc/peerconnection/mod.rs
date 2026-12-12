@@ -1,4 +1,4 @@
-//! musivum's peer connection: what pion's `webrtc.PeerConnection` is to LiveKit, on top of the
+//! Musivum's peer connection: what pion's `webrtc.PeerConnection` is to LiveKit, on top of the
 //! sans-I/O library `rtc` (`docs/webrtc-library.md`).
 //!
 //! `rtc` has no sockets, no timers and no callbacks: one `RTCPeerConnection` that is fed
@@ -127,7 +127,7 @@ pub use rtc::data_channel::RTCDataChannelState as DataChannelState;
 pub use rtc::peer_connection::configuration::RTCOfferOptions as OfferOptions;
 /// pion's `MediaEngine`: the codecs and header extensions a connection offers and accepts.
 /// It is `rtc`'s, which has pion's shape; [`register_codec`] and
-/// [`register_header_extension`] fill it from musivum's descriptions.
+/// [`register_header_extension`] fill it from Musivum's descriptions.
 pub use rtc::peer_connection::configuration::media_engine::MediaEngine;
 /// pion's `SDPType`.
 pub use rtc::peer_connection::sdp::RTCSdpType as SdpType;
@@ -200,7 +200,7 @@ pub struct SessionDescription {
     pub sdp: String,
 }
 
-/// pion's `MediaEngine.RegisterCodec`, from musivum's description of a codec.
+/// pion's `MediaEngine.RegisterCodec`, from Musivum's description of a codec.
 pub fn register_codec(
     media_engine: &mut MediaEngine,
     codec: &RtpCodecParameters,

@@ -2,7 +2,7 @@
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests of `TestGetQualityForDimension` are
 // blocks that carry their names in the assertion messages. The tests after the six of the
-// original here are new for musivum, and say so.
+// original here are new for Musivum, and say so.
 // - `revokeTestParticipant` and `revokeTestSubscribedTrack`, which embed the interfaces, are
 //   the fakes given the answers the originals define. `BenchmarkMediaTrackReceiver...` is
 //   left out, as a benchmark.

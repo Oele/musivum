@@ -3,7 +3,7 @@
 // Changes: translated from Go to Rust. The JSON is pbjson's (serde_json), whose form is
 // protojson's default one; the other forms protojson writes (`UseProtoNames`,
 // `UseEnumNumbers`, `EmitUnpopulated`) are written out for two of the messages. prost keeps no
-// unknown fields and musivum's JSON decoder refuses them: `TestDecodeBudgetKeepsUnknownFields`
+// unknown fields and Musivum's JSON decoder refuses them: `TestDecodeBudgetKeepsUnknownFields`
 // checks that the budget lets them pass, and that the binary message decodes.
 
 use super::*;

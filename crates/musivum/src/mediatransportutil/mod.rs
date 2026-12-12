@@ -1,4 +1,4 @@
-//! What musivum uses of `github.com/livekit/mediatransportutil`, ported.
+//! What Musivum uses of `github.com/livekit/mediatransportutil`, ported.
 
 mod helpers;
 

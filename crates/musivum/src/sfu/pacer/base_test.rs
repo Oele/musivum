@@ -215,7 +215,7 @@ fn test_hold_extension() {
 
 // ------------------------------------------------
 //
-// New for musivum from here on.
+// New for Musivum from here on.
 
 /// What an estimator was told of a packet, and the sequence number it answered with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

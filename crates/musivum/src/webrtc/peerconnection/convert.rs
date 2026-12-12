@@ -1,4 +1,4 @@
-//! The one place where musivum's types (`crate::webrtc`, ported from pion) and `rtc`'s meet.
+//! The one place where Musivum's types (`crate::webrtc`, ported from pion) and `rtc`'s meet.
 //!
 //! RTP goes one way only: what the ported code writes is turned into `rtc`'s packet. What
 //! arrives is handed over as bytes, which the ported code unmarshals itself.
@@ -87,7 +87,7 @@ pub(crate) fn data_channel_init_to_rtc(
     })
 }
 
-/// musivum's RTP header and a payload as `rtc`'s packet. The padding size goes along, in the
+/// Musivum's RTP header and a payload as `rtc`'s packet. The padding size goes along, in the
 /// field `third_party/rtc-rtp` adds; the payload is copied once.
 pub(crate) fn rtp_packet_to_rtc(header: &rtp::Header, payload: &[u8]) -> rtc::rtp::Packet {
     rtc::rtp::Packet {
@@ -97,7 +97,7 @@ pub(crate) fn rtp_packet_to_rtc(header: &rtp::Header, payload: &[u8]) -> rtc::rt
 }
 
 pub(crate) fn rtp_header_to_rtc(header: &rtp::Header) -> rtc::rtp::Header {
-    // The fields of musivum's `Extension` are its own; the ids and then each value are what
+    // The fields of Musivum's `Extension` are its own; the ids and then each value are what
     // the header gives out. There are a handful per packet at most.
     let extensions = if header.extension && !header.extensions.is_empty() {
         header

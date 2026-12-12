@@ -9,7 +9,7 @@
 // embedding `buffer.BufferProvider` (or a `*buffer.Buffer`) and overriding a method are
 // `FakeBufferProvider`s with that method stubbed; `TestReceiverRejectsOutOfRangeSpatialLayer`
 // makes its receiver with `new` from a fake track whose RID is "custom", as the first test
-// does. The tests after the ones ported from the original are new for musivum, each marked
+// does. The tests after the ones ported from the original are new for Musivum, each marked
 // so: they run a real `Buffer` behind a receiver. `burstBuffer` and `writeTestSender` are
 // fakes too, made by `burst_buffer` and `write_test_sender`; the `ForwardStats` without a
 // worker is a struct literal, as in the original.
@@ -692,7 +692,7 @@ async fn eventually(condition: impl FnMut() -> bool) {
     .await;
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn packets_of_the_buffer_come_out_at_the_down_tracks_in_order_with_their_layer() {
     let r = TestReceiver::new(&simulcast_track_info(), "h");
@@ -756,7 +756,7 @@ async fn packets_of_the_buffer_come_out_at_the_down_tracks_in_order_with_their_l
     r.w.close("test", true);
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_down_track_added_later_gets_only_later_packets() {
     let r = TestReceiver::new(&simulcast_track_info(), "h");
@@ -809,7 +809,7 @@ async fn a_down_track_added_later_gets_only_later_packets() {
     r.w.close("test", true);
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn read_rtp_gives_a_packet_by_its_extended_sequence_number() {
     let r = TestReceiver::new(&simulcast_track_info(), "h");
@@ -868,7 +868,7 @@ async fn read_rtp_gives_a_packet_by_its_extended_sequence_number() {
     assert_eq!("sequence number mismatch", err.unwrap_err().to_string());
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_layer_that_stops_is_reported_and_plis_are_throttled() {
     let r = TestReceiver::new(&simulcast_track_info(), "h");
@@ -907,7 +907,7 @@ async fn a_layer_that_stops_is_reported_and_plis_are_throttled() {
     r.w.close("test", true);
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_tells_the_down_tracks_and_forwarding_goes_on() {
     let r = TestReceiver::new(&simulcast_track_info(), "h");
@@ -960,7 +960,7 @@ async fn a_restart_tells_the_down_tracks_and_forwarding_goes_on() {
     r.w.close("test", true);
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_the_receiver_closes_its_down_tracks_and_ends_its_forwarders() {
     let r = TestReceiver::new(&simulcast_track_info(), "h");
@@ -1037,7 +1037,7 @@ async fn closing_the_receiver_closes_its_down_tracks_and_ends_its_forwarders() {
     .await;
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forwarder_that_waits_for_packets_does_not_hold_its_receiver() {
     let r = TestReceiver::new(&simulcast_track_info(), "h");
@@ -1065,7 +1065,7 @@ async fn a_forwarder_that_waits_for_packets_does_not_hold_its_receiver() {
     eventually(|| weak_buff.upgrade().is_none()).await;
 }
 
-// New for musivum.
+// New for Musivum.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_buffer_that_is_closed_closes_its_receiver() {
     let r = TestReceiver::new(&single_layer_track_info(), "");

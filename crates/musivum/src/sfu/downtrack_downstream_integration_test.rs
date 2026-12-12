@@ -1956,7 +1956,7 @@ async fn test_down_track_sends_probe_packets() {
     }
 }
 
-// New for musivum, next to `TestDownTrackSendsProbePackets`: what that test asserts of the
+// New for Musivum, next to `TestDownTrackSendsProbePackets`: what that test asserts of the
 // down track, with a fake stream allocator listener in the allocator's place and no
 // estimator, once per type of estimator, and what it leaves out: the
 // listener is what makes the down track take the id of the estimator's header extension,

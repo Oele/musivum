@@ -1,4 +1,4 @@
-//! musivum inside another server's process: everything `musivum-server` starts but its HTTP
+//! Musivum inside another server's process: everything `musivum-server` starts but its HTTP
 //! listener, with the routes as an axum router for that server to serve, the room API as
 //! calls, the webhook events in process, and a shutdown, or one for a restart.
 //!
@@ -11,7 +11,7 @@
 //! # Starting
 //!
 //! From the same YAML that is written for `livekit-server` (`port` is not read, there is no
-//! listener of musivum's own):
+//! listener of Musivum's own):
 //!
 //! ```no_run
 //! # async fn f(yaml: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -34,7 +34,7 @@
 //! ```
 //!
 //! [`Embedded::start`] is async and runs on the caller's tokio runtime, which must be a
-//! multi-threaded one (musivum blocks a worker in places, with `block_in_place`). It does what
+//! multi-threaded one (Musivum blocks a worker in places, with `block_in_place`). It does what
 //! `musivum-server` does before it serves: it checks the keys (`Config::validate_keys`) and
 //! reads the secrets of `rtc.turn_servers` (`Config::load_turn_secrets`), makes the node and
 //! the WebRTC configuration (which may ask STUN servers for the node's address) and binds the
@@ -51,8 +51,8 @@
 //! room API under `/twirp/livekit.RoomService/`, behind the middleware `musivum-server` lays
 //! over them (the API key authentication, the bound on a request's body, the path
 //! normalisation). `/` answers the health check, and any other path 404. Nest it under a
-//! prefix: axum strips the prefix before musivum sees the path, so the routes are the same
-//! below it. Serve the application with `ConnectInfo<SocketAddr>`, from which musivum takes the
+//! prefix: axum strips the prefix before Musivum sees the path, so the routes are the same
+//! below it. Serve the application with `ConnectInfo<SocketAddr>`, from which Musivum takes the
 //! client's address where no `CF-Connecting-IP`, `X-Forwarded-For` or `X-Real-IP` header
 //! names one (as LiveKit does, these headers are trusted):
 //!
@@ -71,7 +71,7 @@
 //!
 //! A WebSocket session runs as a task of the server that serves the route, on its runtime.
 //! From the end of the participants' wait in [`Embedded::shutdown`] on, and from the start of
-//! [`Embedded::shutdown_for_restart`] on, the router answers 503 and holds nothing of musivum.
+//! [`Embedded::shutdown_for_restart`] on, the router answers 503 and holds nothing of Musivum.
 //!
 //! # Calling the room API
 //!
@@ -116,7 +116,7 @@
 //! [`EmbedOptions::event_capacity`] events behind loses the oldest and is told how many
 //! (`RecvError::Lagged`), as a webhook queue drops what waits too long. After
 //! [`Embedded::shutdown`] or [`Embedded::shutdown_for_restart`], once the events of the
-//! shutdown (the participants that left, the rooms that closed) are handed on and musivum has
+//! shutdown (the participants that left, the rooms that closed) are handed on and Musivum has
 //! let go of its services, a receiver gets `RecvError::Closed`; the HTTP webhooks still queued
 //! are sent then.
 //!
@@ -150,7 +150,7 @@
 //! included: their ports can be bound again (a new [`Embedded::start`]). The WebSocket
 //! sessions end with their participants. Stop serving [`Embedded::router`] before or after,
 //! as the embedding server shuts down. Dropping an `Embedded` without shutting it down leaves
-//! musivum running.
+//! Musivum running.
 //!
 //! Each participant closed by the shutdown is sent a `LeaveRequest` with the action
 //! `DISCONNECT` (the client is to disconnect, and does not come back) and the reason
@@ -209,8 +209,8 @@
 //! On the caller's runtime: the routes and the WebSocket sessions (on the runtime of the
 //! server that serves them), what [`Embedded::start`] runs (the idle-room worker, the router's
 //! statistics, the TURN server, the Prometheus listener), the webhook senders, and the tasks
-//! musivum starts from those (a task of musivum runs on the runtime of whoever starts it). Of
-//! its own, musivum has:
+//! Musivum starts from those (a task of Musivum runs on the runtime of whoever starts it). Of
+//! its own, Musivum has:
 //!
 //! - `musivum-net`: a tokio runtime with a thread per processor that reads the media sockets
 //!   (UDP and ICE over TCP) of every peer connection, and runs what that reading starts. It
@@ -222,20 +222,20 @@
 //!   goroutines at once.
 //! - `opsqueue <name>`: a thread per queue of operations (the telemetry's, one per room and
 //!   per participant), each in the runtime of whoever made it, ending with its queue.
-//! - `musivum-timer`: two threads, made only if a timer or task of musivum is started from a
+//! - `musivum-timer`: two threads, made only if a timer or task of Musivum is started from a
 //!   thread that is on no runtime.
 //! - Short-lived threads: those that close participants and stop the webhook queues, and
 //!   `spawn_blocking` for the room API calls, as the HTTP route makes them.
 //!
 //! # Logging
 //!
-//! musivum logs through `tracing`, with the target `musivum`, to whatever subscriber the
+//! Musivum logs through `tracing`, with the target `musivum`, to whatever subscriber the
 //! process has. The `logging` section of the configuration is not applied (that is
 //! `musivum-server`'s `logger`).
 //!
 //! # Panics
 //!
-//! Where LiveKit's code would end the process, musivum panics. With panics that unwind, that
+//! Where LiveKit's code would end the process, Musivum panics. With panics that unwind, that
 //! ends the task or thread it happens in, not the process.
 
 use std::convert::Infallible;
@@ -305,7 +305,7 @@ pub enum Error {
     Start(String),
 }
 
-/// musivum running in the caller's process: see the module's description.
+/// Musivum running in the caller's process: see the module's description.
 pub struct Embedded {
     state: ServerState,
     server: Arc<LivekitServer>,
@@ -314,7 +314,7 @@ pub struct Embedded {
     events: Arc<EventNotifier>,
     // What every `router` serves: the routes and middleware of `musivum-server`, until the
     // shutdown takes them away (as `Stop` shuts the HTTP server down) and with them what
-    // they hold of musivum.
+    // they hold of Musivum.
     routes: Arc<RwLock<Option<axum::Router>>>,
 }
 

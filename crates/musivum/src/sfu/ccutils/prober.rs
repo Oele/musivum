@@ -756,7 +756,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_linear_chirp_cluster_for_a_goal() {
         let c = Cluster::new(
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(buckets(&c), vec![(10_000_000, 251)]);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_cluster_asks_for_what_its_buckets_are_behind() {
         let listener = Arc::new(Listener::default());
@@ -860,7 +860,7 @@ mod tests {
         assert_eq!(ProbeClusterMode::LinearChirp.to_string(), "LINEAR_CHIRP");
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_prober_runs_its_clusters_one_after_the_other() {
         let wait_for = std::time::Duration::from_secs(2);

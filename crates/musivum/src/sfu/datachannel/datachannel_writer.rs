@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/sfu/datachannel/datachannel_writer.go at v1.14.0.
 // Copyright LiveKit, Inc. (the original file has no notice of its own). Licensed under the
 // Apache License, Version 2.0.
-// Changes: translated from Go to Rust, and written against the data channel of musivum's
+// Changes: translated from Go to Rust, and written against the data channel of Musivum's
 // connection layer where the original wraps a detached pion channel
 // (`datachannel.ReadWriteCloserDeadliner`).
 //
@@ -10,7 +10,7 @@
 // `DatachannelSlowThreshold` is above zero), `rawDC.Write` waits until what was written
 // before has left SCTP's queue of data not sent yet, or until the deadline given to
 // `SetWriteDeadline`, and then fails with `context.DeadlineExceeded` and has written
-// nothing. A channel of musivum's layer never waits in `send`: what the other side has not
+// nothing. A channel of Musivum's layer never waits in `send`: what the other side has not
 // acknowledged is counted in `buffered_amount`, and a callback tells when that has come
 // down to a threshold. So the waiting is done here, in `write_with_deadline`, which stands
 // where the original has `SetWriteDeadline` and `Write`: a write goes to the channel when

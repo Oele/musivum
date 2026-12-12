@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What changed upstream in the files musivum is ported from, between the pinned version of
+# What changed upstream in the files Musivum is ported from, between the pinned version of
 # LiveKit (upstream.toml) and a newer one; docs/PORTING.md ("Following upstream") is the
 # procedure. The work is done by upstream_diff.py, with Python's standard library only.
 #

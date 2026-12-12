@@ -502,7 +502,7 @@ mod tests {
         assert!(!s.last_status_check_at.is_zero());
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_screen_share_with_timestamps_that_wrap() {
         const S_2: i64 = 2_000_000_000;
@@ -596,7 +596,7 @@ mod tests {
         );
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn no_minimum_frame_rate_and_the_rounding() {
         const MS_500: i64 = 500_000_000;
@@ -659,7 +659,7 @@ mod tests {
         assert_eq!(round_frame_rate(14.985), 14.99);
     }
 
-    // New for musivum.
+    // New for Musivum.
     #[test]
     fn a_check_is_due_when_nearly_all_of_the_evaluation_interval_has_passed() {
         const S_2: i64 = 2_000_000_000;

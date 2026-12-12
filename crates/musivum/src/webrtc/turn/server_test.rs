@@ -20,7 +20,7 @@
 //   handler checks). The certificate of TestTLSHandshakeConnectionState is identified by its DER
 //   instead of its common name (the port has no parser of X.509); the CA verifies it in the
 //   handshake, as there.
-// - musivum's own, at the end: the level of the line a failed TLS handshake gives.
+// - Musivum's own, at the end: the level of the line a failed TLS handshake gives.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;

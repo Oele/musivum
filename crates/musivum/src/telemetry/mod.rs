@@ -9,7 +9,7 @@
 //! `crate::protocol::webhook`), counts into [`prometheus`], keeps a stats worker per
 //! participant whose statistics it flushes every 30 seconds, and hands analytics events and
 //! statistics to an [`AnalyticsService`]. LiveKit's own sends them to its analytics recorder
-//! and is not ported: musivum's embedder gives [`NullAnalyticService`].
+//! and is not ported: Musivum's embedder gives [`NullAnalyticService`].
 //!
 //! ```no_run
 //! use std::sync::Arc;

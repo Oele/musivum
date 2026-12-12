@@ -19,7 +19,7 @@ fn encoded(msg: Option<Message>) -> Option<String> {
     })
 }
 
-// New for musivum. Builds some of the messages and compares them, encoded, with what the
+// New for Musivum. Builds some of the messages and compares them, encoded, with what the
 // builders of the original make for the same arguments: the bytes are what
 // `testdata/reference_output_test.go` printed, a Go test laid over the package at the pin
 // (`go test -overlay`, each message marshalled with

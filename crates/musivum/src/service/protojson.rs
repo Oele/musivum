@@ -1,5 +1,5 @@
 //! The JSON form of the room service's messages as its Twirp server reads and writes them
-//! (twirp.rs). Written new for musivum.
+//! (twirp.rs). Written new for Musivum.
 //!
 //! The generated Twirp server of the original reads a request with Go's `protojson` and
 //! `DiscardUnknown` (fields it does not know are passed over) and writes a response with
