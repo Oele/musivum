@@ -11,7 +11,8 @@ which receives each participant's audio and video and forwards it to the others.
 MatrixRTC clients such as Element Call and Element X can use a LiveKit-compatible server
 for calls. musivum provides a second implementation that those clients can use unchanged.
 It can run as a standalone service or as a library inside a Rust homeserver.
-[asaroton](https://github.com/Oele/asaroton) embeds it for calls.
+[asaroton](https://asaroton.org/) ([source](https://github.com/Oele/asaroton)) embeds it for
+calls; its [calls page](https://asaroton.org/calls/) says how, and what was tested.
 
 ## Where it stands
 
