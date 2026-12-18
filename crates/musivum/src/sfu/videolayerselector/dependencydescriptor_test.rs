@@ -1,8 +1,9 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/dependencydescriptor_test.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/videolayerselector/dependencydescriptor_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
-// - The subtests of `TestDecodeTarget` are blocks that carry their names in the messages of
-//   their assertions.
+// - The subtests of `TestDecodeTarget` and `TestDependencyDescriptorSpatialSwitchUpInKeyFrame`
+//   are blocks that carry their names in the messages of their assertions. The field `fn` of
+//   the latter's `frame` is `r#fn`.
 // - The frames the original keeps pointers to (`frameForwarded`, `frameDropped`,
 //   `notDecodableFrame`, `brokenFrame`) are kept as indexes into `frames`. `dd_of`, `fd_of`
 //   and `fd_mut` reach into a packet where the original follows its pointers.
@@ -692,6 +693,389 @@ fn test_frame_chain_repeated_packets_share_expectation() {
     assert!(chain.broken());
     assert!(chain.inner.lock().expect_frames.is_empty());
     assert!(decisions.lock().on_expect_entity_changed.is_empty());
+}
+
+#[test]
+fn test_dependency_descriptor_spatial_switch_up_in_key_frame() {
+    let decode_targets = vec![
+        buffer::DependencyDescriptorDecodeTarget {
+            target: 1,
+            layer: buffer::VideoLayer {
+                spatial: 1,
+                ..Default::default()
+            },
+        },
+        buffer::DependencyDescriptorDecodeTarget {
+            target: 0,
+            layer: buffer::VideoLayer {
+                spatial: 0,
+                ..Default::default()
+            },
+        },
+    ];
+    let active_bitmask = 0b11u32;
+    let key_dtis = vec![
+        dede::DecodeTargetIndication::Switch,
+        dede::DecodeTargetIndication::Switch,
+    ];
+    let upper_dtis = vec![
+        dede::DecodeTargetIndication::NotPresent,
+        dede::DecodeTargetIndication::Switch,
+    ];
+    let lower_dtis = vec![
+        dede::DecodeTargetIndication::Required,
+        dede::DecodeTargetIndication::NotPresent,
+    ];
+    let lower_key_dtis = vec![
+        dede::DecodeTargetIndication::Switch,
+        dede::DecodeTargetIndication::NotPresent,
+    ];
+    let structure = Arc::new(dede::FrameDependencyStructure {
+        num_decode_targets: 2,
+        num_chains: 2,
+        decode_target_protected_by_chain: vec![0, 1],
+        templates: vec![
+            Arc::new(dede::FrameDependencyTemplate {
+                spatial_id: 0,
+                chain_diffs: vec![0, 0],
+                decode_target_indications: key_dtis.clone(),
+                ..Default::default()
+            }),
+            Arc::new(dede::FrameDependencyTemplate {
+                spatial_id: 1,
+                chain_diffs: vec![1, 1],
+                decode_target_indications: upper_dtis.clone(),
+                ..Default::default()
+            }),
+        ],
+        ..Default::default()
+    });
+    #[derive(Clone)]
+    struct Frame {
+        r#fn: u64,
+        key_fn: u64,
+        ts: u64,
+        spatial: i64,
+        chain_diffs: Vec<i64>,
+        dtis: Vec<dede::DecodeTargetIndication>,
+    }
+    // one packet of a two spatial layer stream, structure rides the first packet of the key frame
+    let packet = |f: &Frame, first: bool, last: bool| -> buffer::ExtPacket {
+        let mut descriptor = dede::DependencyDescriptor {
+            first_packet_in_frame: first,
+            last_packet_in_frame: last,
+            frame_number: f.r#fn as u16,
+            frame_dependencies: Some(Arc::new(dede::FrameDependencyTemplate {
+                spatial_id: f.spatial,
+                chain_diffs: f.chain_diffs.clone(),
+                decode_target_indications: f.dtis.clone(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut ext = buffer::ExtDependencyDescriptor {
+            decode_targets: decode_targets.clone(),
+            integrity: true,
+            ext_frame_num: f.r#fn,
+            ext_key_frame_num: f.key_fn,
+            ..Default::default()
+        };
+        if f.r#fn == f.key_fn && first {
+            descriptor.attached_structure = Some(structure.clone());
+            descriptor.active_decode_targets_bitmask = Some(active_bitmask);
+            ext.structure_updated = true;
+            ext.active_decode_targets_updated = true;
+        }
+        ext.descriptor = Some(descriptor);
+        buffer::ExtPacket {
+            is_key_frame: f.r#fn == f.key_fn,
+            ext_timestamp: f.ts,
+            dependency_descriptor: Some(ext),
+            packet: rtp::Packet {
+                header: rtp::Header {
+                    ssrc: 1234,
+                    timestamp: f.ts as u32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    };
+    // key frame temporal unit, the upper layer refers to the lower layer
+    let key_lower = Frame {
+        r#fn: 100,
+        key_fn: 100,
+        ts: 3000,
+        spatial: 0,
+        chain_diffs: vec![0, 0],
+        dtis: key_dtis.clone(),
+    };
+    let key_upper = Frame {
+        r#fn: 101,
+        key_fn: 100,
+        ts: 3000,
+        spatial: 1,
+        chain_diffs: vec![1, 1],
+        dtis: upper_dtis.clone(),
+    };
+    let new_selector = || {
+        let mut selector = DependencyDescriptor::new(logger::get_logger());
+        selector.set_target(buffer::VideoLayer {
+            spatial: 0,
+            ..Default::default()
+        });
+        selector.set_request_spatial(0);
+        selector
+    };
+    let raise_target = |selector: &mut DependencyDescriptor| {
+        selector.set_target(buffer::VideoLayer {
+            spatial: 1,
+            ..Default::default()
+        });
+        selector.set_request_spatial(1);
+    };
+
+    {
+        let name = "target raised after the lower layer waits for the next key frame";
+        let mut selector = new_selector();
+        let ret = selector.select(&packet(&key_lower, true, true), 0);
+        assert!(ret.is_selected, "{name}");
+        assert!(ret.rtp_marker, "{name}");
+
+        raise_target(&mut selector);
+
+        // the temporal unit ended with the lower layer
+        let ret = selector.select(&packet(&key_upper, true, true), 0);
+        assert!(!ret.is_selected, "{name}");
+        assert_eq!(0i32, selector.get_current().spatial, "{name}");
+
+        let ret = selector.select(
+            &packet(
+                &Frame {
+                    r#fn: 102,
+                    key_fn: 100,
+                    ts: 6000,
+                    spatial: 0,
+                    chain_diffs: vec![2, 1],
+                    dtis: lower_dtis.clone(),
+                },
+                true,
+                true,
+            ),
+            0,
+        );
+        assert!(ret.is_selected, "{name}");
+        assert!(!ret.is_switching, "{name}");
+        assert!(ret.rtp_marker, "{name}");
+        let (locked, layer) = selector.check_sync();
+        assert!(!locked, "{name}");
+        assert_eq!(1i32, layer, "{name}");
+
+        let ret = selector.select(
+            &packet(
+                &Frame {
+                    r#fn: 104,
+                    key_fn: 104,
+                    ts: 9000,
+                    spatial: 0,
+                    chain_diffs: vec![0, 0],
+                    dtis: key_dtis.clone(),
+                },
+                true,
+                true,
+            ),
+            0,
+        );
+        assert!(ret.is_selected, "{name}");
+        assert!(ret.is_switching, "{name}");
+        assert!(!ret.rtp_marker, "{name}");
+        let ret = selector.select(
+            &packet(
+                &Frame {
+                    r#fn: 105,
+                    key_fn: 104,
+                    ts: 9000,
+                    spatial: 1,
+                    chain_diffs: vec![1, 1],
+                    dtis: upper_dtis.clone(),
+                },
+                true,
+                true,
+            ),
+            0,
+        );
+        assert!(ret.is_selected, "{name}");
+        assert!(ret.rtp_marker, "{name}");
+        let (locked, _) = selector.check_sync();
+        assert!(locked, "{name}");
+    }
+
+    {
+        let name = "target raised inside the lower layer switches in the same key frame";
+        let mut selector = new_selector();
+        let ret = selector.select(&packet(&key_lower, true, false), 0);
+        assert!(ret.is_selected, "{name}");
+        assert!(!ret.rtp_marker, "{name}");
+
+        raise_target(&mut selector);
+
+        let ret = selector.select(&packet(&key_lower, false, true), 0);
+        assert!(ret.is_selected, "{name}");
+        assert!(ret.is_switching, "{name}");
+        assert!(!ret.rtp_marker, "{name}");
+        let ret = selector.select(&packet(&key_upper, true, true), 0);
+        assert!(ret.is_selected, "{name}");
+        assert!(ret.rtp_marker, "{name}");
+        assert_eq!(1i32, selector.get_current().spatial, "{name}");
+    }
+
+    {
+        let name = "upper layer ahead of the last lower packet switches in the same key frame";
+        let mut selector = new_selector();
+        assert!(
+            selector
+                .select(&packet(&key_lower, true, false), 0)
+                .is_selected,
+            "{name}"
+        );
+
+        raise_target(&mut selector);
+
+        let ret = selector.select(&packet(&key_upper, true, true), 0);
+        assert!(ret.is_selected, "{name}");
+        assert!(ret.is_switching, "{name}");
+        assert!(ret.rtp_marker, "{name}");
+        let ret = selector.select(&packet(&key_lower, false, true), 0);
+        assert!(ret.is_selected, "{name}");
+        assert!(!ret.rtp_marker, "{name}");
+    }
+
+    {
+        let name =
+            "upper layer after the marker of a later temporal unit waits for the next key frame";
+        let mut selector = new_selector();
+        assert!(
+            selector
+                .select(&packet(&key_lower, true, true), 0)
+                .rtp_marker,
+            "{name}"
+        );
+        assert!(
+            selector
+                .select(
+                    &packet(
+                        &Frame {
+                            r#fn: 102,
+                            key_fn: 100,
+                            ts: 6000,
+                            spatial: 0,
+                            chain_diffs: vec![2, 1],
+                            dtis: lower_dtis.clone(),
+                        },
+                        true,
+                        true,
+                    ),
+                    0,
+                )
+                .rtp_marker,
+            "{name}"
+        );
+
+        raise_target(&mut selector);
+
+        let ret = selector.select(&packet(&key_upper, true, true), 0);
+        assert!(!ret.is_selected, "{name}");
+        assert_eq!(0i32, selector.get_current().spatial, "{name}");
+    }
+
+    {
+        let name = "independent upper layer switches on its own key frame";
+        let mut selector = new_selector();
+        assert!(
+            selector
+                .select(
+                    &packet(
+                        &Frame {
+                            r#fn: 100,
+                            key_fn: 100,
+                            ts: 3000,
+                            spatial: 0,
+                            chain_diffs: vec![0, 0],
+                            dtis: lower_key_dtis.clone(),
+                        },
+                        true,
+                        true,
+                    ),
+                    0,
+                )
+                .is_selected,
+            "{name}"
+        );
+        assert!(
+            !selector
+                .select(
+                    &packet(
+                        &Frame {
+                            r#fn: 101,
+                            key_fn: 100,
+                            ts: 3000,
+                            spatial: 1,
+                            chain_diffs: vec![1, 0],
+                            dtis: upper_dtis.clone(),
+                        },
+                        true,
+                        true,
+                    ),
+                    0,
+                )
+                .is_selected,
+            "{name}"
+        );
+
+        raise_target(&mut selector);
+
+        // the lower layer is not part of the upper decode target, no marker goes out in this temporal unit
+        assert!(
+            !selector
+                .select(
+                    &packet(
+                        &Frame {
+                            r#fn: 104,
+                            key_fn: 104,
+                            ts: 9000,
+                            spatial: 0,
+                            chain_diffs: vec![0, 0],
+                            dtis: lower_key_dtis.clone(),
+                        },
+                        true,
+                        true,
+                    ),
+                    0,
+                )
+                .is_selected,
+            "{name}"
+        );
+        let ret = selector.select(
+            &packet(
+                &Frame {
+                    r#fn: 105,
+                    key_fn: 104,
+                    ts: 9000,
+                    spatial: 1,
+                    chain_diffs: vec![1, 0],
+                    dtis: upper_dtis.clone(),
+                },
+                true,
+                true,
+            ),
+            0,
+        );
+        assert!(ret.is_selected, "{name}");
+        assert!(ret.is_switching, "{name}");
+        assert!(ret.rtp_marker, "{name}");
+        assert_eq!(1i32, selector.get_current().spatial, "{name}");
+    }
 }
 
 // New for musivum: the original has no test of the `recover()` in `Select`. The writer

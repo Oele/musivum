@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/dependencydescriptor.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/videolayerselector/dependencydescriptor.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The embedded `*Base` is the field `base`. `new_from_other` takes the selector it
@@ -63,6 +63,9 @@ pub struct DependencyDescriptor {
     fn_wrapper: FrameNumberWrapper,
 
     restart_generation: i64,
+
+    // highest RTP timestamp of a temporal unit whose marker was forwarded
+    marker_ext_ts: u64,
 }
 
 impl DependencyDescriptor {
@@ -85,6 +88,7 @@ impl DependencyDescriptor {
                 ..Default::default()
             },
             restart_generation: 0,
+            marker_ext_ts: 0,
         }
     }
 
@@ -105,6 +109,7 @@ impl DependencyDescriptor {
                 ..Default::default()
             },
             restart_generation: 0,
+            marker_ext_ts: 0,
         }
     }
 }
@@ -378,6 +383,15 @@ impl VideoLayerSelector for DependencyDescriptor {
             return result;
         }
 
+        if self.base.current_layer.is_valid()
+            && incoming_layer.spatial > self.base.current_layer.spatial
+            && ext_pkt.ext_timestamp <= self.marker_ext_ts
+        {
+            // the marker of this temporal unit is out, switch at the next key frame
+            self.decisions.lock().add_dropped(ext_frame_num);
+            return result;
+        }
+
         if self.base.current_layer != highest_decode_target.layer {
             result.is_switching = true;
             if !self.base.current_layer.is_valid() {
@@ -482,6 +496,9 @@ impl VideoLayerSelector for DependencyDescriptor {
         }
         result.rtp_marker = ext_pkt.packet.header.marker
             || (dd.last_packet_in_frame && self.base.current_layer.spatial == fd.spatial_id as i32);
+        if result.rtp_marker && ext_pkt.ext_timestamp > self.marker_ext_ts {
+            self.marker_ext_ts = ext_pkt.ext_timestamp;
+        }
         result.is_selected = true;
         result
     }
@@ -573,6 +590,7 @@ impl DependencyDescriptor {
 
     fn restart(&mut self, generation: i64) {
         self.restart_generation = generation;
+        self.marker_ext_ts = 0;
         self.invalidate_key_frame();
         self.decisions = Arc::new(Mutex::new(SelectorDecisionCache::new(
             DECISION_CACHE_MAX_ELEMENTS,
