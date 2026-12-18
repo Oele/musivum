@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/downtrack.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/downtrack.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewDownTrack` is `DownTrack::new` and gives an `Arc`; the down track keeps a `Weak` of
@@ -228,6 +228,7 @@ static DUMMY_TRANSPORT_CC_EXT: LazyLock<Bytes> = LazyLock::new(|| {
 
 #[derive(Clone, Default)]
 pub struct DownTrackState {
+    pub subscriber_id: livekit::ParticipantId,
     pub rtp_stats: Option<Arc<rtpstats::RtpStatsSender>>,
     pub delta_stats_sender_snapshot_id: u32,
     pub rtp_stats_rtx: Option<Arc<rtpstats::RtpStatsSender>>,
@@ -240,6 +241,7 @@ pub struct DownTrackState {
 impl fmt::Debug for DownTrackState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DownTrackState")
+            .field("SubscriberID", &self.subscriber_id)
             .field("RTPStats", &self.rtp_stats)
             .field(
                 "DeltaStatsSenderSnapshotId",
@@ -257,6 +259,20 @@ impl fmt::Debug for DownTrackState {
             )
             .field("FECState", &self.fec_state)
             .finish()
+    }
+}
+
+impl DownTrackState {
+    // statsAheadOfForwarder is true when a seed would make the forwarder restart below the sent sequence numbers.
+    fn stats_ahead_of_forwarder(&self) -> bool {
+        self.rtp_stats.as_ref().is_some_and(|rtp_stats| {
+            rtp_stats.ext_highest_sequence_number()
+                > self
+                    .forwarder_state
+                    .as_ref()
+                    .and_then(|forwarder_state| forwarder_state.rtp_munger.as_ref())
+                    .map_or(0, |rtp_munger| rtp_munger.ext_last_sequence_number)
+        })
     }
 }
 
@@ -2048,6 +2064,7 @@ impl DownTrack {
 
     pub fn get_state(&self) -> DownTrackState {
         let mut dts = DownTrackState {
+            subscriber_id: self.subscriber_id(),
             rtp_stats: Some(self.rtp_stats.clone()),
             delta_stats_sender_snapshot_id: self.delta_stats_sender_snapshot_id.load(),
             rtp_stats_rtx: Some(self.rtp_stats_rtx.clone()),
@@ -2060,16 +2077,39 @@ impl DownTrack {
         if let Some(playout_delay) = &self.playout_delay {
             dts.playout_delay_controller_state = playout_delay.get_state();
         }
+        if dts.stats_ahead_of_forwarder() {
+            warnw!(self.params.logger, "sender stats ahead of forwarder state", nil, "state" => dts);
+        }
         dts
     }
 
     pub fn seed_state(&self, state: DownTrackState) {
         if self.writable.load() {
+            if state.rtp_stats.is_some() || state.forwarder_state.is_some() {
+                warnw!(self.params.logger, "not seeding writable downtrack", nil, "from" => state.subscriber_id);
+            }
             return;
         }
 
-        if state.rtp_stats.is_some() || state.forwarder_state.is_some() {
-            debugw!(self.params.logger, "seeding downtrack state", "state" => state);
+        if state.stats_ahead_of_forwarder() {
+            warnw!(self.params.logger, "seeding sender stats ahead of forwarder state", nil, "state" => state);
+        } else if state.rtp_stats.is_some() || state.forwarder_state.is_some() {
+            let mut ext_highest_sn: u64 = 0;
+            if let Some(rtp_stats) = &state.rtp_stats {
+                ext_highest_sn = rtp_stats.ext_highest_sequence_number();
+            }
+            infow!(
+                self.params.logger,
+                "seeding downtrack state",
+                "from" => state.subscriber_id,
+                "extHighestSN" => ext_highest_sn,
+                "forwarderStarted" => state.forwarder_state.as_ref().is_some_and(|forwarder_state| forwarder_state.started),
+                "forwarderExtLastSN" => state
+                    .forwarder_state
+                    .as_ref()
+                    .and_then(|forwarder_state| forwarder_state.rtp_munger.as_ref())
+                    .map_or(0, |rtp_munger| rtp_munger.ext_last_sequence_number),
+            );
         }
         if let Some(rtp_stats) = &state.rtp_stats {
             self.rtp_stats.seed(rtp_stats);
