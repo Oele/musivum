@@ -1,11 +1,12 @@
-// Ported from LiveKit, pkg/rtc/participant_data_track.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant_data_track.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The methods are those of `ParticipantImpl`
 // (participant.rs), in an `impl` block of their own. `NewBytesTrackStats` takes no track name,
 // kind, kind details or reporter here (signalanddatastats.rs). A request is logged by its
 // `Debug`, where the original logs it through `logger.Proto`. A message of the data track that
 // does not decode is taken from the slice of the data channel into `Bytes`, as the decoder
-// takes it.
+// takes it. The callback of a data track's demand holds the participant weakly, as the
+// functions of a track's params do (participant.rs).
 
 use std::sync::Arc;
 
@@ -154,16 +155,26 @@ impl ParticipantImpl {
                     &livekit::TrackId::from(dti.sid.as_str()),
                     &self.id(),
                     self.telemetry_listener_func(),
-                    None,
+                    Some(self.bytes_stats_group.clone()),
                 )),
-                on_demand_changed: None,
-                demand_notify_queue: None,
-                dynacast_pause_delay: crate::go::time::Duration::ZERO,
+                demand_notify_queue: Some(self.up_data_track_manager.demand_notify_queue()),
+                dynacast_pause_delay: self.params.video_config.dynacast_pause_delay,
+                on_demand_changed: Some(Box::new({
+                    let weak = self.this.clone();
+                    let pub_handle = dti.pub_handle;
+                    move |has_subscribers| {
+                        if let Some(p) = weak.upgrade() {
+                            let _ = p.on_data_track_demand_change(pub_handle, has_subscribers);
+                        }
+                    }
+                })),
             },
             &dti,
         );
 
-        let reason = self.up_data_track_manager.add_published_data_track(dt);
+        let reason = self
+            .up_data_track_manager
+            .add_published_data_track(dt.clone());
         if reason != livekit::request_response::Reason::Ok {
             warnw!(self.pub_logger, "cannot publish data track", nil, "req" => req, "reason" => reason);
             let _ = self.send_request_response(livekit::RequestResponse {
@@ -178,6 +189,7 @@ impl ParticipantImpl {
         }
 
         let _ = self.send_publish_data_track_response(&dti);
+        dt.start_demand_updates();
 
         self.set_is_publisher(true);
         self.dirty.store(true);

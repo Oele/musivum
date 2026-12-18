@@ -4111,7 +4111,7 @@ impl ParticipantImpl {
         self.send_subscribed_audio_codec_update(subscribed_audio_codec_update)
     }
 
-    fn on_data_track_demand_change(
+    pub(super) fn on_data_track_demand_change(
         &self,
         pub_handle: u32,
         has_subscribers: bool,

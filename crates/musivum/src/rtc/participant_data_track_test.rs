@@ -1,12 +1,16 @@
-// Ported from LiveKit, pkg/rtc/participant_data_track_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant_data_track_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks that carry their names in the
 // messages of their assertions. `p.params.EnableDataTracks = true`, set after the
 // participant is made upstream, is an option of `new_participant_for_test_with_opts`
 // (participant_internal_test.rs), which makes the participant of `newParticipantForTest`
-// here. The room of a test is that of room_test.rs. The last test is new.
+// here. The room of a test is that of room_test.rs. `TestDataTrackDemandResentOnResume`
+// calls `NotifySubscriptionNode` on the interface the data track manager gives, where the
+// original asserts the type behind it first. The last test is new; like upstream's, it
+// counts the responses without the demand updates, which are written asynchronously.
 
 use super::*;
+use crate::routing::FakeMessageSink;
 use crate::rtc::participant::participant_internal_test::{
     ParticipantOpts, fake_sink, new_participant_for_test_with_opts, signal_response,
 };
@@ -48,14 +52,15 @@ async fn test_unpublish_data_track_rejects_invalid_handle() {
                 .is_some(),
             "{name}"
         );
-        assert_eq!(1, sink.write_message_call_count(), "{name}");
+        assert_eq!(1, signal_responses_except_demand(&sink).len(), "{name}");
 
         p.handle_unpublish_data_track_request(&livekit::UnpublishDataTrackRequest {
             pub_handle: handle,
         });
 
-        assert_eq!(2, sink.write_message_call_count(), "{name}");
-        let response = match signal_response(sink.write_message_args_for_call(1)).message {
+        let responses = signal_responses_except_demand(&sink);
+        assert_eq!(2, responses.len(), "{name}");
+        let response = match responses[1].message.clone() {
             Some(livekit::signal_response::Message::RequestResponse(rr)) => Some(rr),
             _ => None,
         };
@@ -125,10 +130,11 @@ async fn test_data_track_valid_handles() {
                 .is_some(),
             "{handle}"
         );
-        assert_eq!(1, sink.write_message_call_count(), "{handle}");
+        let responses = signal_responses_except_demand(&sink);
+        assert_eq!(1, responses.len(), "{handle}");
         assert!(
             matches!(
-                signal_response(sink.write_message_args_for_call(0)).message,
+                responses[0].message,
                 Some(livekit::signal_response::Message::PublishDataTrackResponse(
                     _
                 ))
@@ -146,10 +152,11 @@ async fn test_data_track_valid_handles() {
                 .is_empty(),
             "{handle}"
         );
-        assert_eq!(2, sink.write_message_call_count(), "{handle}");
+        let responses = signal_responses_except_demand(&sink);
+        assert_eq!(2, responses.len(), "{handle}");
         assert!(
             matches!(
-                signal_response(sink.write_message_args_for_call(1)).message,
+                responses[1].message,
                 Some(livekit::signal_response::Message::UnpublishDataTrackResponse(_))
             ),
             "{handle}"
@@ -239,6 +246,77 @@ async fn test_data_track_removed_from_room_when_publisher_closes() {
     }
 }
 
+// signalResponsesExceptDemand returns the signal responses written to sink, without the
+// data track demand updates, which are written asynchronously.
+fn signal_responses_except_demand(sink: &FakeMessageSink) -> Vec<livekit::SignalResponse> {
+    let mut responses = Vec::new();
+    for i in 0..sink.write_message_call_count() {
+        let res = signal_response(sink.write_message_args_for_call(i));
+        if !matches!(
+            res.message,
+            Some(livekit::signal_response::Message::DataTrackDemandUpdate(_))
+        ) {
+            responses.push(res);
+        }
+    }
+    responses
+}
+
+fn data_track_demand_updates(sink: &FakeMessageSink) -> Vec<livekit::DataTrackDemandUpdate> {
+    let mut updates = Vec::new();
+    for i in 0..sink.write_message_call_count() {
+        if let Some(livekit::signal_response::Message::DataTrackDemandUpdate(update)) =
+            signal_response(sink.write_message_args_for_call(i)).message
+        {
+            updates.push(update);
+        }
+    }
+    updates
+}
+
+// A demand update written while a resumed signal connection waits for its handshake is
+// dropped, so the connection repeats the demand once it opens.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_data_track_demand_resent_on_resume() {
+    let p = new_data_track_participant_for_test("test");
+    let sink = fake_sink(&p);
+
+    p.handle_publish_data_track_request(&livekit::PublishDataTrackRequest {
+        pub_handle: 1,
+        name: "test-track".to_string(),
+        ..Default::default()
+    });
+    eventually_async(
+        || data_track_demand_updates(&sink).len() == 1,
+        std::time::Duration::from_secs(1),
+        std::time::Duration::from_millis(10),
+    )
+    .await;
+    assert!(!data_track_demand_updates(&sink)[0].has_subscribers);
+
+    let resumed = Arc::new(FakeMessageSink::default());
+    p.swap_response_sink(Some(resumed.clone()), types::SignallingCloseReason::Resume);
+    assert!(p.signaller.handshake_pending());
+
+    // `.(*DataTrack)`: see the header
+    let dt = p.up_data_track_manager.get_published_data_track(1).unwrap();
+    dt.notify_subscription_node(&"nodeB".into(), true);
+    // dropped: the resumed connection has not opened
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(data_track_demand_updates(&resumed).is_empty());
+
+    p.signaller.open_handshake();
+    eventually_async(
+        || {
+            let updates = data_track_demand_updates(&resumed);
+            updates.len() == 1 && updates[0].pub_handle == 1 && updates[0].has_subscribers
+        },
+        std::time::Duration::from_secs(1),
+        std::time::Duration::from_millis(10),
+    )
+    .await;
+}
+
 // New for musivum: upstream bounds a data track's description since 042900449
 // (livekit/livekit#5335) without a test of it.
 #[tokio::test(flavor = "multi_thread")]
@@ -287,7 +365,7 @@ async fn test_publish_data_track_description_limits() {
             ..req
         });
 
-        assert_eq!(1, sink.write_message_call_count(), "{name}");
+        assert_eq!(1, signal_responses_except_demand(&sink).len(), "{name}");
         assert_eq!(
             accepted,
             p.up_data_track_manager
