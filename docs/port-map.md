@@ -258,6 +258,7 @@ the code is written against the Rust library. X = left out.
 | `signalling/` | 1076 / 157 | L | Builds and reads signal messages, with sequence numbers for resuming. The asynchronous signaller's message sink becomes the WebSocket of the one node. |
 | `types/interfaces.go` | 1058 | L | The interfaces everything above meets through. |
 | `types/protocol_version.go`, `types/trafficstats.go` | 270 | L | |
+| `types/statsreportergroup.go` | 94 / 61 | L | Added in v1.14.1 (livekit/livekit#5347): one ticker that drives the periodic reports of a participant's data track stats. |
 | `types/ice.go` | 414 | W | Records and filters ICE candidates for logging and the fallback decision; on pion's candidate type. |
 | `clientinfo.go`, `utils.go`, `errors.go`, `user_packet_deduper.go`, `subscribepacer.go`, `signalanddatastats.go`, `medialossproxy.go` | 986 / 223 | L | Small things. |
 | `migrationdatacache.go` | 69 / 57 | X | Only for moving a participant between nodes. |

@@ -16,7 +16,7 @@ calls; its [calls page](https://asaroton.org/calls/) says how, and what was test
 
 ## Where it stands
 
-Musivum ports LiveKit's server at v1.14.0 file by file, with LiveKit's own tests ported
+Musivum ports LiveKit's server at v1.14.1 file by file, with LiveKit's own tests ported
 alongside the code. The upstream revision is recorded in [upstream.toml](upstream.toml).
 
 - A scripted call of two participants with LiveKit's JavaScript SDK in headless Chrome

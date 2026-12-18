@@ -236,6 +236,11 @@ close to their originals so that each release can be followed as a diff. Per rel
    selection (`videolayerselector/`), the degraded-network and load comparisons (`tests/netem`,
    `tests/load`, three runs per scenario and server, as above).
 
+Of v1.14.1 (moved to on 2026-12-18), all is taken but the thread session channel of agent
+dispatches (#5358; Musivum has no agents) and the parts of `test/client` and
+`test/singlenode_test.go`. Dynacast for data tracks (#4656) is on with dynacast: a publisher
+of a data track is told whether anybody subscribes.
+
 Of v1.14.0, what is not taken is said in the headers of the files it falls in. In short:
 `EnableDTLSPQC` (#5310) and `DisableNominationFollower`, which `rtc` cannot honour;
 `RecordSessionJoinLatency`; and, as before, agents, SIP, egress, ingress, WHIP, WebTransport
