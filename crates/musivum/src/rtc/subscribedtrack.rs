@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscribedtrack.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/subscribedtrack.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewSubscribedTrack` is `SubscribedTrack::new` and gives an `Arc`; the track keeps a
@@ -101,6 +101,9 @@ pub struct SubscribedTrack {
     sender: RwLock<Option<Arc<dyn webrtc::RtpSender>>>,
     needs_negotiation: atomic::Bool,
 
+    // state of a reused transceiver, held until the down track binds and is seeded with it
+    pub(super) pending_seed: atomic::Pointer<sfu::DownTrackState>,
+
     version_generator: Arc<dyn utils::TimedVersionGenerator>,
     // what `settingsLock sync.Mutex` guards upstream
     settings_lock: Mutex<SubscribedTrackSettings>,
@@ -160,6 +163,7 @@ impl SubscribedTrack {
             down_track: OnceLock::new(),
             sender: RwLock::new(None),
             needs_negotiation: atomic::Bool::default(),
+            pending_seed: atomic::Pointer::default(),
             version_generator: utils::new_default_timed_version_generator(),
             settings_lock: Mutex::new(SubscribedTrackSettings::default()),
             bind_lock: Mutex::new(SubscribedTrackBind::default()),
@@ -641,9 +645,14 @@ impl SubscribedTrack {
         if is_expected_to_resume {
             let dt = self.dt();
             if let Some(tr) = dt.get_transceiver() {
+                let mut state = dt.get_state();
+                if let Some(pending) = self.pending_seed.load() {
+                    // closed before bind, pass on the state it took over
+                    state = (*pending).clone();
+                }
                 self.params
                     .subscriber
-                    .cache_down_track(&self.id(), tr, dt.get_state());
+                    .cache_down_track(&self.id(), tr, state);
             }
         }
 
