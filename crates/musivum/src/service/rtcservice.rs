@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/rtcservice.go at v1.14.0.
+// Ported from LiveKit, pkg/service/rtcservice.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for any HTTP server (see `service/mod.rs`).
 // - The handlers are functions over the `http` crate's `request::Parts`, which carry the
@@ -442,7 +442,11 @@ impl RtcService {
             self.validate_internal(&log.logger(), r, needs_join_request, false);
         log.update(|f| f.room_name = room_name.clone());
         if let Err(err) = err {
-            prometheus::increment_participant_join_validation_fail(1);
+            if code >= StatusCode::INTERNAL_SERVER_ERROR {
+                prometheus::increment_participant_join_validation_server_fail(1);
+            } else {
+                prometheus::increment_participant_join_validation_fail(1);
+            }
             log.resolve_logger(true);
             return Err(error_response(handle_error(
                 r,

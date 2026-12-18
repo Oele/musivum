@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/telemetry/prometheus/packets.go at v1.14.0.
+// Ported from LiveKit, pkg/telemetry/prometheus/packets.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Only the functions that ported code calls are here,
 // more are added as they are needed. The collectors are Musivum's own (see the module's
@@ -496,6 +496,14 @@ pub fn increment_participant_join_validation_fail(validation_fail: u32) {
         PROM_PARTICIPANT_JOIN
             .with_label_values(["signal_validation_failed", "", ""])
             .add(u64::from(validation_fail));
+    }
+}
+
+pub fn increment_participant_join_validation_server_fail(validation_server_fail: u32) {
+    if validation_server_fail > 0 {
+        PROM_PARTICIPANT_JOIN
+            .with_label_values(["signal_validation_server_failed", "", ""])
+            .add(u64::from(validation_server_fail));
     }
 }
 
