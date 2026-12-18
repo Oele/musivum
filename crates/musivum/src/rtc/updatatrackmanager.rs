@@ -1,10 +1,12 @@
-// Ported from LiveKit, pkg/rtc/updatatrackmanager.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/updatatrackmanager.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the fields `lock` guards are in the lock; the
 // participant of the params is a `Weak` (see below), and a manager whose participant is
-// gone tells no listener; `to_proto` returns the infos by value.
+// gone tells no listener; `to_proto` returns the infos by value. The demand notify queue,
+// which the manager hands to the data tracks, is an `Arc`.
 // Who holds whom: the manager holds the data tracks strongly until they are removed or it
-// is closed. It belongs to its participant, which it holds weakly.
+// is closed. It belongs to its participant, which it holds weakly. The data tracks it is
+// handed to hold the demand notify queue too.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -16,6 +18,7 @@ use crate::protocol::datatrack;
 use crate::protocol::livekit;
 use crate::protocol::logger::Logger;
 use crate::rtc::types;
+use crate::utils;
 
 pub struct UpDataTrackManagerParams {
     pub logger: Logger,
@@ -25,6 +28,8 @@ pub struct UpDataTrackManagerParams {
 
 pub struct UpDataTrackManager {
     params: UpDataTrackManagerParams,
+
+    demand_notify_queue: Arc<utils::OpsQueue>,
 
     // what `lock sync.RWMutex` guards upstream
     inner: RwLock<UpDataTrackManagerInner>,
@@ -38,9 +43,16 @@ struct UpDataTrackManagerInner {
 
 impl UpDataTrackManager {
     pub fn new(params: UpDataTrackManagerParams) -> Self {
+        let demand_notify_queue = Arc::new(utils::OpsQueue::new(utils::OpsQueueParams {
+            name: "data-track-demand-notify".to_string(),
+            min_size: 4,
+            flush_on_stop: true,
+            logger: params.logger.clone(),
+        }));
         Self {
             params,
             inner: RwLock::new(UpDataTrackManagerInner::default()),
+            demand_notify_queue,
         }
     }
 
@@ -65,6 +77,7 @@ impl UpDataTrackManager {
                     .on_data_track_unpublished(participant.clone(), t.clone());
             }
         }
+        self.demand_notify_queue.stop();
     }
 
     pub fn add_published_data_track(
@@ -182,6 +195,20 @@ impl UpDataTrackManager {
         }
 
         data_track_infos
+    }
+
+    // DemandNotifyQueue is shared by the published data tracks to notify demand changes.
+    // It starts on first use.
+    pub fn demand_notify_queue(&self) -> Arc<utils::OpsQueue> {
+        self.demand_notify_queue.start();
+        self.demand_notify_queue.clone()
+    }
+
+    // ResendDataTrackDemand repeats each published data track's last reported demand.
+    pub fn resend_data_track_demand(&self) {
+        for dt in self.get_published_data_tracks() {
+            dt.resend_demand();
+        }
     }
 }
 

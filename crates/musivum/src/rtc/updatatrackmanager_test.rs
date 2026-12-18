@@ -1,18 +1,25 @@
-// Ported from LiveKit, pkg/rtc/updatatrackmanager_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/updatatrackmanager_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks. The manager holds its
-// participant weakly, as the participant gives it: the test holds it. The tests after
+// participant weakly, as the participant gives it: the test holds it. `TestUpDataTrackManagerDemand`
+// makes real data tracks, with the data track of `rtc`, and waits with the thread. The tests after
 // upstream's are new for Musivum. What they expect is the original's: it is what a Go test
 // laid over `pkg/rtc` at v1.13.11 printed for the same calls, but for what closing tells the
 // listener (livekit/livekit#5246) and for the tracks adding refuses (livekit/livekit#5335),
 // which are v1.14.0's.
 
 use std::sync::Arc;
+use std::time::Duration as StdDuration;
+
+use parking_lot::Mutex;
 
 use super::*;
+use crate::go::time::Duration;
 use crate::protocol::livekit::request_response::Reason;
 use crate::protocol::logger;
 use crate::rtc::types::{FakeDataTrack, FakeParticipant, FakeParticipantListener};
+use crate::rtc::{DataTrack, DataTrackParams};
+use crate::testutils::eventually;
 
 fn new_up_data_track_manager_for_test() -> (
     UpDataTrackManager,
@@ -119,6 +126,72 @@ fn test_up_data_track_manager_close() {
 
         assert_eq!(0, listener.on_data_track_unpublished_call_count());
     }
+}
+
+#[test]
+fn test_up_data_track_manager_demand() {
+    let (u, _participant, _listener) = new_up_data_track_manager_for_test();
+
+    let reported: Arc<Mutex<Vec<String>>> = Arc::default();
+    let new_track = |handle: u16| {
+        let name = handle.to_string();
+        DataTrack::new(
+            DataTrackParams {
+                logger: logger::get_logger(),
+                participant_id: Box::new(|| "pubID".into()),
+                participant_identity: "pub".into(),
+                bytes_track_stats: None,
+                on_demand_changed: Some(Box::new({
+                    let name = name.clone();
+                    let reported = reported.clone();
+                    move |has_subscribers: bool| {
+                        reported.lock().push(format!("{name}:{has_subscribers}"));
+                    }
+                })),
+                demand_notify_queue: Some(u.demand_notify_queue()),
+                dynacast_pause_delay: Duration::ZERO,
+            },
+            &livekit::DataTrackInfo {
+                pub_handle: handle as u32,
+                sid: format!("DTR_{name}"),
+                name,
+                ..Default::default()
+            },
+        )
+    };
+    let require_reported = |expected: &[&str]| {
+        eventually(
+            || *reported.lock() == expected,
+            StdDuration::from_secs(1),
+            StdDuration::from_millis(5),
+        );
+    };
+
+    let (dt1, dt2) = (new_track(1), new_track(2));
+    for dt in [&dt1, &dt2] {
+        assert_eq!(Reason::Ok, u.add_published_data_track(dt.clone()));
+    }
+
+    dt1.start_demand_updates();
+    dt1.notify_subscription_node(&"nodeB".into(), true);
+    dt2.start_demand_updates();
+    require_reported(&["1:false", "1:true", "2:false"]);
+
+    reported.lock().clear();
+    u.resend_data_track_demand();
+    // the order across tracks is not defined
+    eventually(
+        || {
+            let reported = reported.lock();
+            reported.len() == 2
+                && reported.iter().any(|r| r == "1:true")
+                && reported.iter().any(|r| r == "2:false")
+        },
+        StdDuration::from_secs(1),
+        StdDuration::from_millis(5),
+    );
+
+    u.close();
 }
 
 // ------------------------------------------------
