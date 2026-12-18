@@ -18,7 +18,10 @@ use crate::testutils::fakes::{self, NotRecorded};
 
 /// What the functions of `interfaces.go` give at v1.14.0, printed by a Go test that loops
 /// over every value and one past the last (at v1.13.11 it printed the same, but for the key
-/// `joinTimer`, which v1.14.0 adds):
+/// `joinTimer`, which v1.14.0 adds). The row `PCR 30`, of the close reason that v1.14.1 adds
+/// (`MIGRATION_SYNC_STATE_TIMEOUT`, livekit/livekit#5348), is written from the original's
+/// `String()` and `ToDisconnectReason()` at v1.14.1, not printed; v1.14.1 changes nothing
+/// else of what the table holds:
 ///
 /// - `PCR`: a `ParticipantCloseReason`, its `String()`, and its `ToDisconnectReason()` as a
 ///   number and as text;
@@ -29,7 +32,7 @@ use crate::testutils::fakes::{self, NotRecorded};
 /// - `MS`: a `MigrateState` and its `String()`; `OME`: an `OperationMonitorEvent` and its
 ///   `String()`; `KEY`: the three keys of `AddOnClose`.
 ///
-/// The rows one past the last value (`PCR 30`, `SCR 11`, `RCR 6`, `MS 3`, `OME 5`) are
+/// The rows one past the last value (`PCR 31`, `SCR 11`, `RCR 6`, `MS 3`, `OME 5`) are
 /// left out: an enum cannot hold such a number.
 const GO_TABLE: &str = "\
 PCR 0 NONE 0 UNKNOWN_REASON
@@ -62,6 +65,7 @@ PCR 26 USER_REJECTED 12 USER_REJECTED
 PCR 27 MOVE_FAILED 6 STATE_MISMATCH
 PCR 28 AGENT_ERROR 16 AGENT_ERROR
 PCR 29 SIP_TRUNK_FAILURE 13 SIP_TRUNK_FAILURE
+PCR 30 MIGRATION_SYNC_STATE_TIMEOUT 6 STATE_MISMATCH
 DR 0 UNKNOWN_REASON false
 DR 1 CLIENT_INITIATED true
 DR 2 DUPLICATE_IDENTITY true
@@ -108,7 +112,7 @@ KEY normal whip joinTimer
 ";
 
 // In the order of the original's `iota`.
-const PARTICIPANT_CLOSE_REASONS: [ParticipantCloseReason; 30] = [
+const PARTICIPANT_CLOSE_REASONS: [ParticipantCloseReason; 31] = [
     ParticipantCloseReason::None,
     ParticipantCloseReason::ClientRequestLeave,
     ParticipantCloseReason::RoomManagerStop,
@@ -139,6 +143,7 @@ const PARTICIPANT_CLOSE_REASONS: [ParticipantCloseReason; 30] = [
     ParticipantCloseReason::MoveFailed,
     ParticipantCloseReason::AgentError,
     ParticipantCloseReason::SipTrunkFailure,
+    ParticipantCloseReason::MigrationSyncStateTimeout,
 ];
 
 const SIGNALLING_CLOSE_REASONS: [SignallingCloseReason; 11] = [
@@ -245,7 +250,7 @@ fn the_functions_of_the_file_give_what_the_original_gives() {
         }
     }
     // every value of every enumeration was looked at
-    assert_eq!([30, 17, 11, 6, 3, 5, 1], rows);
+    assert_eq!([31, 17, 11, 6, 3, 5, 1], rows);
 
     // the zero values are the original's
     assert_eq!(ParticipantCloseReason::None, Default::default());

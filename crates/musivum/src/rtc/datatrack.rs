@@ -15,8 +15,8 @@
 // `Error::ReceiverClosed`, and the error `add_subscriber` makes when the subscriber has no
 // handle left is `Error::DataTrackSubscriberHandlesExhausted`. The `BytesTrackStats` of the
 // params, a pointer that may be nil, is an `Option`; the one `add_subscriber` makes for a
-// down track is made without the track's name and the subscriber's `Kind()`, `KindDetails()`
-// and reporter, and `handle_packet` counts no frames (`AddFrame`): those are for LiveKit's
+// down track, in the subscriber's stats reporter group, is made without the track's name and
+// the subscriber's `Kind()`, `KindDetails()` and reporter, and `handle_packet` counts no frames (`AddFrame`): those are for LiveKit's
 // observability (see signalanddatastats.rs). The stats are made with a function that asks
 // the subscriber for its telemetry listener through a `Weak` (the stats would otherwise hold
 // the subscriber, which holds its down tracks); once the subscriber is gone it gives a
@@ -204,7 +204,7 @@ impl DataTrack {
                     }
                 }
             },
-            None,
+            sub.get_stats_reporter_group(),
         );
         let data_down_track = match DataDownTrack::new(DataDownTrackParams {
             logger: sub.get_logger().with_values(&[("trackID", &self.id())]),

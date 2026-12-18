@@ -7111,6 +7111,11 @@ impl types::LocalParticipant for ParticipantImpl {
         ParticipantImpl::get_trailer(self)
     }
 
+    fn get_stats_reporter_group(&self) -> Option<Arc<types::StatsReporterGroup>> {
+        // no group yet: the participant makes one when participant.rs is at v1.14.1
+        None
+    }
+
     fn get_adaptive_stream(&self) -> bool {
         ParticipantImpl::get_adaptive_stream(self)
     }

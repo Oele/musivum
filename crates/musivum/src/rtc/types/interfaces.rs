@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/types/interfaces.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/types/interfaces.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The eighteen interfaces are traits, each with a fake
 // for tests (also `ChangeNotifier` and `OperationMonitor`, which upstream has no fake of) but
@@ -11,7 +11,8 @@
 //   package, a `*sfu.DownTrack`, pion's sender and transceiver) is an `Arc<dyn Trait>`
 //   (`Arc<sfu::DownTrack>`), by value both ways. It is in an `Option` where an
 //   implementation returns nil, or a caller upstream passes nil or checks for it
-//   (`get_published_track`, `SubscribedTrack::media_track`, `swap_response_sink`). The two
+//   (`get_published_track`, `SubscribedTrack::media_track`, `swap_response_sink`, and
+//   `get_stats_reporter_group`, whose nil group is valid upstream). The two
 //   `add_subscriber` return `Ok(None)` for the original's "no track and no error", which
 //   the subscription manager asks for.
 // - A message of the protocol is borrowed when taken (`&livekit::X`; `Option<&livekit::X>`
@@ -96,7 +97,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::{IceConnectionInfo, ProtocolVersion};
+use super::{IceConnectionInfo, ProtocolVersion, StatsReporterGroup};
 use crate::go::time::{Duration, Time};
 use crate::protocol::auth;
 use crate::protocol::codecs::mime::MimeType;
@@ -195,6 +196,7 @@ pub enum ParticipantCloseReason {
     MoveFailed,
     AgentError,
     SipTrunkFailure,
+    MigrationSyncStateTimeout,
 }
 
 impl fmt::Display for ParticipantCloseReason {
@@ -232,6 +234,7 @@ impl fmt::Display for ParticipantCloseReason {
             ParticipantCloseReason::MoveFailed => "MOVE_FAILED",
             ParticipantCloseReason::AgentError => "AGENT_ERROR",
             ParticipantCloseReason::SipTrunkFailure => "SIP_TRUNK_FAILURE",
+            ParticipantCloseReason::MigrationSyncStateTimeout => "MIGRATION_SYNC_STATE_TIMEOUT",
         })
     }
 }
@@ -275,7 +278,10 @@ impl ParticipantCloseReason {
             | ParticipantCloseReason::SubscriptionError
             | ParticipantCloseReason::DataChannelError
             | ParticipantCloseReason::MigrateCodecMismatch
-            | ParticipantCloseReason::MoveFailed => livekit::DisconnectReason::StateMismatch,
+            | ParticipantCloseReason::MoveFailed
+            | ParticipantCloseReason::MigrationSyncStateTimeout => {
+                livekit::DisconnectReason::StateMismatch
+            }
             ParticipantCloseReason::SignalSourceClose => livekit::DisconnectReason::SignalClose,
             ParticipantCloseReason::RoomClosed => livekit::DisconnectReason::RoomClosed,
             ParticipantCloseReason::UserUnavailable => livekit::DisconnectReason::UserUnavailable,
@@ -591,6 +597,7 @@ pub trait LocalParticipant: Participant {
     // Not here: GetReporter() roomobs.ParticipantSessionReporter, of LiveKit's
     // observability, which is not ported.
     // Not here: GetReporterResolver() roomobs.ParticipantReporterResolver, the same.
+    fn get_stats_reporter_group(&self) -> Option<Arc<StatsReporterGroup>>;
     fn get_adaptive_stream(&self) -> bool;
     fn get_enable_start_at_desired_quality(&self) -> bool;
     fn protocol_version(&self) -> ProtocolVersion;
