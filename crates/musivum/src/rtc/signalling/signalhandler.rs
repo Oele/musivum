@@ -224,7 +224,7 @@ mod tests {
         .into()
     }
 
-    // New for musivum: the original has no test of the handler.
+    // New for Musivum: the original has no test of the handler.
     #[test]
     fn a_request_is_handed_to_the_participant() {
         let participant = Arc::new(FakeLocalParticipant::default());

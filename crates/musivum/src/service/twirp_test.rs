@@ -43,7 +43,7 @@ fn test_convert_err_to_twirp() {
 }
 
 // ------------------------------------------------
-// New for musivum: the room service through its Twirp server, against what the original
+// New for Musivum: the room service through its Twirp server, against what the original
 // answers. `testdata/twirp_roomservice_test.go`, run at the pin over LiveKit's `pkg/service`
 // (how is written at its top), wrote `testdata/twirp_roomservice_of_the_go_original.json`:
 // the requests and the original's answers. The fakes here answer as those of the Go test do,
@@ -385,7 +385,7 @@ fn the_room_service_answers_as_the_go_original() {
     }
 }
 
-// New for musivum: the hooks of server.go log each call and count it by its status.
+// New for Musivum: the hooks of server.go log each call and count it by its status.
 #[test]
 fn a_call_is_logged_and_counted() {
     let server = new_musivum_room_service_server();
@@ -426,7 +426,7 @@ fn a_call_is_logged_and_counted() {
     }
 }
 
-// New for musivum: the path prefix of the server, and a panic of the service answered with
+// New for Musivum: the path prefix of the server, and a panic of the service answered with
 // Twirp's internal error.
 #[test]
 fn the_path_prefix_and_a_panic() {

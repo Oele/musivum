@@ -234,7 +234,7 @@ mod tests {
         Some((l, w, at))
     }
 
-    // New for musivum: the original has no tests. The bucket lets the bytes of an interval
+    // New for Musivum: the original has no tests. The bucket lets the bytes of an interval
     // through and the packet that takes it below zero, which the next interval pays for:
     // with 1000 bytes per interval and packets of 500 bytes that is three packets in the
     // first interval and two in each one after it. After intervals with nothing to send it
@@ -293,7 +293,7 @@ mod tests {
         l.stop();
     }
 
-    // New for musivum: `stop` ends the worker at its next interval, and nothing is sent
+    // New for Musivum: `stop` ends the worker at its next interval, and nothing is sent
     // after that.
     #[tokio::test(flavor = "multi_thread")]
     async fn stop_ends_the_worker() {

@@ -805,7 +805,7 @@ mod tests {
         assert_eq!("0", subscribe_count_label(-1));
     }
 
-    // New for musivum: the counters of participants, tracks and subscriptions.
+    // New for Musivum: the counters of participants, tracks and subscriptions.
     #[test]
     fn participants_tracks_and_subscriptions_count_under_their_labels() {
         let gauge =

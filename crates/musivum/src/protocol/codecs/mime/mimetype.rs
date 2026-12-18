@@ -350,7 +350,7 @@ mod tests {
         MimeTypeCodec::FlexFec03,
     ];
 
-    // New for musivum: the original has no tests. The texts are the original's, with the
+    // New for Musivum: the original has no tests. The texts are the original's, with the
     // constants of pion written out.
     #[test]
     fn mime_types_have_the_texts_of_the_original() {

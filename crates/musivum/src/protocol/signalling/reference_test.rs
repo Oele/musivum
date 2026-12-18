@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the original, line for line. The original has no
+//! New for Musivum: the port held against the original, line for line. The original has no
 //! tests.
 //!
 //! `testdata/reference_output.txt` is what the helpers of utils.go give at the pin: for the

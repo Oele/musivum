@@ -1,4 +1,4 @@
-// New for musivum: upstream has no test of its Prometheus listener. What the configuration
+// New for Musivum: upstream has no test of its Prometheus listener. What the configuration
 // makes of it, and the endpoint over a listener on the loopback interface, on a port of the
 // system's choosing, with and without basic authentication.
 

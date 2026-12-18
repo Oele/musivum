@@ -64,7 +64,7 @@ async fn test_rtc_validate_does_not_parse_multipart_bodies() {
     assert_eq!(StatusCode::BAD_REQUEST, code);
 }
 
-// New for musivum: a join request over its decode budget (more fields than a field per 8
+// New for Musivum: a join request over its decode budget (more fields than a field per 8
 // bytes of the header limit) is refused as one that does not decode (upstream's after
 // v1.13.11, 042900449, livekit/livekit#5335). It is compressed: a URL holds too few fields.
 #[tokio::test(flavor = "multi_thread")]
@@ -485,7 +485,7 @@ fn mask_join_request_time(grants_json: &str) -> String {
     format!("{}MASKED{}", &grants_json[..start], &grants_json[end..])
 }
 
-// New for musivum: a connect, in the `/rtc/v1` form with a join request (compressed or not)
+// New for Musivum: a connect, in the `/rtc/v1` form with a join request (compressed or not)
 // and in the `/rtc` form with the query, reaches the signal server with the `StartSession`
 // the original builds for the same request.
 #[tokio::test(flavor = "multi_thread")]
@@ -638,7 +638,7 @@ async fn connect(svc: &RtcService, path: &str) -> (Client, tokio::task::JoinHand
     (client, tokio::spawn(upgrade.run(socket)))
 }
 
-// New for musivum: a session over the socket. The first response comes in protobuf; a
+// New for Musivum: a session over the socket. The first response comes in protobuf; a
 // response written to the sink arrives on the socket in the client's framing (protobuf until
 // the client writes JSON, JSON after that, as the original answered its JSON ping); a request
 // from the socket arrives at the source; a ping is answered on the socket and passed on too.
@@ -730,7 +730,7 @@ async fn a_session_carries_responses_and_requests_and_ends_when_the_client_close
     assert_eq!(0, svc.connections.mu.lock().len());
 }
 
-// New for musivum: when the participant closes its side, the socket is closed with a normal
+// New for Musivum: when the participant closes its side, the socket is closed with a normal
 // closure and the session ends; what the participant wrote before is still delivered.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_ends_when_the_participant_closes() {
@@ -766,7 +766,7 @@ async fn a_session_ends_when_the_participant_closes() {
     assert_eq!(0, svc.connections.mu.lock().len());
 }
 
-// New for musivum: a reconnect (`reconnect=1` with the participant's `sid`) starts a
+// New for Musivum: a reconnect (`reconnect=1` with the participant's `sid`) starts a
 // session for that participant; its first response, a reconnect response, is the first
 // thing on the socket, and the session carries requests as any other.
 #[tokio::test(flavor = "multi_thread")]
@@ -806,7 +806,7 @@ async fn a_reconnect_starts_a_session_for_the_participant() {
     assert_eq!(None, read(&session.source).await);
 }
 
-// New for musivum: `/rtc/validate` and `/rtc/v1/validate` behind the middleware, with the
+// New for Musivum: `/rtc/validate` and `/rtc/v1/validate` behind the middleware, with the
 // statuses and texts the original answered for a valid token, none, an invalid one, a room
 // that cannot be joined (it does not exist and is not created), attributes that cannot be
 // decoded, metadata the token may not set, and join requests missing or broken.
@@ -954,7 +954,7 @@ async fn validate_answers_as_the_original() {
     }
 }
 
-// New for musivum: what `/rtc` and `/rtc/v1` answer instead of upgrading, as the original
+// New for Musivum: what `/rtc` and `/rtc/v1` answer instead of upgrading, as the original
 // did: a request that is not an upgrade; a refused validation; a session that cannot be
 // started (the signal server fails it at every attempt); and, once the session has started,
 // what gorilla refuses an upgrade for, with its answer and the text of `HandleError` after it.

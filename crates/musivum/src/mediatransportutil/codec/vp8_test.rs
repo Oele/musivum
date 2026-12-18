@@ -1,4 +1,4 @@
-//! New for musivum: the original tests a few fields of what `VP8.Unmarshal` reads
+//! New for Musivum: the original tests a few fields of what `VP8.Unmarshal` reads
 //! (helpers_test.go) and nothing of `Marshal`, `MarshalTo` and `ExtractVP8VideoSize`. Every
 //! case here was given to the original, at the version the header of vp8.rs names, and what
 //! it answered is what is expected.

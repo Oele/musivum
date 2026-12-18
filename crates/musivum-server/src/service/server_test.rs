@@ -1,4 +1,4 @@
-// New for musivum: upstream has no test of server.go. The server on the loopback interface,
+// New for Musivum: upstream has no test of server.go. The server on the loopback interface,
 // on a port of the system's choosing, with a WebRTC node of its own there too. Ported from
 // LiveKit at v1.14.0 (Copyright 2026 LiveKit, Inc., Apache License 2.0): the "api" case of
 // `TestAuthChainsTokenRevocation` of pkg/service/tokenrevocation_test.go, at the end (see
@@ -316,7 +316,7 @@ async fn the_room_api_is_routed_to_the_room_manager() {
     started.await.unwrap().unwrap();
 }
 
-// New for musivum: the server as `main` makes it, its state made on a thread that is on no
+// New for Musivum: the server as `main` makes it, its state made on a thread that is on no
 // runtime, sends the webhook of a room made through the room API (found by asaroton's lab:
 // the webhook senders ran on a runtime without the network, and none ever left).
 #[test]

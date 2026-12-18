@@ -16,7 +16,7 @@ mod tests {
     use super::*;
     use crate::go::atomic;
 
-    // New for musivum: upstream has no test for this package.
+    // New for Musivum: upstream has no test for this package.
     #[test]
     fn a_value_becomes_a_pointer_that_can_be_stored() {
         let p: atomic::Pointer<u32> = atomic::Pointer::default();

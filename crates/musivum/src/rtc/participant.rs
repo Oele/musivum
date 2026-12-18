@@ -6458,7 +6458,7 @@ impl ParticipantImpl {
         self.params.enable_warp
     }
 
-    // ---- New for musivum: what the port needs that the original has from Go itself
+    // ---- New for Musivum: what the port needs that the original has from Go itself
 
     // `p.ID`, as a function value of the params of a track: the participant's ID while it is
     // there, the one it had when the function was made after.

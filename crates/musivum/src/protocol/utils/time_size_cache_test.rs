@@ -94,7 +94,7 @@ fn test_time_size_cache() {
     assert_eq!(0, items_size(&cache));
 }
 
-// New for musivum: what the original's test leaves open (values run at the pin): items that
+// New for Musivum: what the original's test leaves open (values run at the pin): items that
 // fill the cache to exactly its maximum stay, the time to live of a cache that names none is
 // three seconds, and without a maximum nothing is evicted for its size.
 #[test]

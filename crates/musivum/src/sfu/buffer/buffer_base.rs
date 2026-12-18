@@ -145,7 +145,7 @@ pub trait BufferProvider: Send + Sync {
     // restarted (`Ok(None)`: nil and no error upstream) or the buffer is closed
     // (`Error::Eof`). Not for a task: see `read_extended_async`.
     fn read_extended(&self, buf: &mut [u8]) -> Result<Option<ExtPacket>, Error>;
-    // New for musivum: `read_extended` for a task, which waits without blocking the thread
+    // New for Musivum: `read_extended` for a task, which waits without blocking the thread
     // it runs on.
     fn read_extended_async<'a>(&'a self, buf: &'a mut [u8]) -> ReadExtendedFuture<'a>;
     fn get_packet(&self, buf: &mut [u8], esn: u64) -> Result<usize, Error>;
@@ -971,7 +971,7 @@ impl Buffer {
         }
     }
 
-    // New for musivum: `read_extended` for a task. See the header.
+    // New for Musivum: `read_extended` for a task. See the header.
     pub async fn read_extended_async(&self, buf: &mut [u8]) -> Result<Option<ExtPacket>, Error> {
         loop {
             let seen = {

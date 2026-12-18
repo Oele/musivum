@@ -524,7 +524,7 @@ mod tests {
         }
     }
 
-    // New for musivum: the original tests this file only through the packet tracker's test,
+    // New for Musivum: the original tests this file only through the packet tracker's test,
     // which leaves out the bitrates and the worker. What is expected in these tests is what
     // the original does at the same steps (taken from running it).
     #[test]

@@ -143,7 +143,7 @@ mod tests {
     const WAIT_FOR: std::time::Duration = std::time::Duration::from_secs(5);
     const TICK: std::time::Duration = std::time::Duration::from_millis(1);
 
-    // New for musivum: the original has no tests. What is enqueued goes out from the worker
+    // New for Musivum: the original has no tests. What is enqueued goes out from the worker
     // in the order it came, and `stop` ends the worker: nothing is sent after it.
     #[tokio::test(flavor = "multi_thread")]
     async fn packets_go_out_in_the_order_they_came_and_stop_ends_the_worker() {

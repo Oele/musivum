@@ -89,7 +89,7 @@ fn test_decompress_gzip() {
     }
 }
 
-// New for musivum: an empty input is no gzip data either, as Go's reader says (EOF).
+// New for Musivum: an empty input is no gzip data either, as Go's reader says (EOF).
 #[test]
 fn test_decompress_gzip_empty() {
     let err = decompress_gzip(b"").unwrap_err();
@@ -108,7 +108,7 @@ fn request(uri: &str, headers: &[(&str, &str)]) -> Parts {
     r
 }
 
-// New for musivum: ValidateConnectRequest's refusals, with the statuses and texts of a run of
+// New for Musivum: ValidateConnectRequest's refusals, with the statuses and texts of a run of
 // the original (no room is created automatically; at most 8 bytes of room name and 6 of
 // identity).
 #[test]
@@ -430,7 +430,7 @@ fn test_validate_connect_request_refusals() {
     assert_eq!(400, code);
 }
 
-// New for musivum: the query a JavaScript SDK sends on /rtc (names from rtcservice.go and
+// New for Musivum: the query a JavaScript SDK sends on /rtc (names from rtcservice.go and
 // ParseClientInfo), and what the original made of it; the JSON is the original's.
 #[test]
 fn test_parse_client_info() {
@@ -479,7 +479,7 @@ fn test_parse_client_info() {
     assert_eq!(want, serde_json::to_value(&ci).unwrap());
 }
 
-// New for musivum: the join request of a current JavaScript SDK (on /rtc/v1) carries this
+// New for Musivum: the join request of a current JavaScript SDK (on /rtc/v1) carries this
 // client info, without browser and system; the original filled them in from the user agent
 // of a headless Chrome as below.
 #[test]
@@ -507,7 +507,7 @@ fn test_augment_client_info() {
     assert_eq!(want, serde_json::to_value(&ci).unwrap());
 }
 
-// New for musivum: the quirks of the original's domain expression, the client's address, and
+// New for Musivum: the quirks of the original's domain expression, the client's address, and
 // Go's reading of a query.
 #[test]
 fn test_domain_ip_and_query() {
@@ -566,7 +566,7 @@ fn test_user_agent_input_is_bounded() {
     assert_eq!(want, got);
 }
 
-// New for musivum: the test above passes without the bound too (neither user agent names a
+// New for Musivum: the test above passes without the bound too (neither user agent names a
 // browser). A browser named only after the 1024th byte is not read.
 #[test]
 fn a_user_agent_is_read_up_to_its_1024th_byte() {
@@ -937,7 +937,7 @@ fn test_connect_limits() {
     assert_eq!(StatusCode::OK, code);
 }
 
-// New for musivum: the errors of CheckConnectLimits keep the limit in their text, and the
+// New for Musivum: the errors of CheckConnectLimits keep the limit in their text, and the
 // warn-only switch lets a token's room configuration over its limits through.
 #[test]
 fn check_connect_limits_errors_and_warn_only() {
@@ -976,7 +976,7 @@ fn check_connect_limits_errors_and_warn_only() {
     );
 }
 
-// New for musivum: Go's url.QueryEscape in the revocation identifier.
+// New for Musivum: Go's url.QueryEscape in the revocation identifier.
 #[test]
 fn test_gen_room_participant_revocation_identifier() {
     assert_eq!(

@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the originals, byte for byte.
+//! New for Musivum: the port held against the originals, byte for byte.
 //!
 //! `testdata/reference_output.txt` is what pion's FlexFEC-03 encoder and LiveKit's decoder at
 //! the pins give for a set of inputs: the FEC packets of runs of media packets, the round

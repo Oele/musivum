@@ -62,7 +62,7 @@ fn test_decode_corrupt_input_error() {
     );
 }
 
-// New for musivum: what the original's `EncodeToString` gives for these inputs (run at
+// New for Musivum: what the original's `EncodeToString` gives for these inputs (run at
 // v1.1.0).
 #[test]
 fn encodes_as_the_original_does() {

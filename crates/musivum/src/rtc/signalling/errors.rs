@@ -56,7 +56,7 @@ impl Error {
 mod tests {
     use super::*;
 
-    // New for musivum: the limits a participant's update exceeds are invalid arguments, which
+    // New for Musivum: the limits a participant's update exceeds are invalid arguments, which
     // psrpc carries to the room service (and its client) as such.
     #[test]
     fn exceeded_limits_are_invalid_arguments() {

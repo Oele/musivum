@@ -122,7 +122,7 @@ fn test_timed_out_publications() {
     }
 }
 
-// New for musivum: the supervisor as `new` makes it, with its timer. A publication whose
+// New for Musivum: the supervisor as `new` makes it, with its timer. A publication whose
 // wait has passed is reported to the callback once, by the task; a stopped supervisor checks
 // at most once more; and the task does not keep the supervisor alive.
 #[tokio::test(flavor = "multi_thread")]

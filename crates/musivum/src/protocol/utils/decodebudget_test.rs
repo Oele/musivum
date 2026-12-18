@@ -343,7 +343,7 @@ fn test_proto_json_structure() {
     );
 }
 
-// New for musivum: prost boxes a message field that holds its message, and the box costs its
+// New for Musivum: prost boxes a message field that holds its message, and the box costs its
 // struct where the field occurs, in both forms.
 #[test]
 fn a_boxed_message_costs_its_struct() {

@@ -1,4 +1,4 @@
-//! The server around musivum: what LiveKit's `cmd/server` and the HTTP side of its
+//! The server around Musivum: what LiveKit's `cmd/server` and the HTTP side of its
 //! `pkg/service` do for one node, on tokio and axum.
 //!
 //! The library (`musivum`) owns no HTTP server: its service layer works on the `http` crate's

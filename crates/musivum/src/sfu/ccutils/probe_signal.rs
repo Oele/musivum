@@ -29,7 +29,7 @@ impl fmt::Display for ProbeSignal {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no tests. The texts are the original's.
+    // New for Musivum: the original has no tests. The texts are the original's.
     #[test]
     fn probe_signals_have_the_texts_of_the_original() {
         assert_eq!(ProbeSignal::Inconclusive.to_string(), "INCONCLUSIVE");

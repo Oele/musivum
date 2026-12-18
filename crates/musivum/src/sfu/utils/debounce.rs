@@ -40,7 +40,7 @@ impl Debouncer {
     }
 }
 
-// New for musivum: the original has no test.
+// New for Musivum: the original has no test.
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

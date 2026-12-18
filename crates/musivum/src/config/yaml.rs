@@ -953,7 +953,7 @@ impl Yaml for AnyString {
     }
 }
 
-/// A part of LiveKit's configuration that has no effect in musivum: any YAML is taken for
+/// A part of LiveKit's configuration that has no effect in Musivum: any YAML is taken for
 /// it and kept as it is read, so that a file written for LiveKit loads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IgnoredSection(pub Option<Node>);

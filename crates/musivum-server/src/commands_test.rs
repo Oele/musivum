@@ -1,4 +1,4 @@
-// New for musivum: upstream has no test of these commands. The texts printed and the
+// New for Musivum: upstream has no test of these commands. The texts printed and the
 // claims of the token are those of LiveKit's server at the pin for the same command lines.
 
 use clap::Parser;

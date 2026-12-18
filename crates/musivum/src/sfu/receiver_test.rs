@@ -471,7 +471,7 @@ async fn test_receiver_rejects_out_of_range_spatial_layer() {
 
 // -----------------------------------------------------------
 
-// New for musivum: tests that run a real `Buffer` behind a receiver. The receiver is a
+// New for Musivum: tests that run a real `Buffer` behind a receiver. The receiver is a
 // `WebRtcReceiver` whose one up track has the rid of the middle layer of three, so its buffer
 // is the buffer of layer 1. The expected sequence numbers, layers, counts, bytes and error
 // texts are what the original gives for the same steps: they were taken from a Go test laid

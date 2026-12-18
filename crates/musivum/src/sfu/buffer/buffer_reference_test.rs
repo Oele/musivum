@@ -1,4 +1,4 @@
-//! New for musivum: the buffer held against the original, operation by operation.
+//! New for Musivum: the buffer held against the original, operation by operation.
 //!
 //! A script is a list of operations on the buffers of a stream, one per line: `new v vp8 ..`
 //! makes a factory and the buffer of a stream (kind `vp8rtx` has a buffer for its repair

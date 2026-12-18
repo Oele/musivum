@@ -32,7 +32,7 @@ fn test_parallel() {
     }
 }
 
-// New for musivum: the workers of `parallel_exec` run on a fixed set of threads, as the
+// New for Musivum: the workers of `parallel_exec` run on a fixed set of threads, as the
 // original's goroutines run on Go's, and not on threads started for each call. Every call
 // above the threshold has at least one worker that runs `f`, so threads of each call's own
 // would show more than `num_cpu() + 1` of them over `num_cpu() + 2` calls.
@@ -59,7 +59,7 @@ fn test_parallel_reuses_threads() {
     );
 }
 
-// New for musivum: the caller of `parallel_exec` is the first of its workers, as the thread
+// New for Musivum: the caller of `parallel_exec` is the first of its workers, as the thread
 // of the original's caller runs the goroutines while the caller waits, and the others are
 // started while there is work left: with calls of `f` that take a while, the caller runs the
 // first step itself and other threads run `f` too; with calls that take no time, a call

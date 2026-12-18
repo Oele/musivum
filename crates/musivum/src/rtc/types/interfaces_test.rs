@@ -1,4 +1,4 @@
-//! Tests of `interfaces.rs`. All of them are new for musivum: the original has no tests of
+//! Tests of `interfaces.rs`. All of them are new for Musivum: the original has no tests of
 //! `pkg/rtc/types/interfaces.go`. They check what the functions of the file give against the
 //! original, and that the fakes of the traits can be used the way upstream's tests use
 //! counterfeiter's.
@@ -183,7 +183,7 @@ const OPERATION_MONITOR_EVENTS: [OperationMonitorEvent; 5] = [
     OperationMonitorEvent::ClearPublishedTrack,
 ];
 
-// New for musivum: the reasons, states and events have the numbers and the texts of the
+// New for Musivum: the reasons, states and events have the numbers and the texts of the
 // original, and its functions on them give what the original's give.
 #[test]
 fn the_functions_of_the_file_give_what_the_original_gives() {
@@ -271,7 +271,7 @@ fn participant_id(s: &str) -> livekit::ParticipantId {
     livekit::ParticipantId::from(s)
 }
 
-// New for musivum: `FakeLocalParticipant` as upstream's tests use counterfeiter's. It is
+// New for Musivum: `FakeLocalParticipant` as upstream's tests use counterfeiter's. It is
 // configured and called through `Arc<dyn LocalParticipant>`, has the methods of
 // `Participant`, is handed on as an `Arc<dyn Participant>` and got back from it.
 #[test]
@@ -411,7 +411,7 @@ fn a_fake_local_participant_is_a_participant_and_is_got_back_from_one() {
     assert!(!not_local.is_closed());
 }
 
-// New for musivum: the fakes of a published track. A subscriber is added with the three
+// New for Musivum: the fakes of a published track. A subscriber is added with the three
 // outcomes the subscription manager tells apart, and a local track is got from a track.
 #[test]
 fn a_fake_media_track_is_configured_and_a_local_one_is_got_from_a_track() {
@@ -525,7 +525,7 @@ fn a_fake_media_track_is_configured_and_a_local_one_is_got_from_a_track() {
     assert!(op_mon.is_idle());
 }
 
-// New for musivum: the fake of a subscription, with what may be absent of it.
+// New for Musivum: the fake of a subscription, with what may be absent of it.
 #[test]
 fn a_fake_subscribed_track_has_what_a_subscription_has() {
     let fake = Arc::new(FakeSubscribedTrack::default());
@@ -584,7 +584,7 @@ fn a_fake_subscribed_track_has_what_a_subscription_has() {
     assert!(subscribed.is_bound());
 }
 
-// New for musivum: the fakes of the listeners record who they were called for, and the null
+// New for Musivum: the fakes of the listeners record who they were called for, and the null
 // listeners can stand where a listener is asked for.
 #[test]
 fn the_listeners_are_faked_and_the_null_listeners_do_nothing() {
@@ -688,7 +688,7 @@ fn the_listeners_are_faked_and_the_null_listeners_do_nothing() {
     );
 }
 
-// New for musivum: the fake of a room resolves a track, with the change notifier of
+// New for Musivum: the fake of a room resolves a track, with the change notifier of
 // `pkg/utils` as the notifier of the result, and the helper of a participant hands out what
 // the room has cached.
 #[test]
@@ -785,7 +785,7 @@ fn a_fake_room_resolves_a_track_with_the_change_notifier_of_utils() {
     assert!(helper.should_regress_codec());
 }
 
-// New for musivum: the fakes of the data tracks, and of the connection of the service.
+// New for Musivum: the fakes of the data tracks, and of the connection of the service.
 #[test]
 fn the_fakes_of_data_tracks_and_of_the_websocket_are_configured() {
     let fake = Arc::new(FakeDataTrack::default());

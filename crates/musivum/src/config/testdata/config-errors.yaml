@@ -1,4 +1,4 @@
-# Written for musivum: a configuration in which nearly every line is a mistake, to hold the
+# Written for Musivum: a configuration in which nearly every line is a mistake, to hold the
 # errors of reading it against LiveKit's (go-errors.txt is what LiveKit says to it).
 port: abc
 development: 5

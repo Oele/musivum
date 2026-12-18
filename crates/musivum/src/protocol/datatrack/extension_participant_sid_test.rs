@@ -34,7 +34,7 @@ fn test_extension_participant_sid() {
     assert_eq!(test_participant_id, unmarshaled.participant_id());
 }
 
-// New for musivum: where the port differs from the original. Data that is not UTF-8 is taken,
+// New for Musivum: where the port differs from the original. Data that is not UTF-8 is taken,
 // as the original takes it, and what is not text in it is replaced.
 #[test]
 fn test_extension_participant_sid_not_utf8() {

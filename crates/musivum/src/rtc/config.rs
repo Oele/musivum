@@ -365,7 +365,7 @@ mod tests {
         [DEPENDENCY_DESCRIPTOR, ABS_CAPTURE_TIME, TRANSPORT_CC];
     const SUBSCRIBER_FB_VIDEO_TWCC: [&str; 4] = ["ccm/fir", "nack/", "nack/pli", "transport-cc/"];
 
-    // New for musivum: the original has no test of config.go. The header extensions and the
+    // New for Musivum: the original has no test of config.go. The header extensions and the
     // RTCP feedback of both directions, for the default configuration and for the send-side
     // estimator switched on, are what the original gives: a Go test laid over `pkg/rtc` at
     // v1.13.11 (`go test -overlay`) printed them from `NewWebRTCConfig`, and what
@@ -513,7 +513,7 @@ mod tests {
         assert_eq!(100, c.receiver.packet_buffer_size_audio);
     }
 
-    // New for musivum: what this file sets on pion's engine upstream, and the factory.
+    // New for Musivum: what this file sets on pion's engine upstream, and the factory.
     // Since livekit/livekit#5077 an ICE lite node's configuration sets no answering DTLS role.
     #[test]
     fn the_settings_of_the_engine_and_the_buffer_factory_are_kept() {

@@ -1,4 +1,4 @@
-// New for musivum: the original has no tests. The expected values of these tests are what
+// New for Musivum: the original has no tests. The expected values of these tests are what
 // the original gives for the same candidate lines and the same calls, printed by a Go test at
 // the pin and copied here as text, in the form that test printed them. Where the parser of
 // the WebRTC library answers differently than pion's, the last test says so.

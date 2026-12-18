@@ -177,7 +177,7 @@ fn test_client_info_web_kit_features() {
     assert!(ClientInfo::default().supports_audio_red());
 }
 
-// New for musivum: versions the original's test does not have, among them ones that are not
+// New for Musivum: versions the original's test does not have, among them ones that are not
 // numbers. The expected values are what the original gives (printed by a Go test at the pin).
 #[test]
 fn compare_version_gives_what_the_original_gives() {
@@ -229,7 +229,7 @@ fn compare_version_gives_what_the_original_gives() {
     assert_eq!(-1, ClientInfo::default().compare_version("0.0.0"));
 }
 
-// New for musivum: what each kind of client is taken to support. Each expected line is what
+// New for Musivum: what each kind of client is taken to support. Each expected line is what
 // the original prints for the same client (a Go test at the pin that formats the results of
 // the methods in this order); "reconnect=panic" is the nil pointer of the original's
 // `CanHandleReconnectResponse`.

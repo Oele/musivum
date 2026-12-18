@@ -48,7 +48,7 @@ fn test_factory_budget_supports_negotiated_media_sections() {
     }
 }
 
-// New for musivum: over the bound the factory gives a buffer that takes nothing, keeps
+// New for Musivum: over the bound the factory gives a buffer that takes nothing, keeps
 // nothing more, and runs each overflow callback once, also one registered after the
 // overflow.
 #[tokio::test(flavor = "multi_thread")]

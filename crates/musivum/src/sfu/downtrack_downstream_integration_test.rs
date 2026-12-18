@@ -2648,7 +2648,7 @@ fn new_test_ticker(d: StdDuration) -> tokio::time::Interval {
 // bind, close, and what is left afterwards
 // -----------------------------------------------------------------------------
 
-// New for musivum: the original has no test of a bind that waits for the receiver, of
+// New for Musivum: the original has no test of a bind that waits for the receiver, of
 // closing, or of what holds a down track afterwards, which in Go is the garbage
 // collector's matter. Here a closed down track must be free once its owner lets go of it:
 // neither its workers nor what it registered elsewhere may keep it.

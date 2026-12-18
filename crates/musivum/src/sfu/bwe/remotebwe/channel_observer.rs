@@ -251,7 +251,7 @@ mod tests {
         std::thread::sleep(d.to_std());
     }
 
-    // New for musivum: the original has no tests. The expectations of the tests here are
+    // New for Musivum: the original has no tests. The expectations of the tests here are
     // what the original gives for the same calls with the same sleeps between them (a Go
     // test laid over the package, which printed these lines).
     #[test]

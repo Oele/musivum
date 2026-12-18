@@ -263,7 +263,7 @@ mod tests {
         response(signal_response::Message::RefreshToken("token".to_string()))
     }
 
-    // New for musivum: the original has no test of the signaller.
+    // New for Musivum: the original has no test of the signaller.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_message_is_written_once_the_connection_has_opened() {
         let participant = Arc::new(FakeLocalParticipant::default());

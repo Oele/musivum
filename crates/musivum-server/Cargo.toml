@@ -1,6 +1,6 @@
 [package]
 name = "musivum-server"
-description = "The server around musivum: LiveKit's server command for one node, on tokio and axum"
+description = "The server around Musivum: LiveKit's server command for one node, on tokio and axum"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

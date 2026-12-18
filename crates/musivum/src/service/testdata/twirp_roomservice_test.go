@@ -1,6 +1,6 @@
 package service_test
 
-// Written for musivum: what LiveKit's Twirp server of the room service answers for a set of
+// Written for Musivum: what LiveKit's Twirp server of the room service answers for a set of
 // requests, which `the_room_service_answers_as_the_go_original` in `twirp_test.rs` compares
 // musivum's answers with. The room service is upstream's, with the server options of
 // server.go, over fake psrpc clients, a fake router, store and allocator; their answers

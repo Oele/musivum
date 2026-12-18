@@ -87,7 +87,7 @@ fn test_auth_middleware() {
     assert_eq!(StatusCode::UNAUTHORIZED, code);
 }
 
-// New for musivum: what the middleware answers, with the statuses, texts and headers of a
+// New for Musivum: what the middleware answers, with the statuses, texts and headers of a
 // run of the original on the same requests.
 #[test]
 fn test_auth_middleware_answers() {

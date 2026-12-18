@@ -22,7 +22,7 @@ pub fn random_secret() -> String {
 mod tests {
     use super::*;
 
-    // New for musivum: upstream has no test for this file.
+    // New for Musivum: upstream has no test for this file.
     #[test]
     fn a_secret_is_32_random_bytes_in_base62() {
         let a = random_secret();

@@ -1,4 +1,4 @@
-// New for musivum: the original has no test of signalling.go.
+// New for Musivum: the original has no test of signalling.go.
 
 use std::collections::HashMap;
 

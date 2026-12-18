@@ -664,7 +664,7 @@ fn describe(data: &[u8]) -> String {
     s
 }
 
-// New for musivum: inputs with what the original gives for them, taken from a run of 5173
+// New for Musivum: inputs with what the original gives for them, taken from a run of 5173
 // pseudo-random inputs through the original and through this port (valid packets with each
 // extension, truncated at every length, with bits flipped; random bytes), in which all agreed.
 // One of each kind of outcome is kept here. The run was made at the pin before v1.14.0; of what
@@ -855,7 +855,7 @@ fn test_unmarshal_and_marshal_as_the_original() {
     }
 }
 
-// New for musivum: extensions of 64 KiB and more, from the same run. At the pin before v1.14.0
+// New for Musivum: extensions of 64 KiB and more, from the same run. At the pin before v1.14.0
 // the original kept the size of the extensions in 16 bits and wrote the size field with 16 bit
 // arithmetic: from 65531 bytes of extensions on, what `marshal` made of a packet that
 // `unmarshal` took did not read back, or read back as another packet (what it gave is kept as

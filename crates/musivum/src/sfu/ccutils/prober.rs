@@ -723,7 +723,7 @@ mod tests {
             .collect()
     }
 
-    // New for musivum: the original has no tests. The expectations of the two tests of the
+    // New for Musivum: the original has no tests. The expectations of the two tests of the
     // clusters are what the original makes of the same goals (checked by running it).
     #[test]
     fn a_uniform_cluster_for_a_goal() {

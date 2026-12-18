@@ -1,7 +1,7 @@
 //! The HTTP client the notifiers send webhooks with, in place of the Go module
 //! `github.com/hashicorp/go-retryablehttp` that the original sends them with.
 //!
-//! Written new for musivum: that module is under the MPL-2.0 and its source was not read.
+//! Written new for Musivum: that module is under the MPL-2.0 and its source was not read.
 //! What it does was taken from its documentation (a client with automatic retries and
 //! exponential backoff; a retry on a connection error and on a 500-range status except 501;
 //! when the retries run out, the body is closed and an error says how many attempts were
@@ -476,7 +476,7 @@ mod tests {
     use super::*;
     use crate::go::time::MILLISECOND;
 
-    // New for musivum: what the Go test of the module header saw of `DefaultBackoff` and
+    // New for Musivum: what the Go test of the module header saw of `DefaultBackoff` and
     // `DefaultRetryPolicy`.
     #[test]
     fn backoff_and_retry_policy_are_those_of_the_original() {
@@ -517,7 +517,7 @@ mod tests {
         );
     }
 
-    // New for musivum: a request over TLS goes out with the configuration made here, whatever
+    // New for Musivum: a request over TLS goes out with the configuration made here, whatever
     // providers the build has and none installed (the workspace's tests build rustls with
     // aws-lc-rs too, tests/embed), and is refused once for a certificate that no root of the
     // system's signed.

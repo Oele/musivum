@@ -1,4 +1,4 @@
-//! musivum: a media server for calls that speaks LiveKit's protocol.
+//! Musivum: a media server for calls that speaks LiveKit's protocol.
 //!
 //! A port to Rust of the media-forwarding part of LiveKit's server. The modules mirror the
 //! paths of what they are ported from (`docs/port-map.md` in the repository):

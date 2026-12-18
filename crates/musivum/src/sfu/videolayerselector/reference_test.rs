@@ -1,4 +1,4 @@
-//! New for musivum: the selectors that have no test of their own in the original, or a thin
+//! New for Musivum: the selectors that have no test of their own in the original, or a thin
 //! one (`simulcast.rs`, `vp9.rs`, `base.rs`, `temporallayerselector/vp8.rs` and the
 //! `new_from_other` constructors), held against the original.
 //!

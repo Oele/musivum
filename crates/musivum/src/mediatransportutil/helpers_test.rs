@@ -29,7 +29,7 @@ fn test_time_to_ntp() {
     }
 }
 
-// New for musivum: the way back, which the original does not test.
+// New for Musivum: the way back, which the original does not test.
 #[test]
 fn ntp_time_converts_back() {
     let t = Time::unix(1602391458, 1234);
@@ -39,7 +39,7 @@ fn ntp_time_converts_back() {
     assert_eq!(NtpTime(1 << 31).duration(), 500 * time::MILLISECOND);
 }
 
-// New for musivum: the round trip time of a receiver report, which the original does not test.
+// New for Musivum: the round trip time of a receiver report, which the original does not test.
 #[test]
 fn rtt_from_a_receiver_report() {
     let sent_at = time::now().add(-250 * time::MILLISECOND);

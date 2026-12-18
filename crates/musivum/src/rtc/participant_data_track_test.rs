@@ -317,7 +317,7 @@ async fn test_data_track_demand_resent_on_resume() {
     .await;
 }
 
-// New for musivum: upstream bounds a data track's description since 042900449
+// New for Musivum: upstream bounds a data track's description since 042900449
 // (livekit/livekit#5335) without a test of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_publish_data_track_description_limits() {

@@ -112,7 +112,7 @@ pub struct DataChannelRpcPendingResponseHandler {
 mod tests {
     use super::*;
 
-    // New for musivum: upstream has no test for this file.
+    // New for Musivum: upstream has no test for this file.
     #[test]
     fn built_in_codes_have_their_messages() {
         let err =

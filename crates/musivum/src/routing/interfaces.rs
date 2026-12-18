@@ -382,7 +382,7 @@ mod tests {
     use super::*;
     use crate::protocol::auth::VideoGrant;
 
-    // New for musivum: the original has no test of the conversions. What a session is started
+    // New for Musivum: the original has no test of the conversions. What a session is started
     // with comes back from the message it was written to, with the region of who reads it.
     #[test]
     fn a_participant_init_comes_back_from_its_start_session() {
@@ -507,7 +507,7 @@ mod tests {
         assert!(participant_init_from_start_session(&ss, "").is_err());
     }
 
-    // New for musivum: the keys of the original's `MarshalLogObject`; the name, the API key
+    // New for Musivum: the keys of the original's `MarshalLogObject`; the name, the API key
     // and the address of the client are not logged.
     #[test]
     fn a_participant_init_is_logged_with_the_keys_of_the_original() {

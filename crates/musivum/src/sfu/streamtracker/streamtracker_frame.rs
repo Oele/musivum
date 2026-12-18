@@ -302,7 +302,7 @@ mod tests {
         s.last_status_check_at = time::now().add(time::HOUR);
     }
 
-    // New for musivum: the original has no tests of the frame tracker. What is expected in
+    // New for Musivum: the original has no tests of the frame tracker. What is expected in
     // these tests is what the original does at the same steps (taken from running it).
     #[test]
     fn a_camera_at_changing_frame_rates() {

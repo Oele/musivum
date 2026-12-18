@@ -25,7 +25,7 @@ async fn test_ice_config_cache() {
     // The original ends with `require.NotNil(t, cache)`, which a value in Rust cannot fail.
 }
 
-// New for musivum: what is put is what is got, and a key that is not there gives the empty
+// New for Musivum: what is put is what is got, and a key that is not there gives the empty
 // config.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_config_is_kept_for_its_key() {
@@ -59,7 +59,7 @@ fn get_before<K: Eq + Hash + Send + 'static>(
     time::now().before(deadline).then_some(got)
 }
 
-// New for musivum: an item is gone after its time to live, reading it does not prolong it,
+// New for Musivum: an item is gone after its time to live, reading it does not prolong it,
 // and `delete_expired` removes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_item_expires() {

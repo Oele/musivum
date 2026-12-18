@@ -75,7 +75,7 @@ impl Rng {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no tests. What the tests that use the packets rely
+    // New for Musivum: the original has no tests. What the tests that use the packets rely
     // on: consecutive sequence numbers from the base (also across the wrap), the marker on
     // the last packet only, a VP8 payload descriptor at the start of every payload, and the
     // same packets for the same base.

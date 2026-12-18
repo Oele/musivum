@@ -26,7 +26,7 @@ pub fn screen_error<E: PartialEq>(err: Option<E>, ignored: &[E]) -> Option<E> {
 mod tests {
     use super::*;
 
-    // New for musivum: upstream has no test for this file.
+    // New for Musivum: upstream has no test for this file.
     #[test]
     fn an_error_is_found_among_the_targets_and_screened() {
         #[derive(Debug, Clone, Copy, PartialEq)]

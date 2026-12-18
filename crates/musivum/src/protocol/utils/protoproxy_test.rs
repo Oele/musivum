@@ -194,7 +194,7 @@ fn create_test_proxy() -> (
     )
 }
 
-// New for musivum: holds what the original does without a refresh interval. Its comment says
+// New for Musivum: holds what the original does without a refresh interval. Its comment says
 // that the proxy then updates on `MarkDirty(true)` only; it does not update at all, because
 // there is no worker to do it, and who waits is let go when the proxy is stopped.
 #[tokio::test(flavor = "multi_thread")]
@@ -230,7 +230,7 @@ fn create_counting_proxy(
     )
 }
 
-// New for musivum: a tick refreshes nothing that was not marked, and a refresh takes the mark
+// New for Musivum: a tick refreshes nothing that was not marked, and a refresh takes the mark
 // away.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_what_is_marked_is_refreshed() {
@@ -251,7 +251,7 @@ async fn only_what_is_marked_is_refreshed() {
     proxy.stop();
 }
 
-// New for musivum: a mark that is not immediate waits for a tick while the value is fresh, and
+// New for Musivum: a mark that is not immediate waits for a tick while the value is fresh, and
 // does not wait when the value is older than an interval.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mark_of_a_stale_value_does_not_wait_for_a_tick() {
@@ -271,7 +271,7 @@ async fn a_mark_of_a_stale_value_does_not_wait_for_a_tick() {
     proxy.stop();
 }
 
-// New for musivum: a tick leaves a value alone that was refreshed less than an interval ago,
+// New for Musivum: a tick leaves a value alone that was refreshed less than an interval ago,
 // and a later tick refreshes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tick_leaves_a_fresh_value_alone() {
@@ -312,7 +312,7 @@ async fn a_tick_leaves_a_fresh_value_alone() {
     }
 }
 
-// New for musivum: a proxy that is dropped without having been stopped ends its worker, at
+// New for Musivum: a proxy that is dropped without having been stopped ends its worker, at
 // once and not at its next tick, and lets go of who waits for an update.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_proxy_ends_its_worker() {

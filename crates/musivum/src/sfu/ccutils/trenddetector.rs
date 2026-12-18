@@ -335,7 +335,7 @@ mod tests {
         t.samples.iter().map(|sample| sample.value).collect()
     }
 
-    // New for musivum: the original has no tests. The expectations of the tests here are
+    // New for Musivum: the original has no tests. The expectations of the tests here are
     // what the original gives for the same values (checked by running it).
     #[test]
     fn a_rising_series_is_upward_once_there_are_the_required_samples() {

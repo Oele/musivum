@@ -166,7 +166,7 @@ mod tests {
     use super::super::base::base_test::{RecWriter, plain_packet};
     use super::*;
 
-    // New for musivum: the original has no tests of this file. The texts are the
+    // New for Musivum: the original has no tests of this file. The texts are the
     // original's, which the configuration names a pacer by.
     #[test]
     fn the_behaviors_have_the_texts_of_the_original() {
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(Err(()), "leaky".parse::<PacerBehavior>());
     }
 
-    // New for musivum: the original's test of `HoldExtension` stops at the size. A packet
+    // New for Musivum: the original's test of `HoldExtension` stops at the size. A packet
     // holds two extensions, as the original's scratch does, an empty one counting as one.
     #[test]
     fn a_packet_holds_two_extensions() {
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(None, p.clone().hold_extension(&[2]));
     }
 
-    // New for musivum: the fake of `Pacer`, which the tests of what sends through a pacer
+    // New for Musivum: the fake of `Pacer`, which the tests of what sends through a pacer
     // use, records the packets it is given.
     #[test]
     fn a_fake_pacer_records_what_it_is_given() {

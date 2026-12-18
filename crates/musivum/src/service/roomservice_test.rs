@@ -384,7 +384,7 @@ fn test_create_room_rejects_excess_agent_dispatches() {
     assert_eq!(TwirpErrorCode::InvalidArgument, twirp_err.code());
 }
 
-// New for musivum: the name of an agent to dispatch is bounded too (upstream's, with the test
+// New for Musivum: the name of an agent to dispatch is bounded too (upstream's, with the test
 // above).
 #[test]
 fn test_create_room_rejects_long_agent_names() {

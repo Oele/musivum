@@ -104,7 +104,7 @@ pub fn new_mock_track(kind: livekit::TrackType, name: &str) -> Arc<types::FakeMe
     t
 }
 
-// New for musivum: the helpers above are used by most tests of the package, so they get one.
+// New for Musivum: the helpers above are used by most tests of the package, so they get one.
 #[cfg(test)]
 mod tests {
     use super::*;

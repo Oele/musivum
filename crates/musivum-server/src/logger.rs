@@ -172,7 +172,7 @@ impl<S: Subscriber> Layer<S> for ComponentLevels {
 mod tests {
     use super::*;
 
-    // New for musivum: the levels as zap reads them, and their resolution by component.
+    // New for Musivum: the levels as zap reads them, and their resolution by component.
     #[test]
     fn levels_are_read_as_zap_reads_them() {
         assert_eq!(LevelFilter::DEBUG, parse_zap_level("debug"));

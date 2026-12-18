@@ -1,4 +1,4 @@
-// New for musivum: the original has no tests of this package (two tests of the down track
+// New for Musivum: the original has no tests of this package (two tests of the down track
 // cover it, see sfu/downtrack_downstream_integration_test.rs).
 //
 // The tests here drive an allocator through its public methods and through the listeners it

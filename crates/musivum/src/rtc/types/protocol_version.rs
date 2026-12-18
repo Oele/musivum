@@ -120,7 +120,7 @@ impl ProtocolVersion {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no tests. The table is what the original gives: for
+    // New for Musivum: the original has no tests. The table is what the original gives: for
     // each feature the first version that supports it (printed by a Go test that walked the
     // versions from -2 to 30 through the methods at v1.13.11; v1.14.0 changes none of them).
     #[test]

@@ -1,4 +1,4 @@
-//! New for musivum: the scorer held against the original, window by window.
+//! New for Musivum: the scorer held against the original, window by window.
 //!
 //! `run` feeds a scorer a sequence of windows (packets, loss, missing and out-of-order
 //! packets, padding, bytes, round trip time, jitter, the time of the last RTCP) with what

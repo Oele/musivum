@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::*;
 
-// New for musivum: Go's `base64.StdEncoding.DecodeString`, for input that is valid.
+// New for Musivum: Go's `base64.StdEncoding.DecodeString`, for input that is valid.
 fn base64_std_decode(s: &str) -> Vec<u8> {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::with_capacity(s.len() / 4 * 3);

@@ -1,4 +1,4 @@
-// New for musivum: the original has no tests of the media loss proxy. The interval is the
+// New for Musivum: the original has no tests of the media loss proxy. The interval is the
 // original's `downLostUpdateDelta`, a second; a loss is the `uint8` of an RTCP reception
 // report, a fraction of 256, and is passed on as it is.
 

@@ -1,4 +1,4 @@
-// New for musivum: the original has no test of this file.
+// New for Musivum: the original has no test of this file.
 
 use std::sync::Arc;
 use std::time::Duration;

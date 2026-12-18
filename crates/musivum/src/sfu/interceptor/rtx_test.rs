@@ -1,4 +1,4 @@
-// New for musivum: the original has no test of this file. (Upstream tests the pairing through
+// New for Musivum: the original has no test of this file. (Upstream tests the pairing through
 // its transport, in `test/rtx_pairing_integration_test.go`; `sink_test.rs` has what that test
 // does with packets, as far as it can be done here.)
 

@@ -1028,7 +1028,7 @@ fn test_can_receive_sensitive_data_jwt_claim() {
     );
 }
 
-// New for musivum: what the original's test of the thread grant leaves open. It never asks
+// New for Musivum: what the original's test of the thread grant leaves open. It never asks
 // about update, write and delete with an id that is not listed or empty, nor whether a grant
 // for every thread may update without write.
 #[test]
@@ -1072,7 +1072,7 @@ fn a_thread_grant_updates_the_threads_it_may_write() {
     assert!(!all_without_write.can_update("AT_9"));
 }
 
-// New for musivum: the kinds the original's test stops short of, and what is made of kinds,
+// New for Musivum: the kinds the original's test stops short of, and what is made of kinds,
 // details and sources that have no name. The expected values are what the Go original gives
 // for the same input.
 #[test]
@@ -1148,7 +1148,7 @@ fn kinds_and_sources_without_a_name() {
     assert!(v.get_can_publish_source(TrackSource::Camera));
 }
 
-// New for musivum: what a grant allows when nothing is said, and the way to the protocol's
+// New for Musivum: what a grant allows when nothing is said, and the way to the protocol's
 // permission and back. The original has no test of these (since v1.14.0 it has two of the
 // agent flag and of the sensitive data, above).
 #[test]
@@ -1249,7 +1249,7 @@ fn permissions_of_a_video_grant() {
     assert_eq!(v, updated);
 }
 
-// New for musivum: the JSON form, which is what other servers and SDKs read. The expected
+// New for Musivum: the JSON form, which is what other servers and SDKs read. The expected
 // texts are what the Go original (`json.Marshal` of the same `ClaimGrants`) writes at the
 // protocol version of LiveKit v1.14.0.
 #[test]
@@ -1439,7 +1439,7 @@ fn grants_are_written_as_the_go_implementation_writes_them() {
     assert_eq!(None, read.agent);
 }
 
-// New for musivum: what is logged of the grants. The original leaves out the name, the
+// New for Musivum: what is logged of the grants. The original leaves out the name, the
 // metadata, the attributes and the hash, and logs the room configuration without what the
 // protocol marks as sensitive.
 #[test]

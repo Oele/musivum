@@ -717,7 +717,7 @@ mod tests {
         assert!(count(Direction::Incoming) > incoming);
     }
 
-    // New for musivum: the counters added for the telemetry service. Countries and kinds of
+    // New for Musivum: the counters added for the telemetry service. Countries and kinds of
     // their own keep them apart from what other tests count.
     #[test]
     fn packets_bytes_and_rtcp_count_under_their_labels() {

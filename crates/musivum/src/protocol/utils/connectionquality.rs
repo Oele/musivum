@@ -37,7 +37,7 @@ mod tests {
     use super::*;
     use livekit::ConnectionQuality::{Excellent, Good, Lost, Poor};
 
-    // New for musivum: upstream has no test for this file.
+    // New for Musivum: upstream has no test for this file.
     #[test]
     fn lost_is_the_lowest_although_its_number_is_the_highest() {
         let ordered = [Lost, Poor, Good, Excellent];

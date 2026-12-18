@@ -481,7 +481,7 @@ mod tests {
         &mut Arc::make_mut(frame_dependencies).decode_target_indications
     }
 
-    // New for musivum: the original's test is about the statuses of the layers only. What is
+    // New for Musivum: the original's test is about the statuses of the layers only. What is
     // expected here is what the original does at the same steps (taken from running it), but
     // for the last step, which the original does not survive. The worker's ticker is an hour
     // away: the test makes the bitrate reports.

@@ -1078,7 +1078,7 @@ fn test_dependency_descriptor_spatial_switch_up_in_key_frame() {
     }
 }
 
-// New for musivum: the original has no test of the `recover()` in `Select`. The writer
+// New for Musivum: the original has no test of the `recover()` in `Select`. The writer
 // panics on an extension without structure (a nil dereference in the original); the frame is
 // dropped and `select` returns. A selector cannot lose its structure by itself, so the test
 // takes it away.
@@ -1108,7 +1108,7 @@ fn select_survives_a_panic_of_the_writer() {
     assert_eq!(Ok(SelectorDecision::Dropped), sd);
 }
 
-// New for musivum: a packet whose descriptor or frame dependencies are absent, where the
+// New for Musivum: a packet whose descriptor or frame dependencies are absent, where the
 // original would dereference nil, is not selected.
 #[test]
 fn select_drops_a_packet_without_descriptor() {

@@ -1,4 +1,4 @@
-// New for musivum: upstream has no test of mediatrackreceiver.go (`mediatrack_test.go`
+// New for Musivum: upstream has no test of mediatrackreceiver.go (`mediatrack_test.go`
 // tests it through `MediaTrack`, which is not ported yet).
 //
 // The steps of these tests were also run against the Go original (see the top of

@@ -63,7 +63,7 @@ fn test_timed_version() {
     }
 }
 
-// New for musivum: values the original gives (run at the pin), for the epoch and for how a
+// New for Musivum: values the original gives (run at the pin), for the epoch and for how a
 // time and its ticks are packed.
 #[test]
 fn a_version_is_packed_as_the_original_packs_it() {
@@ -97,7 +97,7 @@ fn a_version_is_packed_as_the_original_packs_it() {
     assert_eq!(TimedVersion(9), tv.load());
 }
 
-// New for musivum: versions in a row, from one thread and from several at once.
+// New for Musivum: versions in a row, from one thread and from several at once.
 #[test]
 fn the_generator_never_repeats_or_goes_back() {
     let generator = new_default_timed_version_generator();
@@ -123,7 +123,7 @@ fn the_generator_never_repeats_or_goes_back() {
     assert_eq!(8 * 5_000, versions.len());
 }
 
-// New for musivum: a generator whose last version is ahead of the clock (another thread read
+// New for Musivum: a generator whose last version is ahead of the clock (another thread read
 // the clock later and got its version first) stays at that time and counts on.
 #[test]
 fn the_generator_does_not_go_back_to_an_earlier_time() {
@@ -137,7 +137,7 @@ fn the_generator_does_not_go_back_to_an_earlier_time() {
     assert_eq!((ahead, 7), timed_version_components(generator.next()));
 }
 
-// New for musivum: more versions in one microsecond than it has ticks for: the generator
+// New for Musivum: more versions in one microsecond than it has ticks for: the generator
 // waits for the clock to move on.
 #[test]
 fn the_generator_waits_when_a_microsecond_is_used_up() {

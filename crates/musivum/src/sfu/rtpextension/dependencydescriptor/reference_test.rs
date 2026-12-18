@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the original, byte for byte.
+//! New for Musivum: the port held against the original, byte for byte.
 //!
 //! `testdata/reference_output.txt` is what LiveKit's own code at the pin writes and reads for
 //! a set of inputs. `testdata/reference_output_test.go` printed it, and says how it is run.

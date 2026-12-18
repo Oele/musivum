@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the original over a whole session.
+//! New for Musivum: the port held against the original over a whole session.
 //!
 //! The original has one test, of one feedback report. Here a reproducible pseudo-random
 //! session is run through the congestion detector: packets sent at a paced rate, and the

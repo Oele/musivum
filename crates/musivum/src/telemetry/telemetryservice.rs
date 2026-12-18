@@ -1106,7 +1106,7 @@ mod tests {
         }
     }
 
-    // New for musivum: what upstream's tests have of counterfeiter's `FakeTelemetryService`.
+    // New for Musivum: what upstream's tests have of counterfeiter's `FakeTelemetryService`.
     #[test]
     fn the_fake_records_calls_and_gives_their_arguments_back() {
         let fake = Arc::new(FakeTelemetryService::default());

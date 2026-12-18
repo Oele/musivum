@@ -1,4 +1,4 @@
-// New for musivum: the original has no tests of config.go. The expected values are what the
+// New for Musivum: the original has no tests of config.go. The expected values are what the
 // original gave in one run (zero values, `Validate`, `UnmarshalString`, `MarshalYAML`,
 // yaml.v3 on a document with every option, `time.ParseDuration`), except the node's own
 // address, which is the machine's.
@@ -262,7 +262,7 @@ fn test_port_range_unmarshal_string() {
 
 #[test]
 fn test_port_range() {
-    // New for musivum: ToSlice, Valid and MarshalYAML.
+    // New for Musivum: ToSlice, Valid and MarshalYAML.
     let r = PortRange {
         start: 7882,
         end: 0,
@@ -299,7 +299,7 @@ fn test_port_range() {
 
 #[test]
 fn test_node_ip() {
-    // New for musivum: UnmarshalString, and on what it left IsEmpty, ToStringSlice,
+    // New for Musivum: UnmarshalString, and on what it left IsEmpty, ToStringSlice,
     // PrimaryIP and MarshalYAML.
     struct TestCase {
         input: &'static str,
@@ -376,7 +376,7 @@ fn test_node_ip() {
 
 #[test]
 fn test_deserialize() {
-    // New for musivum: the section with every option in it, as yaml.v3 decodes it in the
+    // New for Musivum: the section with every option in it, as yaml.v3 decodes it in the
     // original. serde_json stands for a YAML decoder here, which the crate does not have
     // yet: the names and the three kinds of value with a decoding of their own are the same
     // for both.
@@ -511,7 +511,7 @@ fn test_deserialize() {
 
 #[test]
 fn test_parse_duration() {
-    // New for musivum: Go's time.ParseDuration, which yaml.v3 decodes a duration with.
+    // New for Musivum: Go's time.ParseDuration, which yaml.v3 decodes a duration with.
     let test_cases: [(&str, Option<i64>); 32] = [
         ("100ms", Some(100000000)),
         ("1.5s", Some(1500000000)),

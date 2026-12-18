@@ -1,4 +1,4 @@
-# New for musivum: the commands that testdata/reference_output_test.go runs on LiveKit's
+# New for Musivum: the commands that testdata/reference_output_test.go runs on LiveKit's
 # selectors and reference_test.rs on the port. One command a line:
 #
 #   new null|simulcast|vp9|dd      a new selector

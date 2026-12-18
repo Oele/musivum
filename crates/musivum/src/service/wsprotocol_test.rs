@@ -253,7 +253,7 @@ fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
 }
 
-// New for musivum: a request in each form, and the response in the form the client used last.
+// New for Musivum: a request in each form, and the response in the form the client used last.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_ws_signal_connection_json_and_protobuf() {
     let (socket, mut client) = pair();
@@ -321,7 +321,7 @@ async fn test_ws_signal_connection_json_and_protobuf() {
     assert!(matches!(c.read_request().await, Err(Error::ProtoDecode(_))));
 }
 
-// New for musivum: a request over its decode budget (a field per 8 bytes of the size limit)
+// New for Musivum: a request over its decode budget (a field per 8 bytes of the size limit)
 // is refused in both forms before it is decoded (upstream's since 042900449,
 // livekit/livekit#5335).
 #[tokio::test(flavor = "multi_thread")]
@@ -363,7 +363,7 @@ async fn test_ws_signal_connection_decode_budget() {
     assert_eq!(subscription(100), c.read_request().await.unwrap().0);
 }
 
-// New for musivum: the limit, control frames and the ends of a connection.
+// New for Musivum: the limit, control frames and the ends of a connection.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_ws_signal_connection_frames() {
     let (socket, mut client) = pair();
@@ -454,7 +454,7 @@ async fn test_ws_signal_connection_frames() {
     assert!(!is_web_socket_close_error(&err));
 }
 
-// New for musivum: the ping worker pings every ten seconds until the connection is closed.
+// New for Musivum: the ping worker pings every ten seconds until the connection is closed.
 #[tokio::test(start_paused = true)]
 async fn test_ws_signal_connection_ping_worker() {
     let (socket, mut client) = pair();
@@ -478,7 +478,7 @@ async fn test_ws_signal_connection_ping_worker() {
     assert!(client.rx.try_recv().is_err());
 }
 
-// New for musivum: a ping that times out leaves the connection open and the worker pinging; a
+// New for Musivum: a ping that times out leaves the connection open and the worker pinging; a
 // ping that fails closes the connection and ends the worker (upstream's since 042900449,
 // livekit/livekit#5335).
 #[tokio::test(start_paused = true)]

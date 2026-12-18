@@ -28,7 +28,7 @@ use crate::rtc::types::{LocalParticipant, LocalParticipantListener, Participant}
 use crate::{infow, warnw};
 
 /// The methods of participant_data_blob_handler.go, on the participant they are methods of
-/// upstream. New for musivum: see the header.
+/// upstream. New for Musivum: see the header.
 pub trait ParticipantDataBlobHandler: Send + Sync {
     // ---- what the methods of the original use of the participant
 

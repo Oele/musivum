@@ -374,7 +374,7 @@ fn test_observability_grant_round_trip() {
 const INTEROP_KEY: &str = "APImusivumTestKey";
 const INTEROP_SECRET: &str = "musivum-test-secret-0123456789abcdef";
 
-// New for musivum: for the same claims and the same times, this code signs the very token
+// New for Musivum: for the same claims and the same times, this code signs the very token
 // the Go original signs. The token below was printed by the original (golang-jwt signing the
 // original's tokenClaims, as ToJWT does), so it is one the original makes, and takes.
 #[test]
@@ -422,7 +422,7 @@ fn signs_the_token_the_go_implementation_signs() {
     );
 }
 
-// New for musivum: a token with everything in it, as `to_jwt` makes it now. It is verified
+// New for Musivum: a token with everything in it, as `to_jwt` makes it now. It is verified
 // here, and printed, so that it can be given to the Go original to verify
 // (`cargo test a_token_for_the_go_implementation -- --nocapture`).
 #[test]
@@ -613,7 +613,7 @@ fn a_token_for_the_go_implementation() {
 const INTEROP_TEXT: &str =
     "<a href='x'>&</a>\u{2028}\u{2029}\0\u{1f}\"\\/\u{8}\u{c}\n\r\t\u{7f}\u{e9}\u{1f600}";
 
-// New for musivum: how long a token is good for, and what a token made of nothing has in it.
+// New for Musivum: how long a token is good for, and what a token made of nothing has in it.
 #[test]
 fn validity_and_the_least_token() {
     let token = AccessToken::new(INTEROP_KEY, INTEROP_SECRET)
@@ -663,7 +663,7 @@ fn validity_and_the_least_token() {
     );
 }
 
-// New for musivum: the setters the original's tests do not call.
+// New for Musivum: the setters the original's tests do not call.
 #[test]
 fn the_other_setters() {
     let attributes = HashMap::from([("a".to_string(), "1".to_string())]);

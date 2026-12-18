@@ -1,4 +1,4 @@
-# The scripted call of tests/call against musivum: two participants with LiveKit's
+# The scripted call of tests/call against Musivum: two participants with LiveKit's
 # JavaScript SDK in headless Chrome, joining, publishing simulcast video and audio,
 # subscribing, switching layers, sending data, muting and leaving. It passes when the
 # clients observe what they observe against LiveKit (20 checks).

@@ -30,7 +30,7 @@ impl fmt::Display for NegotiationState {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no tests. The texts are the original's.
+    // New for Musivum: the original has no tests. The texts are the original's.
     #[test]
     fn negotiation_states_have_the_texts_of_the_original() {
         assert_eq!(NegotiationState::None.to_string(), "NONE");

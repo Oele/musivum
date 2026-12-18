@@ -1,4 +1,4 @@
-//! New for musivum: the original's tests go no further than the score. Here is what
+//! New for Musivum: the original's tests go no further than the score. Here is what
 //! `get_stat` hands to the callback for the streams a provider gives, as a receiver and as a
 //! sender, and the worker that calls it.
 //!
@@ -465,7 +465,7 @@ async fn get_stat_reports_what_the_original_reports() {
     );
 }
 
-// New for musivum: the worker asks on its interval, reports once more when the statistics
+// New for Musivum: the worker asks on its interval, reports once more when the statistics
 // are closed, and then no more.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_worker_reports_until_closed() {

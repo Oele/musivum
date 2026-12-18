@@ -1173,7 +1173,7 @@ async fn read_request(conn: &mut TcpStream, buf: &mut Vec<u8>) -> Option<http::R
     builder.body(body).ok()
 }
 
-// New for musivum: a notifier made on a thread that is on no runtime (as the server makes its
+// New for Musivum: a notifier made on a thread that is on no runtime (as the server makes its
 // telemetry service before its runtime runs) sends from the library's own runtime. That
 // runtime had no IO once, and the first connect of the HTTP client panicked: no webhook
 // ever left.

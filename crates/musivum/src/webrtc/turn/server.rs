@@ -11,7 +11,7 @@
 // - `allocationManagers` is guarded by a lock: the original appends to it in `NewServer` only.
 // - `nilAddressGenerator` has no `AllocateListener` and `AllocateConn` (see
 //   `server_config.rs`).
-// - musivum: a TLS handshake that fails is not always an error line, as there, but a line at
+// - Musivum: a TLS handshake that fails is not always an error line, as there, but a line at
 //   the level of what it points at (`net::handshake_failure`): debug for a peer that went
 //   away, spoke no TLS or another one, misbehaved or did not finish within the ten seconds
 //   (internet scanners, all day long); warn for a peer that refused the server's
@@ -209,7 +209,7 @@ impl Server {
                         tls_conn.handshake(),
                     )
                     .await;
-                    // musivum: at the level of what the failure points at (see the header)
+                    // Musivum: at the level of what the failure points at (see the header)
                     match handshake {
                         Ok(Ok(())) => {}
                         Ok(Err(err)) => {

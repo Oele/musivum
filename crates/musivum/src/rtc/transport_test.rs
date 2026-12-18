@@ -159,7 +159,7 @@ fn watch_negotiation_state(t: &PcTransport) -> Arc<Mutex<Option<NegotiationState
     negotiation_state
 }
 
-// New for musivum: the counters LiveKit's transport reports to (`RecordPeerConnectionState`,
+// New for Musivum: the counters LiveKit's transport reports to (`RecordPeerConnectionState`,
 // `RecordServiceOperationSuccess`) are reached when two transports negotiate and connect.
 // The counters are shared by every test of the crate, which run at the same time: each is
 // compared before and after, and only "at least" is asserted.

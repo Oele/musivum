@@ -2,7 +2,7 @@
   "name": "musivum-call-test",
   "private": true,
   "license": "Apache-2.0",
-  "description": "The same scripted call against LiveKit and against musivum: what the clients observe has to match",
+  "description": "The same scripted call against LiveKit and against Musivum: what the clients observe has to match",
   "dependencies": {
     "@livekit/protocol": "1.53.0",
     "livekit-client": "2.24.0",

@@ -179,7 +179,7 @@ fn test_is_valid_with_prefix() {
     }
 }
 
-// New for musivum: the edges of the pattern, which the original leaves to the regular
+// New for Musivum: the edges of the pattern, which the original leaves to the regular
 // expression.
 #[test]
 fn the_pattern_of_an_id_is_matched_to_its_ends() {
@@ -196,7 +196,7 @@ fn the_pattern_of_an_id_is_matched_to_its_ends() {
     assert!(!is_valid_id("A_äbc"));
 }
 
-// New for musivum: an id is its prefix and twelve characters of the alphabet, and no two are
+// New for Musivum: an id is its prefix and twelve characters of the alphabet, and no two are
 // the same.
 #[test]
 fn a_new_id_is_a_prefix_and_twelve_characters() {
@@ -218,7 +218,7 @@ fn a_new_id_is_a_prefix_and_twelve_characters() {
     assert!(seen.insert(other));
 }
 
-// New for musivum: a generator that gives the numbers the test chooses.
+// New for Musivum: a generator that gives the numbers the test chooses.
 struct Numbers(VecDeque<u64>);
 
 impl TryRng for Numbers {
@@ -247,7 +247,7 @@ fn number(groups: [u64; 10]) -> u64 {
     r
 }
 
-// New for musivum: how the characters of an id are taken from the random numbers: six bits
+// New for Musivum: how the characters of an id are taken from the random numbers: six bits
 // at a time from the low end, ten times for each number, and a value that the alphabet has no
 // character for is passed over.
 #[test]
@@ -267,7 +267,7 @@ fn the_characters_of_an_id_are_six_bits_each_of_the_random_numbers() {
     assert_eq!(0, g.rng.0.len());
 }
 
-// New for musivum: values the original gives (run at the pin).
+// New for Musivum: values the original gives (run at the pin).
 #[test]
 fn hashed_ids_and_blocks_are_the_ones_the_original_gives() {
     assert_eq!("JcA2vCJGgV57ftKZaYp18y9RzRb", hashed_id(""));

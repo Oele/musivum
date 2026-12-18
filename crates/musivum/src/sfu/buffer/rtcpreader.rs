@@ -73,7 +73,7 @@ mod tests {
 
     use super::*;
 
-    // New for musivum: the original has no test of this file.
+    // New for Musivum: the original has no test of this file.
     #[test]
     fn packets_reach_the_callback_until_the_reader_is_closed() {
         let r = RtcpReader::new(1234);

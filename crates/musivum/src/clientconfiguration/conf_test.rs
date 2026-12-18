@@ -307,7 +307,7 @@ fn test_script_match() {
     }
 }
 
-// New for musivum: what the original's tests do not come to in `GetConfiguration`. A rule
+// New for Musivum: what the original's tests do not come to in `GetConfiguration`. A rule
 // whose match fails is logged and passed over; a rule that is not merged is the answer on
 // its own, also when merged rules matched before it; and a rule may have no configuration.
 #[test]

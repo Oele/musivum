@@ -111,7 +111,7 @@ fn test_subscribe_pacer() {
     }
 }
 
-// New for musivum: the buckets that rates make, in their order, each with its label, its
+// New for Musivum: the buckets that rates make, in their order, each with its label, its
 // interval and its burst in nanoseconds. The expected values are what the original gives for
 // the same rates (printed by a Go test at the pin).
 #[test]
@@ -192,7 +192,7 @@ fn rates_make_the_buckets_of_the_original() {
     assert_eq!(2, p.buckets.lock().len());
 }
 
-// New for musivum: subscribes that come 100 ms apart, at rates of 3 and of 0.4 per second.
+// New for Musivum: subscribes that come 100 ms apart, at rates of 3 and of 0.4 per second.
 // The expected delays, in nanoseconds, are what the original gives.
 #[test]
 fn delays_of_spaced_subscribes_are_those_of_the_original() {

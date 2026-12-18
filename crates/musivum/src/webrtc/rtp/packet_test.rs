@@ -1885,7 +1885,7 @@ fn test_marshal_to_initializes_padding() {
     }
 }
 
-// New for musivum: the texts of the errors, which the original does not test. They are what
+// New for Musivum: the texts of the errors, which the original does not test. They are what
 // pion v1.10.5 prints for the same input.
 #[test]
 fn error_texts_are_pions() {
@@ -2004,7 +2004,7 @@ fn error_texts_are_pions() {
     assert_eq!("invalid RTP padding", p.marshal().unwrap_err().to_string());
 }
 
-// New for musivum: what `unmarshal` keeps is the buffer it was given, not a copy of it.
+// New for Musivum: what `unmarshal` keeps is the buffer it was given, not a copy of it.
 #[test]
 fn unmarshal_keeps_slices_of_the_buffer() {
     let raw_pkt = Bytes::from(vec![
@@ -2029,7 +2029,7 @@ fn unmarshal_keeps_slices_of_the_buffer() {
     assert_eq!(header, packet.header);
 }
 
-// New for musivum: which of the two sizes of the padding counts when both are set, which the
+// New for Musivum: which of the two sizes of the padding counts when both are set, which the
 // original does not test. The bytes are what pion v1.10.5 gives for the same packets.
 #[test]
 fn padding_size_of_the_header_goes_before_the_deprecated_one() {
@@ -2075,7 +2075,7 @@ fn padding_size_of_the_header_goes_before_the_deprecated_one() {
     );
 }
 
-// New for musivum: `String()` of the original, which it does not test. The text is what pion
+// New for Musivum: `String()` of the original, which it does not test. The text is what pion
 // v1.10.5 prints for this packet.
 #[test]
 fn display_is_pions_string() {

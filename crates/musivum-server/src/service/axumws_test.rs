@@ -1,4 +1,4 @@
-// New for musivum: the adapter over a real axum server on the loopback interface, with a
+// New for Musivum: the adapter over a real axum server on the loopback interface, with a
 // WebSocket client, under `WsSignalConnection` as the signalling endpoint will use it.
 
 use std::net::SocketAddr;

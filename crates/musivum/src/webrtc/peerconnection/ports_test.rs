@@ -1,4 +1,4 @@
-//! New for musivum: the addresses and ports a node listens at. Two connections of the layer
+//! New for Musivum: the addresses and ports a node listens at. Two connections of the layer
 //! over IPv6 only, over UDP and over TCP; both families at one node, and the settings that
 //! leave one out; an answer that leaves from the address it was asked at, on a node with two
 //! addresses; the ports of a node given to its connections in turn; the standalone port.

@@ -201,7 +201,7 @@ pub fn traffic_load_to_traffic_rate(traffic_load: Option<&TrafficLoad>) -> (f64,
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no tests. The expected values of these tests are
+    // New for Musivum: the original has no tests. The expected values of these tests are
     // what the original gives for the same inputs (printed by a Go test at the pin).
 
     fn rtp_stats(end_sec: i64, packets: u32, bytes: u64) -> livekit::RtpStats {

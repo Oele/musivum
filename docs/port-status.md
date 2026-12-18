@@ -302,7 +302,7 @@ At v1.13.11, the seven scenarios of `tests/netem`, three runs of each against ea
 a load average of 2, none flagged busy; `tests/netem/runs-v1.13.11/`,
 `node tests/netem/compare.js 'runs-v1.13.11/*/reference' 'runs-v1.13.11/*/musivum'`). The relay's loss has the
 same seed in every run, so the spread is that of timing. Medians [ranges], LiveKit against
-musivum: a clean network, no freeze in either. 2% random loss: 1 [0–1] freeze in each, 720p
+Musivum: a clean network, no freeze in either. 2% random loss: 1 [0–1] freeze in each, 720p
 throughout. 5% loss in bursts: 5 [4–5] freezes against 4 [3–4] (1.7 against 1.3 s), 720p
 throughout. 150 ms delay with jitter: 2 [2–3] freezes in each, both down to 360p (Musivum once
 to 180p); back at 720p within the run in none of LiveKit's runs, in two of Musivum's (22 and
@@ -348,7 +348,7 @@ of each scenario against each server, taken in turn; `tests/load/runs/`,
 `python3 -I tests/load/compare.py 'runs/*/reference' 'runs/*/musivum'`): every subscriber gets
 all its media in all runs, with no loss and no errors. Musivum's memory is 14 MB idle
 against 52, and 60 to 70% of LiveKit's at the peak. Steady CPU in cores, median [range],
-LiveKit against musivum: a 0.050 [0.049–0.051] against 0.050; b 0.232 [0.228–0.235] against
+LiveKit against Musivum: a 0.050 [0.049–0.051] against 0.050; b 0.232 [0.228–0.235] against
 0.166 [0.165–0.166]; c 0.321 [0.316–0.324] against 0.327 [0.326–0.329], 2% more; d
 0.217 [0.213–0.217] against 0.177 [0.176–0.177]. The load generator uses 5 to 7% more CPU
 against Musivum in a and b (0.093 against 0.088 cores, 0.280 against 0.263), the same in c

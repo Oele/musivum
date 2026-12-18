@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the original, payload by payload.
+//! New for Musivum: the port held against the original, payload by payload.
 //!
 //! `testdata/reference_output.txt` is everything the original package at the pin (and pion's
 //! `VP9Packet`, which it uses) says about each payload of `testdata/reference_payloads.txt`:

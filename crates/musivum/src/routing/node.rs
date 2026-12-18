@@ -149,7 +149,7 @@ mod tests {
     use super::*;
     use crate::telemetry::prometheus;
 
-    // New for musivum: the original has no test of the local node. A node made from the
+    // New for Musivum: the original has no test of the local node. A node made from the
     // configuration has its address and region, and serves; its statistics, once updated,
     // count the rooms and participants the room manager has counted, and have the system's
     // CPUs and memory. Other tests of the crate count rooms and participants at the same

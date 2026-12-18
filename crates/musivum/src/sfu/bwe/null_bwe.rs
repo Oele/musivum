@@ -179,7 +179,7 @@ mod tests {
         }
     }
 
-    // New for musivum: the original has no tests. An estimator is held as `Arc<dyn Bwe>`;
+    // New for Musivum: the original has no tests. An estimator is held as `Arc<dyn Bwe>`;
     // the null one behind that does nothing and answers with zero values.
     #[test]
     fn the_null_estimator_does_nothing_behind_the_trait() {

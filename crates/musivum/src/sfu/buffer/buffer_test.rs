@@ -1583,7 +1583,7 @@ fn test_get_temporal_layer_fps_for_spatial_out_of_range() {
     let _ = base.close_with_reason("test");
 }
 
-// New for musivum: the original has no test in which a read has to wait. A read waits, as a
+// New for Musivum: the original has no test in which a read has to wait. A read waits, as a
 // thread and as a task, until a packet is written, the stream is marked for a restart or the
 // buffer is closed.
 #[tokio::test(flavor = "multi_thread")]

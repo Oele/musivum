@@ -111,7 +111,7 @@ fn test_build_feedback_on_push() {
     }
 }
 
-// New for musivum: several reports one after the other, which the original does not test (its
+// New for Musivum: several reports one after the other, which the original does not test (its
 // cases end with the first report, so nothing there depends on the time of the last one). The
 // expected numbers of packets per feedback are what the original gives for the same pushes.
 #[test]

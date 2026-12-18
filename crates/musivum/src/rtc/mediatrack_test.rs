@@ -1280,7 +1280,7 @@ async fn test_media_track_subscriptions_resume_seeds_down_track() {
 }
 
 // -------------------------------------------------------------------
-// New for musivum: `add_receiver` with real buffers from a buffer factory, behind a fake
+// New for Musivum: `add_receiver` with real buffers from a buffer factory, behind a fake
 // `webrtc::RtpReceiver` and `sfu::TrackRemote`, and what follows from it (dynacast, muting,
 // closing). The original has no test of these.
 //
@@ -2059,7 +2059,7 @@ async fn closing_the_track_closes_it_and_lets_go_of_its_receivers() {
     );
 }
 
-// New for musivum: a receiver writes a packet to its down tracks on several threads only from
+// New for Musivum: a receiver writes a packet to its down tracks on several threads only from
 // 300 of them, with batch IO or without (see the header of mediatrack.rs).
 #[test]
 fn a_receiver_fans_out_on_several_threads_only_from_300_down_tracks() {

@@ -31,7 +31,7 @@ pub fn enum_bound<S>(names: &HashMap<i32, S>) -> i32 {
 mod tests {
     use super::*;
 
-    // New for musivum: upstream has no test for this file.
+    // New for Musivum: upstream has no test for this file.
     #[test]
     fn the_address_is_left_out_and_nothing_else() {
         assert_eq!(None, client_info_without_address(None));

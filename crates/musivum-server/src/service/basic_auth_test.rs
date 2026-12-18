@@ -1,4 +1,4 @@
-// New for musivum: upstream has no test of basic_auth.go. What `basic_auth` reads from a
+// New for Musivum: upstream has no test of basic_auth.go. What `basic_auth` reads from a
 // request, as Go's `r.BasicAuth()` reads it; the middleware is tested over a listener in
 // promserver_test.rs.
 

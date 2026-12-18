@@ -440,7 +440,7 @@ fn test_local_ip_addresses_from() {
 #[cfg(unix)]
 #[test]
 fn test_interfaces() {
-    // New for musivum: the list of the system has its loopback interface in it. (That the
+    // New for Musivum: the list of the system has its loopback interface in it. (That the
     // list is Go's, in its order, was seen once by running both on one machine.)
     let ifaces = interfaces().unwrap();
     let lo = ifaces
@@ -536,7 +536,7 @@ fn test_get_external_ip() {
 
 #[test]
 fn test_get_external_ip_answers() {
-    // New for musivum: what the exchange makes of answers that are late, not for it, or
+    // New for Musivum: what the exchange makes of answers that are late, not for it, or
     // without an address.
 
     // The first request is lost: it is sent again after 500 ms. With it comes an answer to
@@ -594,7 +594,7 @@ fn test_get_external_ip_answers() {
 
 #[test]
 fn test_get_external_ip_context() {
-    // New for musivum: a server that does not answer is waited for until the deadline, or
+    // New for Musivum: a server that does not answer is waited for until the deadline, or
     // until the context is cancelled.
     let silent = StunResponder::start(|_, _, _| vec![]);
     let servers = [silent.server()];
@@ -664,7 +664,7 @@ fn test_get_external_ip_context() {
 
 #[test]
 fn test_determine_ip() {
-    // New for musivum: the node's address through STUN, as `validate` finds it.
+    // New for Musivum: the node's address through STUN, as `validate` finds it.
     let responder = StunResponder::reflecting();
     let mut conf = RtcConfig {
         use_external_ip: true,

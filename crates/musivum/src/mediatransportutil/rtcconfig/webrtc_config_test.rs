@@ -381,7 +381,7 @@ fn loopback_only(mut conf: RtcConfig) -> RtcConfig {
 
 #[test]
 fn test_nat_1to1_address_rewrite_rules_more() {
-    // New for musivum: the cases the original's test leaves out, as the original has them.
+    // New for Musivum: the cases the original's test leaves out, as the original has them.
     assert_eq!(
         vec![
             IceAddressRewriteRule {
@@ -426,7 +426,7 @@ fn test_nat_1to1_address_rewrite_rules_more() {
 
 #[test]
 fn test_ip_net() {
-    // New for musivum: Go's net.ParseCIDR and IPNet.Contains, with what they gave in one
+    // New for Musivum: Go's net.ParseCIDR and IPNet.Contains, with what they gave in one
     // run of the original's filter.
     let probes = [
         "10.1.2.3",
@@ -496,7 +496,7 @@ fn test_ip_net() {
 
 #[test]
 fn test_local_interfaces() {
-    // New for musivum: the addresses a UDP mux of the original listens on.
+    // New for Musivum: the addresses a UDP mux of the original listens on.
     let ifaces = [
         iface("lo", true, true, &["127.0.0.1", "::1"]),
         iface(
@@ -562,7 +562,7 @@ fn test_local_interfaces() {
 
 #[test]
 fn test_host_candidate_ips() {
-    // New for musivum: what the rewrite rules make of the local addresses.
+    // New for Musivum: what the rewrite rules make of the local addresses.
     let local = ips(&["10.0.0.1", "10.0.0.2", "fd00::1"]);
     let candidates = |nat_1to1_ips: &[&str], include_internal| {
         let rules = nat_1to1_address_rewrite_rules(&strings(nat_1to1_ips), include_internal);
@@ -673,7 +673,7 @@ fn test_host_candidate_ips() {
 
 #[test]
 fn test_node_addresses() {
-    // New for musivum: the addresses the node listens at, a socket each, and what each is
+    // New for Musivum: the addresses the node listens at, a socket each, and what each is
     // advertised as: those a UDP mux of the original listens on, IPv6 among them, as the
     // filters leave them.
     let ifaces = [
@@ -790,7 +790,7 @@ fn test_node_addresses() {
 
 #[test]
 fn test_new_webrtc_config_development() {
-    // New for musivum: a configuration with nothing set, validated for development.
+    // New for Musivum: a configuration with nothing set, validated for development.
     let conf = new_webrtc_config(&loopback_only(validated(true)), true).unwrap();
 
     // The node's sockets: the port of `udp_port` at each local address, which is advertised
@@ -854,7 +854,7 @@ fn test_new_webrtc_config_development() {
 
 #[test]
 fn test_new_webrtc_config_options() {
-    // New for musivum: every option that is set shows where the description of
+    // New for Musivum: every option that is set shows where the description of
     // `new_webrtc_config` says it goes.
     let mut rtc_conf = loopback_only(validated(false));
     // An address set by hand.
@@ -1123,7 +1123,7 @@ fn test_new_webrtc_config_ports() {
 
 #[test]
 fn test_new_node_listens_on_the_tcp_port() {
-    // New for musivum: `new_node` opens the TCP listener of `tcp_port`, and none without.
+    // New for Musivum: `new_node` opens the TCP listener of `tcp_port`, and none without.
     // A free port is found by binding port 0 and letting it go.
     let free_port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -1149,7 +1149,7 @@ fn test_new_node_listens_on_the_tcp_port() {
 
 #[test]
 fn test_new_webrtc_config_says_what_is_not_applied() {
-    // New for musivum: an option the layer cannot honour is named in the log, and one
+    // New for Musivum: an option the layer cannot honour is named in the log, and one
     // that is not set is not.
     let mut rtc_conf = loopback_only(validated(true));
     rtc_conf.tcp_port = 7881;
@@ -1196,7 +1196,7 @@ fn test_new_webrtc_config_says_what_is_not_applied() {
 
 #[test]
 fn test_new_webrtc_config_external_ip() {
-    // New for musivum: the external address through STUN, from `validate` to a node. The
+    // New for Musivum: the external address through STUN, from `validate` to a node. The
     // STUN server is the test's own and the one local address is the loopback address, so
     // the address that is found and then tried from the outside is that one.
     let responder = StunResponder::reflecting();
@@ -1280,7 +1280,7 @@ fn test_new_webrtc_config_external_ip() {
 
 #[test]
 fn test_reachable_without_reflexive_candidates() {
-    // New for musivum: whether the STUN servers the original adds by itself lose anything.
+    // New for Musivum: whether the STUN servers the original adds by itself lose anything.
     let reachable = |addrs: &[&str]| reachable_without_reflexive_candidates(&ips(addrs));
     assert!(reachable(&["203.0.113.5"]));
     assert!(reachable(&["192.168.1.2", "203.0.113.5"]));

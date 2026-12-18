@@ -478,7 +478,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
 
-    // New for musivum: what runs on the library's own runtime (a caller on no runtime) can
+    // New for Musivum: what runs on the library's own runtime (a caller on no runtime) can
     // use the network, as every goroutine can.
     #[test]
     fn the_own_runtime_has_the_network() {

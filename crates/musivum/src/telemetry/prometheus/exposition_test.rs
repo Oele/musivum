@@ -1,4 +1,4 @@
-// New for musivum: the text format held against what the Go client LiveKit is built with
+// New for Musivum: the text format held against what the Go client LiveKit is built with
 // writes for the same collectors and values (testdata/exposition_test.go wrote the files,
 // and says how to write them again).
 

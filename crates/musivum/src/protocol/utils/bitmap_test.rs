@@ -84,7 +84,7 @@ fn test_bitmap() {
     assert_eq!(vec![3, 0, 4, 0, 0], vec![sm, ls, rs, lo, ro]);
 }
 
-// New for musivum: the size is rounded up as the original rounds it, which for most sizes is
+// New for Musivum: the size is rounded up as the original rounds it, which for most sizes is
 // to more than the next power of two (values run at the pin).
 #[test]
 fn the_size_is_rounded_up_as_the_original_rounds_it() {
@@ -112,7 +112,7 @@ fn the_size_is_rounded_up_as_the_original_rounds_it() {
     }
 }
 
-// New for musivum: ranges that begin or end at the edge of a word, where the original shifts
+// New for Musivum: ranges that begin or end at the edge of a word, where the original shifts
 // by 64 and Go gives zero for that; ranges that go around the end of the bitmap; the largest
 // values (values run at the pin).
 #[test]

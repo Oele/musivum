@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the original, client by client.
+//! New for Musivum: the port held against the original, client by client.
 //!
 //! `testdata/reference_output.txt` is what LiveKit's own package at the pin says about
 //! made-up clients and about pairs of versions; `testdata/reference_output_test.go` printed

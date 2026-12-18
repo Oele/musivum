@@ -350,7 +350,7 @@ const GO_TOKEN_FULL: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJBUE
 // The least token the Go original makes: no identity, and a video grant with nothing in it.
 const GO_TOKEN_MIN: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJBUEltdXNpdnVtVGVzdEtleSIsImV4cCI6NDk0ODIzMzU1NiwibmJmIjoxNzk0NjMzNTU2LCJpYXQiOjE3OTQ2MzM1NTYsInZpZGVvIjp7fX0.JqaFiRvVHVLNisXyxqSYpd8NerQimPuYGz4HyOsNunQ";
 
-// New for musivum: tokens made by the Go original are verified here, and everything they
+// New for Musivum: tokens made by the Go original are verified here, and everything they
 // grant is read as the original wrote it.
 #[test]
 fn verifies_the_tokens_of_the_go_implementation() {
@@ -585,7 +585,7 @@ const EXP_REQUIRED: &str =
     "token has invalid claims: token is missing required claim: exp claim is required";
 const SIGNATURE_INVALID: &str = "token signature is invalid: signature is invalid";
 
-// New for musivum: tokens that are unusual, written by hand and signed with the right
+// New for Musivum: tokens that are unusual, written by hand and signed with the right
 // secret. Each was given to the Go original (`ParseAPIToken`, then `Verify`; the same header
 // and the same claims, with the times of that moment), and what is expected here is what
 // the original did with it: whether it parsed and verified, the API key and the identity it
@@ -1281,7 +1281,7 @@ fn unusual_tokens_are_taken_and_refused_as_the_go_implementation_does() {
     );
 }
 
-// New for musivum: the room configuration in a token, which the original reads with
+// New for Musivum: the room configuration in a token, which the original reads with
 // protojson. What is expected is what the original did with the same token, and where this
 // code does not do as the original does, the test says so.
 #[test]
@@ -1471,7 +1471,7 @@ fn the_room_configuration_is_read_as_the_go_implementation_reads_it() {
     );
 }
 
-// New for musivum: where this code reads the claims of a token differently from the
+// New for Musivum: where this code reads the claims of a token differently from the
 // original. None of these is what a token of LiveKit's SDKs looks like.
 #[test]
 fn what_is_not_read_as_the_go_implementation_reads_it() {

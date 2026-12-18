@@ -62,7 +62,7 @@ fn pairs(keys: &[(&str, &str)]) -> Result<Vec<(String, String)>, Error> {
         .collect())
 }
 
-// New for musivum: key files as the YAML decoder of the original reads them. The expected
+// New for Musivum: key files as the YAML decoder of the original reads them. The expected
 // keys are what the Go original gave for the same text (sorted by key here).
 #[test]
 fn a_key_file_is_read_as_the_go_implementation_reads_it() {
@@ -212,7 +212,7 @@ fn a_key_file_is_read_as_the_go_implementation_reads_it() {
     }
 }
 
-// New for musivum: the key files the YAML decoder of the original refuses. The texts of the
+// New for Musivum: the key files the YAML decoder of the original refuses. The texts of the
 // errors are the original's as far as they are given here.
 #[test]
 fn a_key_file_that_the_go_implementation_refuses() {
@@ -277,7 +277,7 @@ fn a_key_file_that_the_go_implementation_refuses() {
     }
 }
 
-// New for musivum: where a key file is not read as the original reads it.
+// New for Musivum: where a key file is not read as the original reads it.
 #[test]
 fn a_key_file_that_is_not_read_as_the_go_implementation_reads_it() {
     // A tab at the start of a line is refused by the original ("found character that cannot
@@ -302,7 +302,7 @@ fn a_key_file_that_is_not_read_as_the_go_implementation_reads_it() {
     assert_eq!(pairs(&[]), keys_of(": x\n"));
 }
 
-// New for musivum: the providers that are not read from a file, which the original does not
+// New for Musivum: the providers that are not read from a file, which the original does not
 // test.
 #[test]
 fn the_providers_give_the_secret_of_a_key() {

@@ -337,7 +337,7 @@ impl RawDataChannel for MockLossyDataChannelWriter {
     }
 }
 
-// New for musivum: a writer made without a threshold never waits, whatever the channel has
+// New for Musivum: a writer made without a threshold never waits, whatever the channel has
 // buffered. That is pion without block write, which is what upstream runs with when no slow
 // threshold is configured.
 #[test]
@@ -365,7 +365,7 @@ fn a_writer_that_does_not_wait_sends_at_once() {
     );
 }
 
-// New for musivum: a write waits while the channel has more buffered than the threshold the
+// New for Musivum: a write waits while the channel has more buffered than the threshold the
 // writer was made with, goes out when the channel tells that it is at the threshold, and
 // fails at the deadline when it is not told. An unreliable writer waits the same way.
 #[test]
@@ -417,7 +417,7 @@ fn a_write_waits_for_the_buffered_amount_to_come_down_to_the_threshold() {
     assert!(time::since(t0) < SINGLE_WRITE_TIMEOUT);
 }
 
-// New for musivum: the texts of the errors are the original's, as a log shows them.
+// New for Musivum: the texts of the errors are the original's, as a log shows them.
 #[test]
 fn the_errors_have_the_texts_of_the_original() {
     assert_eq!(
@@ -452,7 +452,7 @@ fn the_errors_have_the_texts_of_the_original() {
     );
 }
 
-// New for musivum: the writer on channels of the connection layer, between two connections of
+// New for Musivum: the writer on channels of the connection layer, between two connections of
 // this process on the loopback interface. Without the wait every write is with the channel
 // at once and piles up there; with it a write goes to the channel only when what went before
 // has drained to the threshold, which the channel tells the writer beside its own handler;

@@ -1,6 +1,6 @@
 package telemetry_test
 
-// Written for musivum: what LiveKit's telemetry service sends as webhooks for a room, which
+// Written for Musivum: what LiveKit's telemetry service sends as webhooks for a room, which
 // `the_webhooks_of_a_room_are_those_of_the_go_original` in `events_test.rs` compares
 // musivum's with. It is laid over LiveKit's `pkg/telemetry` at the pin and writes what it
 // received, made comparable, to the file that MUSIVUM_WEBHOOK_GOLDEN names:

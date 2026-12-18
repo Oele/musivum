@@ -324,7 +324,7 @@ mod tests {
         }
     }
 
-    // New for musivum: the original has no tests. The expectations of the tests here are
+    // New for Musivum: the original has no tests. The expectations of the tests here are
     // what the original gives for the same lines and codecs (checked by running it).
     #[test]
     fn fmtp_lines_are_equal_when_their_parameters_are() {
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(params.payload_type, payload_type);
     }
 
-    // New for musivum: every set of parameters, as the original prints them.
+    // New for Musivum: every set of parameters, as the original prints them.
     #[test]
     fn the_parameters_of_the_codecs_are_those_of_the_original() {
         let h264 = |mode: u8, profile_level_id: &str| {

@@ -156,7 +156,7 @@ fn test_down_track_spreader_rejects_store_after_close() {
     assert_eq!(0, spreader.down_track_count());
 }
 
-// New for musivum: the workers of `broadcast_rtp` run on a fixed set of threads, as the
+// New for Musivum: the workers of `broadcast_rtp` run on a fixed set of threads, as the
 // original's goroutines run on Go's, and not on threads started for each packet. Every call
 // above the threshold has at least one worker that writes, so threads of each call's own
 // would show more than `num_cpu() + 1` of them over `num_cpu() + 2` calls.
@@ -212,7 +212,7 @@ fn test_broadcast_rtp_reuses_threads() {
     );
 }
 
-// New for musivum: the caller of `broadcast_rtp` is the first of its workers, as the thread
+// New for Musivum: the caller of `broadcast_rtp` is the first of its workers, as the thread
 // of the original's caller runs the goroutines while the caller waits, and the others are
 // started while there is work left: with writes that take a while, the caller writes the
 // first step itself and other threads write too.
@@ -271,7 +271,7 @@ fn test_broadcast_rtp_caller_is_a_worker() {
     assert!(threads.len() > 1, "only the caller wrote");
 }
 
-// New for musivum: a worker is started only while no other is on its way and there is work
+// New for Musivum: a worker is started only while no other is on its way and there is work
 // left. With writes that take no time the caller is done before a worker it started can
 // begin, so a call starts about one worker, where starting `numWorkers` of them at once (the
 // original's goroutines) wakes 15 more threads for each packet, on 16 processors.

@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the original, operation by operation.
+//! New for Musivum: the port held against the original, operation by operation.
 //!
 //! A script is a list of operations on statistics objects, one per line (`new R 1`,
 //! `r.update 1 <packet time> <sequence number> <time stamp> ...`, `r.proto 1`, ...). A Go

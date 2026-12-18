@@ -183,7 +183,7 @@ pub enum Error {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no tests. The messages are the original's.
+    // New for Musivum: the original has no tests. The messages are the original's.
     #[test]
     fn errors_have_the_messages_of_the_original() {
         let table = [

@@ -178,7 +178,7 @@ mod tests {
         }
     }
 
-    // New for musivum: the original has no tests. A codec is found by mime type and fmtp line
+    // New for Musivum: the original has no tests. A codec is found by mime type and fmtp line
     // before it is found by mime type alone, whatever the case of the mime type.
     #[test]
     fn the_fuzzy_search_prefers_the_same_fmtp_line() {

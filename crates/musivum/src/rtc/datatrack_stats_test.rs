@@ -1,4 +1,4 @@
-// New for musivum: the original has no test of these statistics. What is expected is the
+// New for Musivum: the original has no test of these statistics. What is expected is the
 // original's: it is what a Go test laid over `pkg/rtc` at v1.13.11 printed for the same
 // calls.
 

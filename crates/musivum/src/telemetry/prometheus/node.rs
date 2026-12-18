@@ -327,7 +327,7 @@ fn per_sec(prev: u64, curr: u64, secs: i64) -> f32 {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no test of the rates. Over ten seconds, the counters'
+    // New for Musivum: the original has no test of the rates. Over ten seconds, the counters'
     // differences per second, and the loads weighted by the time each sample stood for.
     #[test]
     fn a_rate_is_the_difference_per_second_over_the_history() {

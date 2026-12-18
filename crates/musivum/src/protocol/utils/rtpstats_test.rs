@@ -62,7 +62,7 @@ fn test_aggregate_rtp_stats_fec() {
     assert_eq!(5, stats.fec_packets_recovered);
 }
 
-// New for musivum: the sums, the rates over the whole span and the latest of the times. The
+// New for Musivum: the sums, the rates over the whole span and the latest of the times. The
 // values are the ones the original gives for these stats (run at the pin).
 #[test]
 fn stats_are_added_up_over_the_whole_span() {
@@ -141,7 +141,7 @@ fn stats_are_added_up_over_the_whole_span() {
     assert_eq!(None, stats.packet_drift);
 }
 
-// New for musivum: a time that is not set comes in three forms, a timestamp that is missing,
+// New for Musivum: a time that is not set comes in three forms, a timestamp that is missing,
 // 1970-01-01 (upstream writes `time.Unix(0, 0)` for the last PLI) and the year 1 (a
 // `time.Time{}`, for the last key frame and the last FIR). The values are the ones the
 // original gives for these stats (run at the pin).
@@ -288,7 +288,7 @@ fn times_that_are_not_set_come_out_as_the_original_gives_them() {
     assert_eq!(1.9999999986666666, stats.packet_rate);
 }
 
-// New for musivum: the sums wrap as the original's do (values run at the pin).
+// New for Musivum: the sums wrap as the original's do (values run at the pin).
 #[test]
 fn the_sums_wrap() {
     let start = Time::unix(1_700_000_000, 250_000_000);
@@ -317,7 +317,7 @@ fn the_sums_wrap() {
     assert_eq!(2, stats.rtt_current);
 }
 
-// New for musivum: holds what upstream does with the time of the last FIR, which it compares
+// New for Musivum: holds what upstream does with the time of the last FIR, which it compares
 // with the time of the last PLI instead of with itself (see the loop in `aggregate_rtp_stats`).
 #[test]
 fn the_last_fir_is_compared_with_the_last_pli_as_upstream() {

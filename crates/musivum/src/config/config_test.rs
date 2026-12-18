@@ -6,7 +6,7 @@
 // which the port does not have.
 // A temporary directory (`t.TempDir()`) is one under the build's `target`. The tests of
 // files with permissions are for Unix. The tests after `TestTURNCredentialsFile` are new
-// for musivum: they hold the port against what the original holds for the same input.
+// for Musivum: they hold the port against what the original holds for the same input.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -575,7 +575,7 @@ fn assert_equals_the_original(conf: Config, original: &str) -> usize {
     original.len()
 }
 
-// New for musivum: the configuration without a file is the original's, which is its
+// New for Musivum: the configuration without a file is the original's, which is its
 // `DefaultConfig` with what `NewConfig` derives.
 #[test]
 fn test_default_config_equals_the_original() {
@@ -584,7 +584,7 @@ fn test_default_config_equals_the_original() {
     assert_eq!(334, compared);
 }
 
-// New for musivum: LiveKit's sample file with the options it has as comments set
+// New for Musivum: LiveKit's sample file with the options it has as comments set
 // (testdata/make-sample.py made it) loads, strictly, and gives what the original holds for
 // it. What the file sets for parts Musivum leaves out is logged, a line each.
 #[test]
@@ -626,7 +626,7 @@ fn test_sample_config_equals_the_original() {
     assert_eq!(339, compared);
 }
 
-// New for musivum: a configuration that writes its values in the less common ways YAML has
+// New for Musivum: a configuration that writes its values in the less common ways YAML has
 // (numbers in other bases and with underscores, what YAML 1.1 takes for true and false,
 // numbers for strings, nulls, tags, anchors and merge keys, maps laid over the defaults)
 // gives what the original holds for it.
@@ -637,7 +637,7 @@ fn test_edge_config_equals_the_original() {
     assert_eq!(372, compared);
 }
 
-// New for musivum: what is wrong in a configuration is said in the original's words, all
+// New for Musivum: what is wrong in a configuration is said in the original's words, all
 // of it at once.
 #[test]
 fn test_errors_of_a_config_are_the_originals() {
@@ -648,7 +648,7 @@ fn test_errors_of_a_config_are_the_originals() {
     );
 }
 
-// New for musivum: without strict mode a key that is not known is passed over.
+// New for Musivum: without strict mode a key that is not known is passed over.
 #[test]
 fn test_config_unknown_keys_without_strict_mode() {
     let content = "unknown: 10\nroom:\n  empty_timeout: 10\n  nor_this: {a: [1, 2]}";
@@ -656,7 +656,7 @@ fn test_config_unknown_keys_without_strict_mode() {
     assert_eq!(10u32, conf.room.empty_timeout);
 }
 
-// New for musivum: the keys of the webhooks' dial guard (protocol's `WebHookConfig`) are read
+// New for Musivum: the keys of the webhooks' dial guard (protocol's `WebHookConfig`) are read
 // into the configuration the notifier is made from.
 #[test]
 fn test_webhook_dial_guard_keys() {
@@ -667,7 +667,7 @@ fn test_webhook_dial_guard_keys() {
     assert_eq!(vec!["192.0.2.8/29"], conf.web_hook.allowed_cidrs);
 }
 
-// New for musivum: the flags of the server's command line are laid over the file before
+// New for Musivum: the flags of the server's command line are laid over the file before
 // what follows from them is worked out, as in the original.
 #[test]
 fn test_new_config_with_flags() {
@@ -712,7 +712,7 @@ fn test_new_config_with_flags() {
     );
 }
 
-// New for musivum: `unmarshalKeys` of the original keeps the values that YAML has as
+// New for Musivum: `unmarshalKeys` of the original keeps the values that YAML has as
 // strings and drops the rest.
 #[test]
 fn test_unmarshal_keys_keeps_strings_only() {
@@ -731,7 +731,7 @@ fn test_unmarshal_keys_keeps_strings_only() {
     assert!(conf.keys.is_empty());
 }
 
-// New for musivum: the key file.
+// New for Musivum: the key file.
 #[cfg(unix)]
 #[test]
 fn test_validate_keys() {
@@ -776,7 +776,7 @@ fn test_validate_keys() {
     assert_eq!("EOF", conf.validate_keys().unwrap_err().to_string());
 }
 
-// New for musivum: the checks of the limits.
+// New for Musivum: the checks of the limits.
 #[test]
 fn test_limit_config_checks() {
     use crate::protocol::livekit;
@@ -876,7 +876,7 @@ fn test_limit_config_checks() {
     assert!(no_limit.check_data_blobs_size(&blobs));
 }
 
-// New for musivum: TURN over TLS, of the server's own or of one that is named.
+// New for Musivum: TURN over TLS, of the server's own or of one that is named.
 #[test]
 fn test_is_turns_enabled() {
     let mut conf = Config::default();
@@ -899,7 +899,7 @@ fn test_is_turns_enabled() {
     assert!(conf.is_turns_enabled());
 }
 
-// New for musivum: `os.ExpandEnv` and `homedir.Expand` for the path of the key file.
+// New for Musivum: `os.ExpandEnv` and `homedir.Expand` for the path of the key file.
 #[test]
 fn test_expand_key_file() {
     // set by cargo for every test

@@ -841,7 +841,7 @@ async fn test_codec_regression_closed_during_update() {
     assert_eq!(0, quality.regressions.load());
 }
 
-// New for musivum: upstream's check that a codec does not regress to itself has no test.
+// New for Musivum: upstream's check that a codec does not regress to itself has no test.
 // A quality regressed to itself would pass every subscriber update on to itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_codec_regression_to_same_codec() {

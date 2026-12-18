@@ -643,7 +643,7 @@ async fn test_a_second_participant_is_announced_to_the_first() {
     );
 }
 
-// New for musivum: the TURN credentials of a join are signed for the identity in the room
+// New for Musivum: the TURN credentials of a join are signed for the identity in the room
 // (`turn_quota_principal`), not for the session's participant ID, so that a rejoin of the
 // same identity counts against the same allocation quota (upstream's sub-fix #23 of
 // 042900449, livekit/livekit#5335, in `iceServersForParticipant`).

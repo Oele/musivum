@@ -121,7 +121,7 @@ fn test_vp8_helper_unmarshal() {
 
 // ------------------------------------------
 
-// New for musivum: the other function of helpers.go, which the original does not test.
+// New for Musivum: the other function of helpers.go, which the original does not test.
 #[test]
 fn vpx_picture_id_size_diff_is_the_change_in_bytes() {
     assert_eq!(0, vpx_picture_id_size_diff(false, false));

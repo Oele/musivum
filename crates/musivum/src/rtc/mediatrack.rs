@@ -446,7 +446,7 @@ impl MediaTrack {
             return 300;
         }
 
-        // musivum: 300 here too, see the header
+        // Musivum: 300 here too, see the header
         300
     }
 
@@ -471,7 +471,7 @@ impl MediaTrack {
             return (new_codec, false);
         };
 
-        // New for musivum: a stream that is announced again is left as it is, see the header.
+        // New for Musivum: a stream that is announced again is left as it is, see the header.
         if self.has_up_track_buffer(mime::normalize_mime_type(&track.codec().mime_type), &buff) {
             debugw!(
                 self.params.logger,
@@ -879,7 +879,7 @@ impl MediaTrack {
         (new_codec, true)
     }
 
-    // New for musivum: whether the receiver of the codec has this buffer already, i. e. the
+    // New for Musivum: whether the receiver of the codec has this buffer already, i. e. the
     // stream was added before. See the header.
     fn has_up_track_buffer(&self, mime_type: mime::MimeType, buff: &Arc<buffer::Buffer>) -> bool {
         let Some(wr) = self.media_track_receiver.receiver(mime_type) else {

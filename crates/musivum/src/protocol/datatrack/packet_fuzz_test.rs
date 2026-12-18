@@ -39,7 +39,7 @@ fn fuzz_packet_unmarshal() {
     for raw in datatracktest::generate_raw_data_packets(1, 1, 1, 4, 600, 10 * MILLISECOND) {
         seeds.push(raw);
     }
-    // New for musivum: the corpus is the 3 fixed vectors and 4 frames of 600 bytes in packets
+    // New for Musivum: the corpus is the 3 fixed vectors and 4 frames of 600 bytes in packets
     // of at most 256 (the generator leaves out a packet that does not marshal, silently).
     assert_eq!(3 + 4 * 3, seeds.len());
 

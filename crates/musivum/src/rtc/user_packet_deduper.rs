@@ -76,7 +76,7 @@ impl Default for UserPacketDeduper {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no tests. The expectations of these tests are what
+    // New for Musivum: the original has no tests. The expectations of these tests are what
     // the original gives for the same packets (printed by a Go test at the pin).
 
     fn packet(i: usize) -> livekit::UserPacket {

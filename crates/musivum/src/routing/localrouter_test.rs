@@ -4,7 +4,7 @@
 // tests before it are new for Musivum (below). Its `countingNode` is the fake of `LocalNode`,
 // whose calls are counted, and `require.Never` is a loop over the same span and tick.
 
-//! Tests of the local router, new for musivum: the original has none of it, and none of its
+//! Tests of the local router, new for Musivum: the original has none of it, and none of its
 //! signal client but `TestSignal` of `pkg/service`, which needs the service's signal server.
 //!
 //! A session started through the local router reaches the signal server of the node, which
@@ -290,7 +290,7 @@ async fn a_session_started_through_the_local_router_reaches_the_signal_server() 
     assert_eq!(livekit::NodeState::ShuttingDown, n.state());
 }
 
-// New for musivum: a room is created through the room manager registered on the bus for the
+// New for Musivum: a room is created through the room manager registered on the bus for the
 // router's node, and the local router answers for its one node.
 #[test]
 fn a_room_is_created_by_the_room_manager_of_the_node() {

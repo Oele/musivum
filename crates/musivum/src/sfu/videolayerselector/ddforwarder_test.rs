@@ -532,7 +532,7 @@ fn test_dd_forwarder_drops_unseen_structure() {
     assert!(fixture.forward(&mut f, &key, 0).is_some());
 }
 
-// New for musivum: the delta frame of the test above has an empty template, which the check
+// New for Musivum: the delta frame of the test above has an empty template, which the check
 // of the number of chains drops also without the check of the structure's key frame. Here
 // the delta frames fit the structure the forwarder has, and only that check drops the one
 // whose structure was not seen.

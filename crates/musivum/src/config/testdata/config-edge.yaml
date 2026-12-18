@@ -1,4 +1,4 @@
-# Written for musivum: a configuration that writes its values in the less common ways YAML
+# Written for Musivum: a configuration that writes its values in the less common ways YAML
 # has, to hold the reading of it against LiveKit's (go-edge.txt is what LiveKit holds for it).
 
 port: 0x1EA0 # a number in hexadecimal

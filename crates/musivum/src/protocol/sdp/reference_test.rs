@@ -1,4 +1,4 @@
-//! New for musivum: the port held against the original, line for line.
+//! New for Musivum: the port held against the original, line for line.
 //!
 //! The tests of the original leave out `get_ip` and `get_media_stream_track`, and have of
 //! `extract_stream_id`, `get_simulcast_rids` and `extract_dtls_role` one outcome each.

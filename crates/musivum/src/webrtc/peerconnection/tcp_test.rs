@@ -1,4 +1,4 @@
-//! New for musivum: ICE over TCP between two connections of the layer. The server's node
+//! New for Musivum: ICE over TCP between two connections of the layer. The server's node
 //! listens on a TCP port of the system's choosing on the loopback interface, and both
 //! connections take TCP candidates only, so whatever passes between them can have gone over
 //! the one stream the client dials.

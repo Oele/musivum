@@ -1,4 +1,4 @@
-// New for musivum: the generated code of the original has no tests. What the bus does in
+// New for Musivum: the generated code of the original has no tests. What the bus does in
 // place of psrpc's: a call reaches the server registered for its topic, a topic without one
 // gives psrpc's `ErrNoResponse`, and taking a replaced registration away leaves its
 // successor.

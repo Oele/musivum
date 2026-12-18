@@ -124,7 +124,7 @@ fn test_timed_aggregator() {
     }
 }
 
-// New for musivum: what the original's test leaves open (values run at the pin): a restart
+// New for Musivum: what the original's test leaves open (values run at the pin): a restart
 // that is not part of reading the aggregate, a restart at an older time after a read that
 // failed, and a reset.
 #[test]
@@ -173,7 +173,7 @@ fn a_restart_starts_from_the_time_it_is_given() {
     assert_eq!(0.0, ta.get_average());
 }
 
-// New for musivum: with whole numbers, what a sample adds is cut off towards zero (values
+// New for Musivum: with whole numbers, what a sample adds is cut off towards zero (values
 // run at the pin).
 #[test]
 fn whole_numbers_are_cut_off_towards_zero() {

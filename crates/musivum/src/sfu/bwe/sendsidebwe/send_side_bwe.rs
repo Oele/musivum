@@ -253,7 +253,7 @@ mod tests {
     use crate::go::time;
     use crate::sfu::bwe::Bwe;
 
-    // New for musivum: the original has no test of this file. The estimator behind the
+    // New for Musivum: the original has no test of this file. The estimator behind the
     // trait, as the rest of the server holds it: the calls reach the congestion detector,
     // and the one the original leaves to the bwe.NullBWE it embeds does nothing.
     #[test]

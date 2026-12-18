@@ -63,7 +63,7 @@ mod tests {
     use super::*;
     use crate::protocol::livekit;
 
-    // New for musivum: upstream has no test for this file; what it hands on to is tested in
+    // New for Musivum: upstream has no test for this file; what it hands on to is tested in
     // `guid`.
     #[test]
     fn the_helpers_are_those_of_guid() {

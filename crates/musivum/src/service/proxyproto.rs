@@ -483,7 +483,7 @@ mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
 
-    // New for musivum: the binary header (version 2) of an IPv6 client, read and passed by.
+    // New for Musivum: the binary header (version 2) of an IPv6 client, read and passed by.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_version_2_header_names_the_client() {
         let l = net::listen("tcp4", "127.0.0.1:0").unwrap();
@@ -515,7 +515,7 @@ mod tests {
         drop(client.await.unwrap());
     }
 
-    // New for musivum: the text header (version 1) UNKNOWN keeps the connection's address.
+    // New for Musivum: the text header (version 1) UNKNOWN keeps the connection's address.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unknown_version_1_header_keeps_the_address() {
         let l = net::listen("tcp4", "127.0.0.1:0").unwrap();

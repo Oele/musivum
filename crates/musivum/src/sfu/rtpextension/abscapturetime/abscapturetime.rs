@@ -115,7 +115,7 @@ fn be_uint64(b: &[u8]) -> u64 {
     u64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
 }
 
-// New for musivum: the original has no tests.
+// New for Musivum: the original has no tests.
 #[cfg(test)]
 mod tests {
     use super::*;

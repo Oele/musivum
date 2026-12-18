@@ -50,7 +50,7 @@ impl VideoLayer {
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no test of this file.
+    // New for Musivum: the original has no test of this file.
     #[test]
     fn layers_compare_by_spatial_then_temporal() {
         let a = VideoLayer {

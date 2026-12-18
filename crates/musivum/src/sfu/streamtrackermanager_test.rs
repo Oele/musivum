@@ -1,4 +1,4 @@
-// New for musivum: the original has no test of this file. What is expected in these tests is
+// New for Musivum: the original has no test of this file. What is expected in these tests is
 // what the original does at the same steps: a Go test that takes them, laid over `pkg/sfu` at
 // the pin with `go test -overlay`, printed the events and the states, and its lines are the
 // texts here (which is why they are written the way Go writes slices). The steps of

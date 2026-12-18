@@ -112,7 +112,7 @@ mod tests {
         })
     }
 
-    // New for musivum: the original has no tests. The numbers are what the original gives
+    // New for Musivum: the original has no tests. The numbers are what the original gives
     // for its default configuration (checked by running it).
     #[test]
     fn a_congesting_probe_backs_the_interval_off_up_to_the_maximum() {

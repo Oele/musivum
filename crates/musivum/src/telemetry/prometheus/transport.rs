@@ -1,5 +1,5 @@
 //! The counters of the WebRTC layer's nodes, the sockets every peer connection shares. New
-//! for musivum: LiveKit has no such metrics, and pion's UDP mux drops a datagram from an
+//! for Musivum: LiveKit has no such metrics, and pion's UDP mux drops a datagram from an
 //! address it knows no connection for without counting it. Here such datagrams are counted,
 //! which shows from the outside whether a client's packets reach the server and find their
 //! connection.

@@ -372,7 +372,7 @@ mod tests {
         buffer::VideoLayer { spatial, temporal }
     }
 
-    // New for musivum: the original has no tests. The three orders, as the comments of the
+    // New for Musivum: the original has no tests. The three orders, as the comments of the
     // original's `Less` functions give them.
     #[test]
     fn the_sorters_order_as_the_original() {

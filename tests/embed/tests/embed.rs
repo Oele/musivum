@@ -1,4 +1,4 @@
-//! New for musivum: `musivum_server::embed` as asaroton uses it. Musivum is started in this
+//! New for Musivum: `musivum_server::embed` as asaroton uses it. Musivum is started in this
 //! process without an HTTP listener of its own, on loopback ports 39601 to 39607 (39620 to
 //! 39639 for TURN relays, which no test allocates); its routes are nested under asaroton's
 //! prefix in an application of the test's own, served with `ConnectInfo<SocketAddr>`, which
@@ -534,7 +534,7 @@ async fn musivum_runs_inside_another_server() {
     embedded.shutdown(Duration::from_secs(5)).await;
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     assert_ports_free();
-    // the routes answer no more and hold nothing of musivum: the events end while the
+    // the routes answer no more and hold nothing of Musivum: the events end while the
     // application goes on
     let (status, _, _) = get(app, &format!("{PREFIX}/rtc/validate?access_token={token}")).await;
     assert_eq!(503, status);
@@ -595,7 +595,7 @@ async fn musivum_runs_inside_another_server() {
     assert!(!seen.iter().any(|e| e == "room_started"), "{seen:?}");
 }
 
-// New for musivum: the shutdown for a restart of the embedding server sends the participants
+// New for Musivum: the shutdown for a restart of the embedding server sends the participants
 // back (a leave with the action RECONNECT, as LiveKit's `IssueFullReconnect` does) where the
 // plain shutdown sends them away (DISCONNECT), and its events say so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -97,7 +97,7 @@ impl Handler for UnimplementedHandler {}
 mod tests {
     use super::*;
 
-    // New for musivum: the original has no test of this file. What the original's
+    // New for Musivum: the original has no test of this file. What the original's
     // `UnimplementedHandler` answers, and that the fake records and answers as configured.
     #[test]
     fn unimplemented_handler_answers_as_the_original() {

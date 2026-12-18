@@ -574,7 +574,7 @@ fn normalize(r: &http::Request<bytes::Bytes>) -> serde_json::Value {
     })
 }
 
-// New for musivum: the webhooks of a room, from its start to its end, as a receiver gets them
+// New for Musivum: the webhooks of a room, from its start to its end, as a receiver gets them
 // (the body as JSON, the headers, and the claims of the token in `Authorization`), compared
 // with what LiveKit's telemetry service sends for the same calls: `testdata/webhooks_test.go`,
 // run at the pin, wrote `testdata/webhooks_of_the_go_original.json`.
