@@ -396,7 +396,6 @@ async fn test_buffer_fec_zeroes_mutable_extensions() {
                     },
                 ],
                 codecs: vec![vp8_codec(), flex_fec_codec()],
-                ..Default::default()
             },
             &vp8_codec().rtp_codec_capability,
             0,
