@@ -180,6 +180,14 @@ hard-coded.
    iOS did; with the fix none. `third_party/rtc` has pion's rule
    (`isSendAllowed`: no reuse of a transceiver that sends, or whose section the other side's
    latest offer marks sendonly or inactive).
+10. **A data channel made during the SCTP handshake never opens.** `rtc` dials a new channel
+   on any SCTP association it has, also one still handshaking, and then its open message
+   does not reach the other side and the channel stays connecting. A channel LiveKit makes
+   when first needed, right after a connection is up, could be lost this way; LiveKit's test
+   of rejected data track channels, which makes its first channel as soon as ICE is
+   connected, failed now and then for it (found on 2026-12-18). `third_party/rtc` dials only
+   on an association whose handshake is complete, and leaves the others to the connected
+   procedure, as for a channel made before the association.
 
 None of these changes the structure of the port.
 

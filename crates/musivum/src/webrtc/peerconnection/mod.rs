@@ -1750,3 +1750,7 @@ fn media_kinds(sdp: &str) -> Vec<(String, RtpCodecType)> {
 #[cfg(test)]
 #[path = "peerconnection_test.rs"]
 mod peerconnection_test;
+
+#[cfg(test)]
+#[path = "sctp_handshake_test.rs"]
+mod sctp_handshake_test;

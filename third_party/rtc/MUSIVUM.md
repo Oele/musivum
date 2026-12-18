@@ -1,8 +1,8 @@
-# rtc, with a transceiver's codecs as pion has them, pion's DTLS retransmission setting, and pion's rule for reusing a transceiver
+# rtc, with a transceiver's codecs as pion has them, pion's DTLS retransmission setting, pion's rule for reusing a transceiver, and data channels made during the SCTP handshake
 
 This directory is the crate `rtc` 0.21.3 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
 or Apache-2.0: the two licence files here are that repository's) as published on crates.io,
-with three source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
+with four source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
 the licences and the README are here: its examples, tests, documents and scripts are not
 needed to build it as a dependency. The README links to the upstream checkout for those files.
 
@@ -105,8 +105,29 @@ client's microphone stays recvonly, a section the client offered to receive on i
 taken, and a track with no such section gets a transceiver of its own. It fails on the
 published crate.
 
+The fourth change: `RTCPeerConnection::create_data_channel` (`src/peer_connection/mod.rs`)
+opens a new channel's data transport at once only on an association whose handshake is
+complete (`Association::is_handshaking`). The crate took any association in the transport's
+map, and one is there from the first INIT on (the DTLS client's from its own, the other side's
+from the one it receives) until the handshake ends. A channel dialed on it then stayed
+connecting: its `DATA_CHANNEL_OPEN` did not reach the other side, and the connected procedure
+(`SCTPHandshakeComplete` in `src/peer_connection/handler/datachannel.rs`) passed it over as
+dialed. Now such a channel waits for that procedure, as one made before the association is.
+pion opens a channel at once only when its association is up (`SCTPTransport.Start` keeps it
+only after `sctp.Client` has returned, which waits for the handshake).
+
+Why: LiveKit makes a data channel when it is first needed (the data track channel of a
+subscriber, `createDataChannelIfEmpty`), which can fall right after a connection is up; and
+LiveKit's own test `TestRejectedDataTrackChannelsReleaseAdmissionSlots`, ported in
+`crates/musivum/src/rtc/transport_test.rs`, makes its first channel as soon as ICE is
+connected and failed now and then for this (three times on GitHub's runners in a week, in 16
+of 40 runs on a busy machine). Test: `test_a_data_channel_made_during_the_sctp_handshake_opens`
+(`crates/musivum/src/webrtc/peerconnection/sctp_handshake_test.rs`) drives two of the crate's
+connections by hand and makes a channel on either side after each of the first datagrams once
+both are connected; every one has to open on both sides. It fails on the published crate.
+
 It is used through `[patch.crates-io]`. To move to a newer rtc: replace the sources with the
 new version's and apply `MUSIVUM.patch` (made with `diff -ruN a b` against the published
 crate). If the change is accepted upstream, this directory goes away; the codec part was
-proposed there as webrtc-rs/rtc#328 (an issue, 2026-11-15); the transceiver reuse has not
-been proposed yet.
+proposed there as webrtc-rs/rtc#328 (an issue, 2026-11-15); the transceiver reuse and the
+channels made during the handshake have not been proposed yet.

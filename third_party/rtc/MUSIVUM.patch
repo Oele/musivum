@@ -1,6 +1,6 @@
 diff -ruN a/src/peer_connection/configuration/setting_engine.rs b/src/peer_connection/configuration/setting_engine.rs
---- a/src/peer_connection/configuration/setting_engine.rs
-+++ b/src/peer_connection/configuration/setting_engine.rs
+--- a/src/peer_connection/configuration/setting_engine.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/peer_connection/configuration/setting_engine.rs	2026-12-08 10:45:01.103416660 +0100
 @@ -358,6 +358,8 @@
      pub(crate) replay_protection: ReplayProtection,
      pub(crate) sdp_media_level_fingerprints: bool,
@@ -26,8 +26,8 @@ diff -ruN a/src/peer_connection/configuration/setting_engine.rs b/src/peer_conne
      /// per candidate, and the amount of time between connection attempts.
      ///
 diff -ruN a/src/peer_connection/handler/dtls.rs b/src/peer_connection/handler/dtls.rs
---- a/src/peer_connection/handler/dtls.rs
-+++ b/src/peer_connection/handler/dtls.rs
+--- a/src/peer_connection/handler/dtls.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/peer_connection/handler/dtls.rs	2026-12-08 10:45:01.105777784 +0100
 @@ -554,6 +554,8 @@
                  disable_certificate_fingerprint_verification: false,
                  replay_protection: Default::default(),
@@ -47,8 +47,8 @@ diff -ruN a/src/peer_connection/handler/dtls.rs b/src/peer_connection/handler/dt
          )
          .expect("transport");
 diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
---- a/src/peer_connection/internal.rs
-+++ b/src/peer_connection/internal.rs
+--- a/src/peer_connection/internal.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/peer_connection/internal.rs	2026-12-08 10:45:01.109157129 +0100
 @@ -136,6 +136,7 @@
              disable_certificate_fingerprint_verification: setting_engine
                  .disable_certificate_fingerprint_verification,
@@ -58,8 +58,8 @@ diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
          })?;
  
 diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
---- a/src/peer_connection/mod.rs
-+++ b/src/peer_connection/mod.rs
+--- a/src/peer_connection/mod.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/peer_connection/mod.rs	2026-12-18 08:54:18.458663728 +0100
 @@ -1451,6 +1451,9 @@
                          };
  
@@ -75,7 +75,7 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                              }
  
 -                            transceiver.set_codec_preferences_from_remote_description(
-+                            // musivum's patch: the preferences stay, as pion's do.
++                            // Musivum's patch: the preferences stay, as pion's do.
 +                            transceiver.set_remote_codecs_from_remote_description(
                                  media,
                                  &self.media_engine,
@@ -97,13 +97,36 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
 -                            media,
 -                            &self.media_engine,
 -                        )?;
-+                        // musivum's patch: the preferences stay, as pion's do.
++                        // Musivum's patch: the preferences stay, as pion's do.
 +                        transceiver
 +                            .set_remote_codecs_from_remote_description(media, &self.media_engine)?;
                      }
                  }
              }
-@@ -2126,10 +2131,9 @@
+@@ -2020,13 +2025,19 @@
+         // role — but if it somehow is not resolved, there is no correct parity to pick, and
+         // "wait for the connected procedure" is the right answer rather than an error. That is
+         // the ordinary path for every channel created before negotiation.
++        //
++        // Musivum: only an association whose handshake is complete. One that is still
++        // handshaking (on either side, from the INIT until the COOKIE ECHO or ACK) is in the
++        // map already, and a channel dialed on it could stay connecting: its DATA_CHANNEL_OPEN
++        // did not reach the peer, and the connected procedure passes it over as dialed. Such a
++        // channel waits for that procedure, as one made before the association is.
+         let dtls_role = self.dtls_transport().role();
+         if let Some(handle) = self
+             .sctp_transport()
+             .sctp_associations
+-            .keys()
+-            .next()
+-            .copied()
++            .iter()
++            .find(|(_, association)| !association.is_handshaking())
++            .map(|(handle, _)| *handle)
+             && matches!(dtls_role, RTCDtlsRole::Client | RTCDtlsRole::Server)
+         {
+             let max_channels = self.sctp_transport().max_channels();
+@@ -2126,10 +2137,9 @@
          let (track, send_encodings, codec_preferences) =
              self.normalize_sender_track(track, send_encodings)?;
          for (id, transceiver) in self.rtp_transceivers.iter_mut().enumerate() {
@@ -118,8 +141,8 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                      RTCRtpSenderInternal::new(track.kind(), track, vec![], send_encodings);
  
 diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/transport/dtls/mod.rs
---- a/src/peer_connection/transport/dtls/mod.rs
-+++ b/src/peer_connection/transport/dtls/mod.rs
+--- a/src/peer_connection/transport/dtls/mod.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/peer_connection/transport/dtls/mod.rs	2026-12-08 10:45:01.106922609 +0100
 @@ -14,7 +14,7 @@
  use shared::error::{Error, Result};
  use shared::{TransportContext, TransportProtocol};
@@ -191,8 +214,8 @@ diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/tran
              })
          };
 diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
---- a/src/rtp_transceiver/internal.rs
-+++ b/src/rtp_transceiver/internal.rs
+--- a/src/rtp_transceiver/internal.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/rtp_transceiver/internal.rs	2026-12-12 18:30:52.571823086 +0100
 @@ -4,7 +4,7 @@
  use crate::rtp_transceiver::rtp_receiver::internal::RTCRtpReceiverInternal;
  use crate::rtp_transceiver::rtp_sender::internal::RTCRtpSenderInternal;
@@ -233,7 +256,7 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
                  return Err(Error::ErrRTPTransceiverCodecUnsupported);
              }
          }
-+        // musivum's patch: as pion's `RTPTransceiver.SetCodecPreferences` keeps them.
++        // Musivum's patch: as pion's `RTPTransceiver.SetCodecPreferences` keeps them.
 +        let codecs = filter_unattached_rtx(codecs);
  
          if let Some(sender) = self.sender_mut() {
@@ -301,7 +324,7 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 +        self.set_codec_preferences(codecs, media_engine)
 +    }
 +
-+    // musivum's patch: a remote description for a transceiver that was there before it keeps
++    // Musivum's patch: a remote description for a transceiver that was there before it keeps
 +    // the codec preferences, as pion's does (it sets them only for a transceiver a remote offer
 +    // creates, above), where this crate replaced them each time. What the description gives is
 +    // what the receiver maps incoming payload types through, and is returned.
@@ -331,8 +354,8 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
      }
  }
 diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/rtp_receiver/internal.rs
---- a/src/rtp_transceiver/rtp_receiver/internal.rs
-+++ b/src/rtp_transceiver/rtp_receiver/internal.rs
+--- a/src/rtp_transceiver/rtp_receiver/internal.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/rtp_transceiver/rtp_receiver/internal.rs	2026-12-12 18:30:52.571823086 +0100
 @@ -7,8 +7,8 @@
  };
  use crate::rtp_transceiver::rtp_sender::rtp_capabilities::RTCRtpCapabilities;
@@ -348,7 +371,7 @@ diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/r
  
      receive_codings: Vec<RTCRtpCodingParameters>,
      receive_codecs: Vec<RTCRtpCodecParameters>,
-+    // musivum's patch: the codecs the latest remote description gave this receiver's media
++    // Musivum's patch: the codecs the latest remote description gave this receiver's media
 +    // section, see `get_codec_preferences`.
 +    remote_codecs: Option<Vec<RTCRtpCodecParameters>>,
  
@@ -375,7 +398,7 @@ diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/r
                  codec_parameters_fuzzy_search(&codec.rtp_codec, &media_engine_codecs);
              if match_type != CodecMatch::None {
 -                filtered_codecs.push(c);
-+                // musivum's patch: the preferred codec, as pion's `RTPTransceiver.getCodecs`
++                // Musivum's patch: the preferred codec, as pion's `RTPTransceiver.getCodecs`
 +                // keeps it (its fmtp line, its payload type, of its feedback what the media
 +                // engine has for the codec), where this crate took the media engine's.
 +                let mut codec = codec.clone();
@@ -418,7 +441,7 @@ diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/r
 -        }
 -
 -        filtered_codecs
-+        // musivum's patch: what the preferences leave out stays out, and an RTX whose codec is
++        // Musivum's patch: what the preferences leave out stays out, and an RTX whose codec is
 +        // not there goes, as pion's `RTPTransceiver.getCodecs` has it; this crate added the
 +        // media engine's repair codecs (RTX of a kept codec, FEC, RED) back.
 +        filter_unattached_rtx(filtered_codecs)
@@ -429,7 +452,7 @@ diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/r
          // self.last_returned_parameters = None;
      }
  
-+    // musivum's patch: every caller of this function maps incoming payload types through what
++    // Musivum's patch: every caller of this function maps incoming payload types through what
 +    // it gives. That is the codecs the latest remote description gave this media section (pion
 +    // maps them through its media engine, which has what was negotiated), and the preferences
 +    // only until there is one, since the preferences no longer follow remote descriptions.
@@ -445,7 +468,7 @@ diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/r
          self.last_returned_parameters = None;
      }
  
-+    // musivum's patch: see `get_codec_preferences`. The parameters are made anew, as at every
++    // Musivum's patch: see `get_codec_preferences`. The parameters are made anew, as at every
 +    // remote description before: what the media engine negotiated may have changed.
 +    pub(crate) fn set_remote_codecs(&mut self, codecs: Vec<RTCRtpCodecParameters>) {
 +        self.remote_codecs = Some(codecs);
@@ -456,8 +479,8 @@ diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/r
          self.track = track;
      }
 diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp_sender/internal.rs
---- a/src/rtp_transceiver/rtp_sender/internal.rs
-+++ b/src/rtp_transceiver/rtp_sender/internal.rs
+--- a/src/rtp_transceiver/rtp_sender/internal.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/rtp_transceiver/rtp_sender/internal.rs	2026-12-12 18:30:52.571823086 +0100
 @@ -3,6 +3,7 @@
  use crate::peer_connection::configuration::interceptor_registry::create_stream_info;
  use crate::peer_connection::configuration::media_engine::MediaEngine;
@@ -471,7 +494,7 @@ diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp
                  .get_rtp_parameters_by_kind(self.kind(), RTCRtpTransceiverDirection::Sendonly);
  
 -            rtp_parameters.codecs = self.send_codecs.clone();
-+            // musivum's patch: the transceiver's codecs, as pion's `RTPSender.GetParameters`
++            // Musivum's patch: the transceiver's codecs, as pion's `RTPSender.GetParameters`
 +            // gives them (the media engine's of this kind until preferences are set), where
 +            // this crate gave the preferences only.
 +            rtp_parameters.codecs =
@@ -480,8 +503,8 @@ diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp
              self.last_returned_parameters = Some(RTCRtpSendParameters {
                  rtp_parameters,
 diff -ruN a/src/rtp_transceiver/rtp_sender/rtp_codec.rs b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
---- a/src/rtp_transceiver/rtp_sender/rtp_codec.rs
-+++ b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
+--- a/src/rtp_transceiver/rtp_sender/rtp_codec.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/src/rtp_transceiver/rtp_sender/rtp_codec.rs	2026-12-12 18:30:52.571823086 +0100
 @@ -254,21 +254,23 @@
          .find_map(|value| value.trim().parse::<PayloadType>().ok())
  }
@@ -501,7 +524,7 @@ diff -ruN a/src/rtp_transceiver/rtp_sender/rtp_codec.rs b/src/rtp_transceiver/rt
 -        .map_or(mime_type.as_str(), |(_, subtype)| subtype);
 -
 -    matches!(subtype, "rtx" | "ulpfec" | "red") || subtype.starts_with("flexfec")
-+/// musivum's patch: pion's `filterUnattachedRTX`, which takes the RTX codecs whose primary
++/// Musivum's patch: pion's `filterUnattachedRTX`, which takes the RTX codecs whose primary
 +/// codec (their `apt`) is not among `codecs` away. It takes the place of `is_repair_codec`,
 +/// with which the transceiver's codecs added the media engine's repair codecs (RTX, FEC, RED)
 +/// to codec preferences that left them out; pion adds nothing.

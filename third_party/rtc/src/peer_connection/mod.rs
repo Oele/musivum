@@ -2025,13 +2025,19 @@ impl RTCPeerConnection {
         // role — but if it somehow is not resolved, there is no correct parity to pick, and
         // "wait for the connected procedure" is the right answer rather than an error. That is
         // the ordinary path for every channel created before negotiation.
+        //
+        // Musivum: only an association whose handshake is complete. One that is still
+        // handshaking (on either side, from the INIT until the COOKIE ECHO or ACK) is in the
+        // map already, and a channel dialed on it could stay connecting: its DATA_CHANNEL_OPEN
+        // did not reach the peer, and the connected procedure passes it over as dialed. Such a
+        // channel waits for that procedure, as one made before the association is.
         let dtls_role = self.dtls_transport().role();
         if let Some(handle) = self
             .sctp_transport()
             .sctp_associations
-            .keys()
-            .next()
-            .copied()
+            .iter()
+            .find(|(_, association)| !association.is_handshaking())
+            .map(|(handle, _)| *handle)
             && matches!(dtls_role, RTCDtlsRole::Client | RTCDtlsRole::Server)
         {
             let max_channels = self.sctp_transport().max_channels();
