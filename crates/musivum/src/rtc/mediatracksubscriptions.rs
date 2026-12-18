@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/mediatracksubscriptions.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/mediatracksubscriptions.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - `NewMediaTrackSubscriptions` is `MediaTrackSubscriptions::new` and gives an `Arc`; the
@@ -15,14 +15,14 @@
 // - The three callbacks, plain fields upstream that are set before the first subscriber
 //   comes, are behind a lock each, as their setters take `&self`; a subscribed track is
 //   given the ones there are when it is made, as upstream.
-// - `dtState`, which the callback of the binding reads and `add_subscriber` writes once
-//   after handing the callback over, is behind a lock of its own.
 // - The two errors are variants of the package's `Error`.
 // - `rtpSender.ReplaceTrack(downTrack)` on a cached transceiver whose sender has sent binds
 //   the down track before it returns in pion, and so calls the callback of its binding from
 //   inside `AddSubscriber`; the seam to the WebRTC library (`webrtc::RtpSender::replace_track`)
 //   binds it later, on the connection's task, and a failure to bind is reported to that
-//   callback, not returned (see `docs/webrtc-library.md`, "Third round"). The error of
+//   callback, not returned (see `docs/webrtc-library.md`, "Third round"). The state of the
+//   reused transceiver waits in the subscribed track (`pending_seed`) until that bind, as
+//   upstream it waits for a bind that comes later. The error of
 //   `existingTransceiver.Stop()`, which the original drops, is dropped.
 // - `GetAllSubscribersForMime` passes over a subscribed track without a down track, where
 //   the original would dereference nil.
@@ -36,14 +36,13 @@ use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
-use parking_lot::{Mutex, RwLock};
+use parking_lot::RwLock;
 
 use super::{
     DirectionConfig, Error, OnDownTrackCreated, OnSubscriberAudioCodecChange,
     OnSubscriberMaxQualityChange, ReceiverConfig, SubscribedTrack, SubscribedTrackParams,
     WrappedReceiver, is_red_enabled,
 };
-use crate::go::atomic;
 use crate::go::time;
 use crate::protocol::codecs::mime;
 use crate::protocol::livekit;
@@ -184,8 +183,6 @@ impl MediaTrackSubscriptions {
         })?;
 
         // Bind callback can happen from replaceTrack, so set it up early
-        let reusing_transceiver = Arc::new(atomic::Bool::default());
-        let dt_state = Arc::new(Mutex::new(sfu::DownTrackState::default()));
         let down_track = sub_track.dt().clone();
         // the `defer` of the original, with its `added`
         let mut close_unless_added = CloseDownTrackUnlessAdded {
@@ -197,8 +194,6 @@ impl MediaTrackSubscriptions {
             let weak_down_track = Arc::downgrade(&down_track);
             let wr = wr.clone();
             let media_track = self.params.media_track.clone();
-            let reusing_transceiver = reusing_transceiver.clone();
-            let dt_state = dt_state.clone();
             let track_id = track_id.clone();
             down_track.on_binding(move |err| {
                 // Both are there while the down track calls: it is the subscribed track's.
@@ -214,10 +209,8 @@ impl MediaTrackSubscriptions {
                     return;
                 }
                 let sub = sub_track.subscriber();
-                if reusing_transceiver.load() {
-                    debugw!(sub.get_logger(), "seeding downtrack state", "trackID" => track_id);
-                    let dt_state = dt_state.lock().clone();
-                    down_track.seed_state(dt_state);
+                if let Some(dt_state) = sub_track.pending_seed.swap(None) {
+                    down_track.seed_state((*dt_state).clone());
                 }
                 if let Err(err) = wr.add_down_track(down_track.clone())
                     && err != sfu::Error::ReceiverClosed
@@ -252,8 +245,7 @@ impl MediaTrackSubscriptions {
 
         // try cached RTP senders for a chance to replace track
         let mut replaced_track = false;
-        let (existing_transceiver, cached_state) = sub.get_cached_down_track(&track_id);
-        *dt_state.lock() = cached_state;
+        let (existing_transceiver, dt_state) = sub.get_cached_down_track(&track_id);
         if let Some(existing_transceiver) = existing_transceiver {
             debugw!(
                 sub.get_logger(),
@@ -262,7 +254,7 @@ impl MediaTrackSubscriptions {
                 "publisherID" => sub_track.publisher_id(),
                 "trackID" => track_id,
             );
-            reusing_transceiver.store(true);
+            sub_track.pending_seed.store(Some(Arc::new(dt_state)));
             let rtp_sender = existing_transceiver.sender();
             if let Some(rtp_sender) = rtp_sender {
                 // replaced track will bind immediately without negotiation, SetTransceiver first before bind
@@ -292,7 +284,7 @@ impl MediaTrackSubscriptions {
                 // will happen and that will notify remote of this stopped
                 // transceiver
                 let _ = existing_transceiver.stop();
-                reusing_transceiver.store(false);
+                sub_track.pending_seed.store(None);
             }
         }
 

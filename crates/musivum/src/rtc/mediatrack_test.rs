@@ -1,8 +1,9 @@
-// Ported from LiveKit, pkg/rtc/mediatrack_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/mediatrack_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
-// Changes: translated from Go to Rust; the subtests of `TestGetQualityForDimension` are
-// blocks that carry their names in the assertion messages. The tests after the six of the
-// original here are new for Musivum, and say so.
+// Changes: translated from Go to Rust; the subtests of `TestGetQualityForDimension` and
+// `TestMediaTrackSubscriptionsResumeSeedsDownTrack` are blocks that carry their names in the
+// assertion messages. The tests after the seven of the original here are new for Musivum,
+// and say so.
 // - `revokeTestParticipant` and `revokeTestSubscribedTrack`, which embed the interfaces, are
 //   the fakes given the answers the originals define. `BenchmarkMediaTrackReceiver...` is
 //   left out, as a benchmark.
@@ -18,6 +19,15 @@
 //   stub fails the test, as closing the closed channel panics in the original. The four
 //   tests of a failed bind (`TestFailedMediaBind*`, with `unboundAudioTrack`) test a fix of
 //   participant.go and are in participant_internal_test.rs (see at their place).
+// - `TestMediaTrackSubscriptionsResumeSeedsDownTrack`: the two peer connections are Musivum's
+//   own, each on a node on the loopback interface (a free port of 39100..=39499), where the
+//   original's are pion's on its virtual network; `SignalPair` is `signal_resume_pair`. The
+//   sender's buffer factory is the `BufferFactorySink` the transport gives a connection, and
+//   the client's `OnTrack` with its `ReadRTP` loop is a packet sink that records the sequence
+//   numbers. A source keeps its mock media track (`ResumeSource`), which the subscriptions
+//   hold weakly here; the fake receiver is its own RED and primary receiver through a weak
+//   reference. The reporter is left out, as everywhere. `require.Same` of the two forwarder
+//   states is an equality of the values, which are not pointers here.
 
 use std::any::Any;
 use std::time::Duration as StdDuration;
@@ -29,12 +39,17 @@ use crate::mediatransportutil::codec;
 use crate::protocol::logger;
 use crate::rtc::DummyReceiver;
 use crate::rtc::types::MediaTrack as _;
+use crate::rtc::types::Participant as _;
 use crate::rtc::{
     ALLOWED_SUBSCRIBERS_MAP_THRESHOLD, MediaTrackSubscriptions, MediaTrackSubscriptionsParams,
-    build_allowed_subscriber_set,
+    SimulcastReceiver, WrappedReceiver, WrappedReceiverParams, build_allowed_subscriber_set,
 };
 use crate::sfu::buffer::BufferPacketType;
 use crate::testutils::eventually_async;
+use crate::webrtc::peerconnection::{
+    Configuration, MediaEngine, Node, NodeConfig, PeerConnection, PeerConnectionState,
+    RtpTransceiverDirection, RtpTransceiverInit, UdpPorts, register_codec,
+};
 
 #[test]
 fn test_track_info() {
@@ -744,6 +759,524 @@ async fn test_concurrent_media_subscriber_does_not_create_duplicate_down_track()
     assert_eq!(1, subscriber.add_transceiver_from_track_local_call_count());
     st.down_track().unwrap().close_with_flush(false, true);
     assert!(subscriptions.get_all_subscribers().is_empty());
+}
+
+#[derive(Clone)]
+struct ResumeCachedDownTrack {
+    tr: Arc<dyn webrtc::RtpTransceiver>,
+    state: sfu::DownTrackState,
+}
+
+// What `mu` guards in the original: the cache and the received sequence numbers.
+#[derive(Default)]
+struct ResumeSubscriberShared {
+    cache: HashMap<livekit::TrackId, ResumeCachedDownTrack>,
+    sns: Vec<u16>,
+}
+
+// resumeSubscriber is a subscriber with real pion peer connections and the participant's down track cache.
+struct ResumeSubscriber {
+    sub: Arc<types::FakeLocalParticipant>,
+    sender: PeerConnection,
+    client: PeerConnection,
+
+    mu: Arc<PlMutex<ResumeSubscriberShared>>,
+}
+
+// `t.Cleanup(func() { _ = pc.Close() })` of `vnettest.NewPeerConnection`
+impl Drop for ResumeSubscriber {
+    fn drop(&mut self) {
+        let _ = self.sender.close();
+        let _ = self.client.close();
+    }
+}
+
+// The client's `OnTrack` and its `ReadRTP` loop: the sequence number of every RTP packet
+// that arrives, after SRTP.
+struct ResumeSnRecorder(Arc<PlMutex<ResumeSubscriberShared>>);
+
+impl webrtc::PacketSink for ResumeSnRecorder {
+    fn on_rtp(&self, _ssrc: webrtc::Ssrc, packet: bytes::Bytes, _arrival: time::Time) {
+        if packet.len() >= 4 {
+            self.0
+                .lock()
+                .sns
+                .push(u16::from_be_bytes([packet[2], packet[3]]));
+        }
+    }
+
+    fn on_rtcp(&self, _packets: &[Box<dyn webrtc::rtcp::Packet>], _arrival: time::Time) {}
+}
+
+// `vnettest.NewPeerConnection` with the default `MediaEngineConfig` (Opus only), on a node of
+// its own on the loopback interface (the virtual network's host), on a free port of
+// 39100..=39499.
+fn new_resume_peer_connection(packet_sink: Arc<dyn webrtc::PacketSink>) -> PeerConnection {
+    let mut me = MediaEngine::default();
+    register_codec(
+        &mut me,
+        &webrtc::RtpCodecParameters {
+            rtp_codec_capability: webrtc::RtpCodecCapability {
+                mime_type: webrtc::MIME_TYPE_OPUS.to_string(),
+                clock_rate: 48000,
+                channels: 2,
+                ..Default::default()
+            },
+            payload_type: 111,
+        },
+        webrtc::RtpCodecType::Audio,
+    )
+    .unwrap();
+    let node = Node::new(NodeConfig {
+        udp_ports: UdpPorts::Range {
+            start: 39100,
+            end: 39499,
+            count: 1,
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    PeerConnection::new(
+        &node,
+        Configuration {
+            media_engine: me,
+            packet_sink: Some(packet_sink),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+fn new_resume_subscriber() -> ResumeSubscriber {
+    let factory = buffer::FactoryOfBufferFactory::new(500, 500).create_buffer_factory();
+    let mu = Arc::new(PlMutex::new(ResumeSubscriberShared::default()));
+    let r = ResumeSubscriber {
+        sub: crate::rtc::testutils::new_mock_participant(
+            "sub".into(),
+            types::ProtocolVersion(types::CURRENT_PROTOCOL),
+            false,
+            false,
+            Arc::new(types::NullLocalParticipantListener::default()),
+        ),
+        // `BufferFactory: factory.GetOrNew`: the sink that hands what arrives to the factory's
+        // buffers, with no interceptor, as the original's empty registry
+        sender: new_resume_peer_connection(sfu::interceptor::BufferFactorySink::new(
+            sfu::interceptor::BufferFactorySinkParams {
+                buffer_factory: factory.clone(),
+                on_stream_found: None,
+                sim_tracks: HashMap::new(),
+                rtt_from_xr: None,
+                logger: logger::get_logger(),
+            },
+        )),
+        client: new_resume_peer_connection(Arc::new(ResumeSnRecorder(mu.clone()))),
+        mu,
+    };
+
+    let sub = &r.sub;
+    sub.get_logger_returns(logger::get_logger());
+    sub.get_telemetry_listener_returns(
+        Arc::new(types::FakeParticipantTelemetryListener::default()),
+    );
+    // `GetReporterReturns(roomobs.NewNoopParticipantSessionReporter())`: the reporter is not
+    // ported
+    sub.get_buffer_factory_returns(factory);
+    sub.get_pacer_returns(sfu::pacer::PassThrough::new(logger::get_logger(), None));
+    sub.supports_transceiver_reuse_returns(true);
+    {
+        let sender = r.sender.clone();
+        sub.add_track_local_calls(move |tl, _| {
+            let tr = sender.add_transceiver_from_track(
+                tl,
+                Some(RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::Sendonly,
+                }),
+            )?;
+            let rtp_sender: Arc<dyn webrtc::RtpSender> = tr
+                .sender()
+                .expect("a transceiver made from a track has a sender");
+            Ok((rtp_sender, tr))
+        });
+    }
+    {
+        let mu = r.mu.clone();
+        sub.cache_down_track_calls(move |id, tr, state| {
+            mu.lock()
+                .cache
+                .insert(id.clone(), ResumeCachedDownTrack { tr, state });
+        });
+    }
+    {
+        let mu = r.mu.clone();
+        sub.get_cached_down_track_calls(move |id| match mu.lock().cache.get(id) {
+            Some(c) => (Some(c.tr.clone()), c.state.clone()),
+            None => (None, sfu::DownTrackState::default()),
+        });
+    }
+    {
+        let mu = r.mu.clone();
+        sub.uncache_down_track_calls(move |tr| {
+            mu.lock().cache.retain(|_, c| !Arc::ptr_eq(&c.tr, &tr));
+        });
+    }
+    r
+}
+
+impl ResumeSubscriber {
+    fn cached(&self, id: &livekit::TrackId) -> Option<ResumeCachedDownTrack> {
+        self.mu.lock().cache.get(id).cloned()
+    }
+
+    fn received(&self) -> Vec<u16> {
+        self.mu.lock().sns.clone()
+    }
+}
+
+fn new_resume_opus_receiver(track_id: &livekit::TrackId) -> Arc<sfu::FakeTrackReceiver> {
+    let rcv = Arc::new(sfu::FakeTrackReceiver::default());
+    rcv.track_id_returns(track_id.clone());
+    rcv.stream_id_returns("stream".to_string());
+    rcv.codec_returns(crate::protocol::codecs::OPUS_CODEC_PARAMETERS.clone());
+    rcv.mime_returns(mime::MimeType::Opus);
+    rcv.video_layer_mode_returns(livekit::video_layer::Mode::Unused);
+    rcv.track_info_returns(Arc::new(livekit::TrackInfo::default()));
+    rcv.codec_state_returns(sfu::ReceiverCodecState::Normal);
+    // the receiver itself, held weakly so that it does not hold itself
+    {
+        let weak = Arc::downgrade(&rcv);
+        rcv.get_primary_receiver_for_red_returns_with(move || -> Arc<dyn sfu::TrackReceiver> {
+            weak.upgrade().expect("the receiver")
+        });
+    }
+    {
+        let weak = Arc::downgrade(&rcv);
+        rcv.get_red_receiver_returns_with(move || -> Arc<dyn sfu::TrackReceiver> {
+            weak.upgrade().expect("the receiver")
+        });
+    }
+    rcv.read_rtp_returns_with(|| Err(sfu::Error::Eof));
+    rcv.add_on_ready_calls(|f| f());
+    rcv
+}
+
+fn new_resume_wrapped_receiver(
+    track_id: &livekit::TrackId,
+    r: Arc<dyn sfu::TrackReceiver>,
+) -> Arc<WrappedReceiver> {
+    WrappedReceiver::new(WrappedReceiverParams {
+        receivers: vec![SimulcastReceiver::new(r, 0)],
+        track_id: track_id.clone(),
+        stream_id: "stream".to_string(),
+        upstream_codecs: vec![crate::protocol::codecs::OPUS_CODEC_PARAMETERS.clone()],
+        logger: logger::get_logger(),
+        disable_red: true,
+        is_encrypted: false,
+    })
+}
+
+// One publication of the track, as `newResumeSource` gives it. The subscriptions hold their
+// media track weakly here, so the source keeps it.
+struct ResumeSource {
+    subscriptions: Arc<MediaTrackSubscriptions>,
+    _media_track: Arc<dyn types::MediaTrack>,
+}
+
+impl std::ops::Deref for ResumeSource {
+    type Target = MediaTrackSubscriptions;
+    fn deref(&self) -> &MediaTrackSubscriptions {
+        &self.subscriptions
+    }
+}
+
+// newSource is one publication of the track: same track ID, its own MediaTrack, like a relay track
+// replaced by a migrated local one.
+fn new_resume_source(track_id: &livekit::TrackId) -> ResumeSource {
+    let mt = crate::rtc::testutils::new_mock_track(livekit::TrackType::Audio, "mic");
+    mt.id_returns(track_id.clone());
+    let media_track: Arc<dyn types::MediaTrack> = mt;
+    ResumeSource {
+        subscriptions: MediaTrackSubscriptions::new(MediaTrackSubscriptionsParams {
+            media_track: Some(Arc::downgrade(&media_track)),
+            receiver_config: ReceiverConfig {
+                packet_buffer_size_audio: 500,
+                ..Default::default()
+            },
+            logger: logger::get_logger(),
+            ..Default::default()
+        }),
+        _media_track: media_track,
+    }
+}
+
+#[track_caller]
+fn write_resume_opus(dt: &sfu::DownTrack, ssrc: u32, sn: u16, ts: u32, n: usize) {
+    for i in 0..n {
+        let ep = sfu::testutils::get_test_ext_packet(&sfu::testutils::TestExtPacketParams {
+            sequence_number: sn.wrapping_add(i as u16),
+            timestamp: ts.wrapping_add((i * 960) as u32),
+            ssrc,
+            payload_type: 111,
+            payload_size: 40,
+            ..Default::default()
+        })
+        .unwrap();
+        dt.write_rtp(&ep, 0);
+    }
+}
+
+// `require.Eventually` with a message: whether the condition came to hold in time.
+async fn resume_eventually(
+    mut condition: impl FnMut() -> bool,
+    wait_for: StdDuration,
+    tick: StdDuration,
+) -> bool {
+    let deadline = std::time::Instant::now() + wait_for;
+    loop {
+        if condition() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(tick).await;
+    }
+}
+
+// `vnettest.SignalPair`: an offer and its answer, and both connected. The candidates are in
+// the descriptions when they are set, where the original waits for the gathering.
+async fn signal_resume_pair(offerer: &PeerConnection, answerer: &PeerConnection) {
+    let offer = offerer.create_offer(None).unwrap();
+    offerer.set_local_description(offer).unwrap();
+    answerer
+        .set_remote_description(offerer.local_description().unwrap())
+        .unwrap();
+    let answer = answerer.create_answer().unwrap();
+    answerer.set_local_description(answer).unwrap();
+    offerer
+        .set_remote_description(answerer.local_description().unwrap())
+        .unwrap();
+
+    let connected = resume_eventually(
+        || {
+            offerer.connection_state() == PeerConnectionState::Connected
+                && answerer.connection_state() == PeerConnectionState::Connected
+        },
+        StdDuration::from_secs(30),
+        StdDuration::from_millis(10),
+    )
+    .await;
+    assert!(
+        connected,
+        "timed out waiting for peer connections to connect"
+    );
+}
+
+// waitWritable connects after bind, SetConnected takes the bind lock so the down track is writable when it returns.
+async fn wait_resume_writable(
+    name: &str,
+    st: &Arc<dyn types::SubscribedTrack>,
+) -> Arc<sfu::DownTrack> {
+    let bound = resume_eventually(
+        || st.is_bound(),
+        StdDuration::from_secs(10),
+        StdDuration::from_millis(10),
+    )
+    .await;
+    assert!(bound, "{name}: down track did not bind");
+    let dt = st.down_track().unwrap();
+    dt.set_connected();
+    dt
+}
+
+fn resume_forwarder_started(dt: &sfu::DownTrack) -> bool {
+    dt.get_state()
+        .forwarder_state
+        .as_ref()
+        .is_some_and(|forwarder_state| forwarder_state.started)
+}
+
+// startForwarding subscribes on the first source and forwards from a raw start far from the resumed one.
+async fn start_resume_forwarding(
+    name: &str,
+    r: &ResumeSubscriber,
+    track_id: &livekit::TrackId,
+) -> (ResumeSource, Arc<sfu::DownTrack>) {
+    let src = new_resume_source(track_id);
+    let st = src
+        .add_subscriber(
+            r.sub.clone(),
+            new_resume_wrapped_receiver(track_id, new_resume_opus_receiver(track_id)),
+        )
+        .unwrap_or_else(|err| panic!("{name}: {err}"));
+    signal_resume_pair(&r.sender, &r.client).await;
+    let dt = wait_resume_writable(name, &st).await;
+    write_resume_opus(&dt, 0x1111, 40000, 1000, 20);
+    assert!(
+        resume_eventually(
+            || r.received().len() >= 20,
+            StdDuration::from_secs(10),
+            StdDuration::from_millis(10),
+        )
+        .await,
+        "{name}"
+    );
+    assert!(resume_forwarder_started(&dt), "{name}");
+    (src, dt)
+}
+
+#[track_caller]
+fn require_resume_seeded_consistently(name: &str, state: &sfu::DownTrackState) {
+    if let Some(rtp_stats) = &state.rtp_stats
+        && rtp_stats.ext_highest_sequence_number() != 0
+    {
+        assert!(
+            state
+                .forwarder_state
+                .as_ref()
+                .is_some_and(|forwarder_state| forwarder_state.started),
+            "{name}: cached stats without a started forwarder state"
+        );
+    }
+}
+
+// A subscription that resumes on a cached transceiver, from a new source of the same track ID, continues the sequence numbers.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_media_track_subscriptions_resume_seeds_down_track() {
+    // Plain resume: the old down track closes with resume, a new source subscribes on the cached transceiver.
+    {
+        let name = "plain";
+        let r = new_resume_subscriber();
+        let track_id = livekit::TrackId::from("TR_resume");
+        let (src_a, _) = start_resume_forwarding(name, &r, &track_id).await;
+
+        assert_eq!(Ok(()), src_a.remove_subscriber(&r.sub.id(), true), "{name}");
+        let c = r.cached(&track_id).unwrap_or_else(|| panic!("{name}"));
+        require_resume_seeded_consistently(name, &c.state);
+
+        let src_b = new_resume_source(&track_id);
+        let st = src_b
+            .add_subscriber(
+                r.sub.clone(),
+                new_resume_wrapped_receiver(&track_id, new_resume_opus_receiver(&track_id)),
+            )
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        let dt = wait_resume_writable(name, &st).await;
+        assert!(
+            resume_forwarder_started(&dt),
+            "{name}: resumed forwarder not seeded"
+        );
+        write_resume_opus(&dt, 0x2222, 12855, 5000, 20);
+        assert!(
+            resume_eventually(
+                || r.received().len() >= 40,
+                StdDuration::from_secs(10),
+                StdDuration::from_millis(10),
+            )
+            .await,
+            "{name}"
+        );
+        let sns = r.received();
+        assert_eq!(
+            sns[19].wrapping_add(1),
+            sns[20],
+            "{name}: sequence numbers restarted on resume"
+        );
+    }
+
+    // Migration in: the new source has no receiver yet, so its bind waits for the upgrade.
+    {
+        let name = "pending receiver";
+        let r = new_resume_subscriber();
+        let track_id = livekit::TrackId::from("TR_resume");
+        let (src_a, _) = start_resume_forwarding(name, &r, &track_id).await;
+        assert_eq!(Ok(()), src_a.remove_subscriber(&r.sub.id(), true), "{name}");
+
+        let dummy = DummyReceiver::new(
+            Arc::new(livekit::TrackInfo {
+                sid: track_id.as_str().to_string(),
+                ..Default::default()
+            }),
+            "stream",
+            crate::protocol::codecs::OPUS_CODEC_PARAMETERS.clone(),
+            &[],
+        );
+        let src_b = new_resume_source(&track_id);
+        let st = src_b
+            .add_subscriber(
+                r.sub.clone(),
+                new_resume_wrapped_receiver(&track_id, dummy.clone()),
+            )
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        tokio::time::sleep(StdDuration::from_millis(100)).await;
+        assert!(!st.is_bound(), "{name}");
+
+        dummy.upgrade(new_resume_opus_receiver(&track_id));
+        let dt = wait_resume_writable(name, &st).await;
+        assert!(
+            resume_forwarder_started(&dt),
+            "{name}: resumed forwarder not seeded"
+        );
+    }
+
+    // The pending down track closes with resume before its receiver is ready, then a third source subscribes.
+    {
+        let name = "pending receiver closed before bind";
+        let r = new_resume_subscriber();
+        let track_id = livekit::TrackId::from("TR_resume");
+        let (src_a, _) = start_resume_forwarding(name, &r, &track_id).await;
+        assert_eq!(Ok(()), src_a.remove_subscriber(&r.sub.id(), true), "{name}");
+        let handed = r.cached(&track_id).unwrap_or_else(|| panic!("{name}"));
+
+        let dummy = DummyReceiver::new(
+            Arc::new(livekit::TrackInfo {
+                sid: track_id.as_str().to_string(),
+                ..Default::default()
+            }),
+            "stream",
+            crate::protocol::codecs::OPUS_CODEC_PARAMETERS.clone(),
+            &[],
+        );
+        let src_b = new_resume_source(&track_id);
+        src_b
+            .add_subscriber(r.sub.clone(), new_resume_wrapped_receiver(&track_id, dummy))
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert_eq!(Ok(()), src_b.remove_subscriber(&r.sub.id(), true), "{name}");
+
+        let c = r.cached(&track_id).unwrap_or_else(|| panic!("{name}"));
+        require_resume_seeded_consistently(name, &c.state);
+        // the whole handed state passes through, codec munger state included
+        // (`require.Same` of the pointers: the state is a value here, compared as one)
+        assert_eq!(
+            handed.state.forwarder_state, c.state.forwarder_state,
+            "{name}"
+        );
+
+        let src_c = new_resume_source(&track_id);
+        let st = src_c
+            .add_subscriber(
+                r.sub.clone(),
+                new_resume_wrapped_receiver(&track_id, new_resume_opus_receiver(&track_id)),
+            )
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        let dt = wait_resume_writable(name, &st).await;
+        write_resume_opus(&dt, 0x3333, 12855, 5000, 20);
+        // a restart below the last sent sequence number is dropped by the subscriber's SRTP replay window
+        assert!(
+            resume_eventually(
+                || r.received().len() >= 40,
+                StdDuration::from_secs(5),
+                StdDuration::from_millis(10),
+            )
+            .await,
+            "{name}: resumed packets not received"
+        );
+        let sns = r.received();
+        assert_eq!(
+            sns[19].wrapping_add(1),
+            sns[20],
+            "{name}: sequence numbers restarted on resume"
+        );
+    }
 }
 
 // -------------------------------------------------------------------
