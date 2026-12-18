@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscriptionmanager_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/subscriptionmanager_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the subtests are blocks.
 // - `init()`, which shortens three times for every test of the package, is the three
@@ -2070,6 +2070,18 @@ async fn test_subscribe_revoked_in_flight() {
             "{name}"
         );
         assert!(sm.get_subscribed_participants().is_empty(), "{name}");
+
+        // OnClose is installed after RemoveSubscriber returns
+        eventually_async(
+            || {
+                ddt.lock()
+                    .upgrade()
+                    .is_some_and(|ddt| ddt.on_close_call_count() == 1)
+            },
+            SUB_SETTLE_TIMEOUT,
+            SUB_CHECK_INTERVAL,
+        )
+        .await; // the close callback should be installed
 
         // the real RemoveSubscriber closes the data down track; the reconcile that follows
         // records the denial, tells the client and keeps waiting without adding it again
