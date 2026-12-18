@@ -1,10 +1,12 @@
-// Ported from LiveKit, pkg/service/roomservice_test.go at v1.14.0.
+// Ported from LiveKit, pkg/service/roomservice_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A context with grants is an `Extensions` with grants;
 // `err.(twirp.Error)` is `Error::Twirp`. `TestAgentDispatchMetadataLimits`, its helper
-// `newTestAgentDispatchService`, `TestAgentDispatchThreadID` and `TestCreateRoomAgentThreadID`
-// with their `invalidThreadIDs` and `requireTwirpInvalidArgument` are not ported: agents
-// (agent_dispatch_service.go, the thread IDs of agent dispatches) are left out.
+// `newTestAgentDispatchService`, `TestAgentDispatchThreadID`, `TestCreateRoomAgentThreadID`,
+// `TestAgentDispatchThreadSessionChannel` and `TestCreateRoomThreadSessionChannel` with their
+// `invalidThreadIDs`, `invalidThreadSessionChannels` and `requireTwirpInvalidArgument` are not
+// ported: agents (agent_dispatch_service.go, the thread IDs and thread session channels of
+// agent dispatches) are left out.
 // The service is made with a `FakeServiceStore` that is no `OSSServiceStore`, as upstream.
 // In `TestMetaDataLimits` the two services of the last part run in a fixed order (Go's map
 // gives them in any). Of the last two tests, the first is upstream's and the second is new.
@@ -256,8 +258,9 @@ fn test_meta_data_limits() {
     }
 }
 
-// TestAgentDispatchMetadataLimits, TestAgentDispatchThreadID, TestCreateRoomAgentThreadID and
-// their helpers: not ported (see the header).
+// TestAgentDispatchMetadataLimits, TestAgentDispatchThreadID, TestCreateRoomAgentThreadID,
+// TestAgentDispatchThreadSessionChannel, TestCreateRoomThreadSessionChannel and their helpers:
+// not ported (see the header).
 
 fn new_test_room_service(limit_conf: LimitConfig) -> TestRoomService {
     let router = Arc::new(FakeRouter::default());

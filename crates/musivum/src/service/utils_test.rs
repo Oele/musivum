@@ -1,5 +1,5 @@
-// Ported from LiveKit, pkg/service/utils_test.go at v1.14.0, and the signal connection's
-// part of pkg/service/grantlimits_test.go at v1.14.0.
+// Ported from LiveKit, pkg/service/utils_test.go at v1.14.1, and the signal connection's
+// part of pkg/service/grantlimits_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `redisClientDocker` and `redisClient` (helpers for
 // the Redis store's tests) are not ported, nor is `TestRemoveDoubleSlashes`: there is no
@@ -7,7 +7,8 @@
 // tests after `test_decompress_gzip` are new, their expected values what the original gave
 // in a run on the same inputs; but those that say they are upstream's. Of grantlimits_test.go,
 // `TestConnectLimits` is here without its WHIP subtests (WHIP is not ported) and without the
-// case "room config agent invalid thread id" (agents' thread IDs are not checked);
+// cases "room config agent invalid thread id" and "room config agent invalid thread session
+// channel" (agents' thread IDs and thread session channels are not checked);
 // `stubRoomAllocator` is `FakeRoomAllocator`, which answers `ValidateCreateRoom` with no
 // error. The subtest "signal/reject identity suffix" is at the end of
 // `test_validate_connect_request_refusals`.

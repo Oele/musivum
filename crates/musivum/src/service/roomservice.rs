@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/roomservice.go at v1.14.0.
+// Ported from LiveKit, pkg/service/roomservice.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node.
 // - The `context.Context` of a call is the request's extensions (`http::Extensions`), where
@@ -17,8 +17,8 @@
 //   is `Error::Psrpc`. `twirpAuthError` of auth.go is here.
 // - `removeParticipant`, whose name in Rust's spelling is `RemoveParticipant`'s, is
 //   `remove_participant_from_node`.
-// - Not here: `agent.ValidateThreadID` for the agent dispatches of `CreateRoom`
-//   (livekit/livekit#5160, agents are left out).
+// - Not here: `agent.ValidateThreadID` and `agent.ValidateThreadSessionChannel` for the agent
+//   dispatches of `CreateRoom` (livekit/livekit#5160 and #5358, agents are left out).
 
 use std::sync::Arc;
 

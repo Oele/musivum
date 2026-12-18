@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/errors.go at v1.14.0.
+// Ported from LiveKit, pkg/service/errors.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the errors are one enum, the one of the package, which
 // also has the errors that auth.go, roomallocator.go, utils.go, wsprotocol.go and
@@ -15,8 +15,9 @@
 // an error that came back through psrpc (`routing::PsrpcError`), `psrpc_error`, which finds the
 // psrpc error in an error as Go's `errors.As` does, and the conversion of an error into what
 // psrpc carries to a client (`From<Error> for routing::PsrpcError`); `is` is Go's
-// `errors.Is` for an error that wraps one of the package's. `ErrInvalidAgentThreadID` is not
-// here: the thread IDs of agent dispatches are not checked (agents are left out).
+// `errors.Is` for an error that wraps one of the package's. `ErrInvalidAgentThreadID` and
+// `ErrInvalidThreadSessionChannel` are not here: the thread IDs and thread session channels of
+// agent dispatches are not checked (agents are left out).
 
 use std::io;
 

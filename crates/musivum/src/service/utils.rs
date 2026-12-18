@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/utils.go at v1.14.0.
+// Ported from LiveKit, pkg/service/utils.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for any HTTP server: a request is the `http` crate's
 // `request::Parts`, the peer's address (Go's `r.RemoteAddr`) is a `RemoteAddr` the server
@@ -20,8 +20,10 @@
 // `MaxClientSDK` is a static made at its first use. A user agent over 1024 bytes is cut at
 // the boundary of a character at or before its 1024th byte, where Go cuts at that byte (the
 // header is read as UTF-8 here). `checkTokenRoomConfigLimits` does not check the thread IDs
-// of the token's agent dispatches (`agent.ValidateThreadID`, livekit/livekit#5160, with
-// `ErrInvalidAgentThreadID`): Musivum has no agents, nor the protocol's `agent` package.
+// and thread session channels of the token's agent dispatches (`agent.ValidateThreadID`,
+// livekit/livekit#5160, with `ErrInvalidAgentThreadID`, and `agent.ValidateThreadSessionChannel`,
+// livekit/livekit#5358, with `ErrInvalidThreadSessionChannel`): Musivum has no agents, nor the
+// protocol's `agent` package.
 
 use std::collections::HashMap;
 use std::fmt;
