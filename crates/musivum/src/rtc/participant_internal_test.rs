@@ -2318,6 +2318,7 @@ pub(in crate::rtc) fn new_participant_for_test_with_opts(
         reconnect_on_subscription_error: false,
         reconnect_on_data_channel_error: false,
         disable_dynacast: false,
+        disable_data_track_dynacast: false,
         subscriber_allow_pause: false,
         subscription_limit_audio: 0,
         subscription_limit_video: 0,

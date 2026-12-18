@@ -662,6 +662,7 @@ impl RoomManager {
                 migration: false,
                 disable_supervisor: false,
                 disable_dynacast: false,
+                disable_data_track_dynacast: false,
                 disable_sender_report_pass_through: false,
                 enable_metrics: false,
                 disable_codec_regression: false,

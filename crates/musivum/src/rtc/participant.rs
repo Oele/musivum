@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. participant_signal.go, participant_sdp.go and
 // participant_data_track.go are methods of the same type: they are `impl ParticipantImpl`
@@ -29,7 +29,8 @@
 //   Everything it hands out holds it weakly: its two transport handlers (held by the transport
 //   manager's transports: participant, manager, transport, handler would be a cycle), the TWCC
 //   responder's callback, the callbacks of the up track manager, the subscription manager and
-//   the supervisor, the functions of a media or data track's params, a media track's close
+//   the supervisor, the functions of a media or data track's params (`on_demand_changed` of a
+//   data track too), a media track's close
 //   callback (which holds the track weakly too), a subscribed track's bind callback, the
 //   timers, the queued RTCP writes and the tasks; a call that comes when it is gone does
 //   nothing (a handler answers as a closed participant answers). The tasks of `go p.X()` that
@@ -114,14 +115,14 @@ use super::supervisor::{ParticipantSupervisor, ParticipantSupervisorParams};
 use super::transport::{self as rtctransport};
 use super::types::{self, LocalParticipant, LocalParticipantListener, MediaTrack as _};
 use super::{
-    BytesTrackStats, BytesTrackType, ClientInfo, DataTrack, DataTrackParams, Error, MediaTrack,
-    MediaTrackParams, NEGOTIATION_FAILED_TIMEOUT, ParticipantDataBlob, ParticipantDataBlobHandler,
-    ParticipantDataBlobParams, RtcpFeedbackConfig, SubscribePacer, SubscriptionManager,
-    SubscriptionManagerParams, TransportManager, TransportManagerParams, UpDataTrackManager,
-    UpDataTrackManagerParams, UpTrackManager, UpTrackManagerParams, WebRtcConfig,
-    bytes_track_id_for_participant_id, codec_priority, is_codec_enabled, logger_with_track,
-    recover_async, select_alternative_audio_codec, select_alternative_video_codec,
-    stream_from_track_source, to_proto_track_kind,
+    BYTES_TRACK_STATS_REPORT_INTERVAL, BytesTrackStats, BytesTrackType, ClientInfo, DataTrack,
+    DataTrackParams, Error, MediaTrack, MediaTrackParams, NEGOTIATION_FAILED_TIMEOUT,
+    ParticipantDataBlob, ParticipantDataBlobHandler, ParticipantDataBlobParams, RtcpFeedbackConfig,
+    SubscribePacer, SubscriptionManager, SubscriptionManagerParams, TransportManager,
+    TransportManagerParams, UpDataTrackManager, UpDataTrackManagerParams, UpTrackManager,
+    UpTrackManagerParams, WebRtcConfig, bytes_track_id_for_participant_id, codec_priority,
+    is_codec_enabled, logger_with_track, recover_async, select_alternative_audio_codec,
+    select_alternative_video_codec, stream_from_track_source, to_proto_track_kind,
 };
 use crate::config;
 use crate::go::atomic;
@@ -171,6 +172,10 @@ const DISCONNECT_MIGRATION_WAIT_MAX: Duration = Duration::from_secs(75);
 const MIGRATION_WAIT_DURATION: Duration = Duration::from_secs(3);
 // `migrationWaitContinuousMsgDuration` (2 s): only for the data cache of a participant that
 // migrates in from another node, which is left out (see the header)
+
+// how long a migrated data track is kept on while the subscriber nodes report again,
+// as long as video waits for its first quality update
+const DATA_TRACK_MIGRATION_DEMAND_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) const C_MAX_PENDING_TRACKS: usize = 20;
 const C_MAX_PENDING_QUEUED_TRACKS: usize = 3;
@@ -311,6 +316,7 @@ pub struct ParticipantParams {
     pub reconnect_on_data_channel_error: bool,
     pub version_generator: Arc<dyn TimedVersionGenerator>,
     pub disable_dynacast: bool,
+    pub disable_data_track_dynacast: bool,
     pub subscriber_allow_pause: bool,
     pub subscription_limit_audio: i32,
     pub subscription_limit_video: i32,
@@ -411,6 +417,7 @@ pub struct ParticipantImpl {
     pub(super) update_lock: Mutex<ParticipantUpdates>,
 
     data_channel_stats: Arc<BytesTrackStats>,
+    pub(super) bytes_stats_group: Arc<types::StatsReporterGroup>,
 
     pub(super) reliable_data_info: ReliableDataInfo,
 
@@ -547,6 +554,7 @@ impl ParticipantImpl {
         let mut timed_version = TimedVersion::default();
         timed_version.update(params.version_generator.next());
 
+        let bytes_stats_group = types::StatsReporterGroup::new(BYTES_TRACK_STATS_REPORT_INTERVAL);
         let data_channel_stats = {
             let cell = cell.clone();
             BytesTrackStats::new(
@@ -554,7 +562,7 @@ impl ParticipantImpl {
                 &bytes_track_id_for_participant_id(BytesTrackType::Data, &params.sid),
                 &params.sid,
                 move || telemetry_listener_of(&cell),
-                None,
+                Some(bytes_stats_group.clone()),
             )
         };
 
@@ -634,6 +642,7 @@ impl ParticipantImpl {
                     update_cache,
                 }),
                 data_channel_stats,
+                bytes_stats_group,
                 reliable_data_info: ReliableDataInfo {
                     joining_message_lock: Mutex::new(JoiningMessages::default()),
                     last_pub_reliable_seq: atomic::Uint32::new(params.last_pub_reliable_seq),
@@ -755,7 +764,13 @@ impl ParticipantImpl {
         self.params.logger.clone()
     }
 
-    // `GetLoggerResolver`, `GetReporter`, `GetReporterResolver`: not here (see the header)
+    // `GetLoggerResolver`, `GetReporter`: not here (see the header)
+
+    pub fn get_stats_reporter_group(&self) -> Option<Arc<types::StatsReporterGroup>> {
+        Some(self.bytes_stats_group.clone())
+    }
+
+    // `GetReporterResolver`: not here (see the header)
 
     pub fn get_adaptive_stream(&self) -> bool {
         self.params.adaptive_stream
@@ -1988,15 +2003,25 @@ impl ParticipantImpl {
                         &livekit::TrackId::from(dti.sid.as_str()),
                         &self.id(),
                         self.telemetry_listener_func(),
-                        None,
+                        Some(self.bytes_stats_group.clone()),
                     )),
-                    on_demand_changed: None,
-                    demand_notify_queue: None,
-                    dynacast_pause_delay: Duration::ZERO,
+                    demand_notify_queue: Some(self.up_data_track_manager.demand_notify_queue()),
+                    dynacast_pause_delay: self.params.video_config.dynacast_pause_delay,
+                    on_demand_changed: Some(Box::new({
+                        let weak = self.this.clone();
+                        let pub_handle = dti.pub_handle;
+                        move |has_subscribers| {
+                            if let Some(p) = weak.upgrade() {
+                                let _ = p.on_data_track_demand_change(pub_handle, has_subscribers);
+                            }
+                        }
+                    })),
                 },
                 dti,
             );
-            self.up_data_track_manager.add_published_data_track(dt);
+            self.up_data_track_manager
+                .add_published_data_track(dt.clone());
+            dt.start_demand_updates_deferred(DATA_TRACK_MIGRATION_DEMAND_WAIT);
         }
 
         if !media_tracks.is_empty() || !data_tracks.is_empty() {
@@ -2210,6 +2235,7 @@ impl ParticipantImpl {
         }
 
         self.data_channel_stats.stop();
+        self.bytes_stats_group.stop();
         Ok(())
     }
 
@@ -4085,6 +4111,21 @@ impl ParticipantImpl {
         self.send_subscribed_audio_codec_update(subscribed_audio_codec_update)
     }
 
+    fn on_data_track_demand_change(
+        &self,
+        pub_handle: u32,
+        has_subscribers: bool,
+    ) -> Result<(), Error> {
+        if self.params.disable_dynacast || self.params.disable_data_track_dynacast {
+            return Ok(());
+        }
+
+        self.send_data_track_demand_update(livekit::DataTrackDemandUpdate {
+            pub_handle,
+            has_subscribers,
+        })
+    }
+
     // releasePendingTrackLocked drops every pending entry of a track whose media never arrived,
     // so it stops counting against cMaxPendingTracks. Must be called with pendingTracksLock held.
     pub(super) fn release_pending_track_locked(
@@ -5492,7 +5533,8 @@ impl ParticipantImpl {
             types::ParticipantCloseReason::DataChannelError => {
                 types::SignallingCloseReason::FullReconnectDataChannelError
             }
-            types::ParticipantCloseReason::NegotiateFailed => {
+            types::ParticipantCloseReason::NegotiateFailed
+            | types::ParticipantCloseReason::MigrationSyncStateTimeout => {
                 types::SignallingCloseReason::FullReconnectNegotiateFailed
             }
             _ => types::SignallingCloseReason::Unknown,
@@ -6081,6 +6123,13 @@ impl ParticipantImpl {
             // clear the subscriber node max quality/audio codecs as the remote quality notify
             // from source room would not reach the moving out participant.
             as_local_media_track(track).clear_subscriber_nodes();
+        }
+
+        for track in self.up_data_track_manager.get_published_data_tracks() {
+            for sub in track.get_all_subscribers() {
+                track.remove_subscriber(&sub);
+            }
+            track.clear_subscriber_nodes();
         }
 
         let weak = self.this.clone();
@@ -7112,8 +7161,7 @@ impl types::LocalParticipant for ParticipantImpl {
     }
 
     fn get_stats_reporter_group(&self) -> Option<Arc<types::StatsReporterGroup>> {
-        // no group yet: the participant makes one when participant.rs is at v1.14.1
-        None
+        ParticipantImpl::get_stats_reporter_group(self)
     }
 
     fn get_adaptive_stream(&self) -> bool {
