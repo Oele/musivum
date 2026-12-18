@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, utils/guid/id.go at v1.56.1-0.20261208141146-21c02abf2b6c.
+// Ported from LiveKit's protocol, utils/guid/id.go at v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The random numbers an id is made of come from the
 // crate `rand`, from the generator of the calling thread, where the original keeps a pool of
@@ -39,6 +39,8 @@ pub const RTMP_RESOURCE_PREFIX: &str = "RT_";
 pub const URL_RESOURCE_PREFIX: &str = "UR_";
 pub const SIP_HOSTNAME_PREFIX: &str = "SH";
 pub const MESSAGING_TRUNK_PREFIX: &str = "MT_";
+pub const MESSAGING_DISPATCH_RULE_PREFIX: &str = "MDR_";
+pub const MESSAGE_PREFIX: &str = "MSG_";
 pub const AGENT_PREFIX: &str = "A_";
 pub const AGENT_WORKER_PREFIX: &str = "AW_";
 pub const AGENT_JOB_PREFIX: &str = "AJ_";

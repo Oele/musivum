@@ -1,6 +1,5 @@
 // Ported in part from LiveKit's protocol, utils/decodebudget/budget.go, wire.go and protojson.go at
-// v1.56.1-0.20261208141146-21c02abf2b6c, the version upstream's 042900449 (livekit/livekit#5335)
-// builds with.
+// v1.56.1-0.20261215180639-74479d5d92ba, the protocol version of LiveKit v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for the decoders Musivum has: prost for the binary
 // encoding, serde_json with pbjson for JSON.
