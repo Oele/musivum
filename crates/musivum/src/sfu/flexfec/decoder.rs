@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/flexfec/decoder.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/flexfec/decoder.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The errors are one enum; those that the original wraps
 // with details (`fmt.Errorf("%w: ...")`) carry as text what follows the `%w` there, and the
@@ -18,10 +18,12 @@
 // `count_missing_packets` takes the parsed header by value, as the original does (a clone:
 // the masks and a reference to the payload), `recover_packet` takes the index of the FEC
 // packet in the list where the original takes a pointer into it, and `get_media_packet` has no
-// `self`: all three because a method cannot borrow the decoder while the decoder's own buffer
-// is written to. The sequence numbers that a FEC packet protects are appended to a list made
-// with room for all of them, where the original appends to an array on its stack.
-// `sort_search` is Go's `sort.Search`.
+// `self` and is handed the mutable extension IDs: all three because a method cannot borrow the
+// decoder while the decoder's own buffer is written to. The sequence numbers that a FEC packet
+// protects are appended to a list made with room for all of them, where the original appends
+// to an array on its stack. `sort_search` is Go's `sort.Search`. `set_mutable_extension_ids`
+// takes a slice where the original is variadic, and the free function `zero_extensions`
+// splits the methods into two `impl` blocks, to keep the original's order.
 
 // Package flexfec recovers lost upstream RTP packets and generates downstream
 // repair packets using FlexFEC-03.
@@ -129,6 +131,7 @@ pub struct Decoder {
     logger: Logger,
     fec_ssrc: u32,
     protected_ssrc: u32,
+    mutable_ext_ids: Vec<u8>,
     media_packet_buf: [u8; MAX_MEDIA_PACKET_SIZE],
     newest_media_seq: u16,
     media_packets_seen: usize,
@@ -143,6 +146,7 @@ impl Decoder {
             logger,
             fec_ssrc,
             protected_ssrc,
+            mutable_ext_ids: Vec::new(),
             media_packet_buf: [0; MAX_MEDIA_PACKET_SIZE],
             newest_media_seq: 0,
             media_packets_seen: 0,
@@ -150,6 +154,16 @@ impl Decoder {
             received_fec_packets: Vec::new(),
             stats: DecoderStats::default(),
         }
+    }
+
+    /// SetMutableExtensionIDs sets the header extensions that the sender writes
+    /// after it generates FEC (abs-send-time, transport-wide sequence number).
+    /// libwebrtc protects them as zeros and its receiver zeroes them before
+    /// recovery, so the decoder does the same. Otherwise the recovered packet gets
+    /// wrong bytes when the header layouts in a group differ, for example when one
+    /// packet has two-byte extension headers.
+    pub fn set_mutable_extension_ids(&mut self, ids: &[u8]) {
+        self.mutable_ext_ids = ids.to_vec();
     }
 
     pub fn stats(&self) -> DecoderStats {
@@ -371,6 +385,7 @@ impl Decoder {
                 recovered_packets,
                 &mut self.media_packet_buf,
                 media_packet_lookup,
+                &self.mutable_ext_ids,
             )
             .is_err()
             {
@@ -389,6 +404,7 @@ impl Decoder {
         recovered_packets: &[rtp::Packet],
         dst: &mut [u8],
         media_packet_lookup: Option<&MediaPacketLookup<'_>>,
+        mutable_ext_ids: &[u8],
     ) -> Result<usize, MediaPacketLookupError> {
         for recovered_packet in recovered_packets {
             if recovered_packet.sequence_number == sequence_number {
@@ -399,9 +415,66 @@ impl Decoder {
             return Err(Error::MediaPacketNotFound.into());
         };
 
-        media_packet_lookup(sequence_number, dst)
+        let result = media_packet_lookup(sequence_number, dst);
+        if let Ok(n) = result {
+            zero_extensions(&mut dst[..n], mutable_ext_ids);
+        }
+        result
     }
+}
 
+// zeroExtensions clears the values of the given RFC 8285 header extensions in
+// a raw RTP packet. A malformed extension block is left as it is.
+fn zero_extensions(raw: &mut [u8], ids: &[u8]) {
+    if ids.is_empty() || raw.len() < 12 || raw[0] & 0x10 == 0 {
+        return;
+    }
+    let offset = 12 + 4 * (raw[0] & 0x0f) as usize;
+    if raw.len() < offset + 4 {
+        return;
+    }
+    let profile = u16::from_be_bytes([raw[offset], raw[offset + 1]]);
+    let end = offset + 4 + 4 * u16::from_be_bytes([raw[offset + 2], raw[offset + 3]]) as usize;
+    if end > raw.len() {
+        return;
+    }
+    let ext = &mut raw[offset + 4..end];
+    let mut i = 0;
+    while i < ext.len() {
+        if ext[i] == 0 {
+            // padding
+            i += 1;
+            continue;
+        }
+        let id: u8;
+        let header_size: usize;
+        let size: usize;
+        if profile == rtp::EXTENSION_PROFILE_ONE_BYTE {
+            (id, header_size, size) = (ext[i] >> 4, 1, (ext[i] & 0x0f) as usize + 1);
+            if id == 15 {
+                // reserved, stops parsing
+                return;
+            }
+        } else if profile & 0xfff0 == rtp::EXTENSION_PROFILE_TWO_BYTE {
+            if i + 1 >= ext.len() {
+                return;
+            }
+            (id, header_size, size) = (ext[i], 2, ext[i + 1] as usize);
+        } else {
+            return;
+        }
+        if i + header_size + size > ext.len() {
+            return;
+        }
+        if ids.contains(&id) {
+            ext[i + header_size..i + header_size + size].fill(0);
+        }
+        i += header_size + size;
+    }
+}
+
+// The methods of the decoder go on after `zeroExtensions`, as in the original.
+impl Decoder {
     fn remove_fec_packet_at(&mut self, index: usize) {
         self.received_fec_packets.remove(index);
     }
@@ -432,6 +505,7 @@ impl Decoder {
                 recovered_packets,
                 &mut self.media_packet_buf,
                 media_packet_lookup,
+                &self.mutable_ext_ids,
             ) {
                 Ok(n) => n,
                 Err(_) => {
@@ -487,6 +561,7 @@ impl Decoder {
                 recovered_packets,
                 &mut self.media_packet_buf,
                 media_packet_lookup,
+                &self.mutable_ext_ids,
             ) {
                 Ok(n) => n,
                 Err(_) => continue,

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/flexfec/decoder_test.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/flexfec/decoder_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The FEC packets are made by the port of pion's encoder
 // (`crate::webrtc::interceptor::flexfec`). The sizes and the bytes of the media payloads come
@@ -758,4 +758,96 @@ fn test_decoder_resets_on_big_sequence_gap() {
     }
     assert_eq!(1, recovered.len());
     require_packet_equal(&far_media[1], &recovered[0]);
+}
+
+const TEST_ABS_SEND_TIME_EXT_ID: u8 = 2;
+const TEST_TRANSPORT_CC_EXT_ID: u8 = 4;
+const TEST_DEPENDENCY_DESC_ID: u8 = 7;
+const EXTENSION_PROFILE_2_BYTE: u16 = 0x1000; // RFC 8285 two-byte header profile
+
+// makeLibwebrtcStylePackets returns the packets as libwebrtc protects them and
+// as the SFU receives them. libwebrtc generates FEC before it writes
+// abs-send-time and the transport-wide sequence number, so FEC covers them as
+// zeros, and its FlexFEC receiver zeroes them again before recovery. The
+// packet at index twoByteIdx has a dependency descriptor of more than 16 bytes,
+// which makes libwebrtc use two-byte extension headers for that packet only.
+// A negative twoByteIdx gives all packets the same layout.
+#[track_caller]
+fn make_libwebrtc_style_packets(
+    base_sn: u16,
+    count: usize,
+    two_byte_idx: i64,
+) -> (Vec<rtp::Packet>, Vec<rtp::Packet>) {
+    let mut protected = make_media_packets(base_sn, count);
+    let mut received = make_media_packets(base_sn, count);
+    for i in 0..protected.len() {
+        let mut dd = vec![i as u8, 0x01, 0x02];
+        if i as i64 == two_byte_idx {
+            dd = vec![0u8; 20];
+            dd[0] = i as u8;
+        }
+        for pkts in [&mut protected, &mut received] {
+            let p = &mut pkts[i];
+            if i as i64 == two_byte_idx {
+                p.extension = true;
+                p.extension_profile = EXTENSION_PROFILE_2_BYTE;
+            }
+            // libwebrtc reserves the mutable extensions first.
+            p.set_extension(TEST_ABS_SEND_TIME_EXT_ID, Bytes::from_static(&[0, 0, 0]))
+                .unwrap();
+            p.set_extension(TEST_TRANSPORT_CC_EXT_ID, Bytes::from_static(&[0, 0]))
+                .unwrap();
+            p.set_extension(TEST_DEPENDENCY_DESC_ID, Bytes::from(dd.clone()))
+                .unwrap();
+        }
+        let b = i as u8;
+        received[i]
+            .set_extension(
+                TEST_ABS_SEND_TIME_EXT_ID,
+                Bytes::from(vec![
+                    0xA0u8.wrapping_add(b),
+                    0xB0u8.wrapping_add(b),
+                    0xC0u8.wrapping_add(b),
+                ]),
+            )
+            .unwrap();
+        received[i]
+            .set_extension(
+                TEST_TRANSPORT_CC_EXT_ID,
+                Bytes::from(vec![0x10u8.wrapping_add(b), 0x80u8.wrapping_add(b)]),
+            )
+            .unwrap();
+    }
+    (protected, received)
+}
+
+// `name` is the subtest's name, which the original's `t` carries.
+#[track_caller]
+fn require_recovers_libwebrtc_style_loss(name: &str, two_byte_idx: i64, lost: usize) {
+    let (protected, received) = make_libwebrtc_style_packets(700, 5, two_byte_idx);
+    let fec = encode_fec(&protected, 1);
+    let mut decoder = new_test_decoder(TEST_FEC_SSRC, TEST_MEDIA_SSRC, logger::get_logger());
+    decoder.set_mutable_extension_ids(&[TEST_ABS_SEND_TIME_EXT_ID, TEST_TRANSPORT_CC_EXT_ID]);
+
+    for (i, packet) in received.iter().enumerate() {
+        if i != lost {
+            assert!(decoder.decode_fec(packet).is_empty(), "{name}");
+        }
+    }
+    let recovered = decoder.decode_fec(&fec[0]);
+    assert_eq!(1, recovered.len(), "{name}");
+
+    // The recovered packet is the protected one, with zeroed mutable extensions.
+    let expected_raw = protected[lost].marshal().unwrap();
+    let actual_raw = recovered[0].marshal().unwrap();
+    assert_eq!(expected_raw, actual_raw, "{name}");
+}
+
+#[test]
+fn test_decoder_recovers_with_mutable_extensions() {
+    require_recovers_libwebrtc_style_loss("same layout", -1, 2);
+    // One received packet has two-byte extension headers, so its mutable
+    // extension bytes are at other offsets than in the lost packet.
+    require_recovers_libwebrtc_style_loss("mixed layout, one-byte packet lost", 0, 2);
+    require_recovers_libwebrtc_style_loss("mixed layout, two-byte packet lost", 0, 0);
 }
