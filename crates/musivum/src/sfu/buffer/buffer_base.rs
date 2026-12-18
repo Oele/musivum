@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/buffer_base.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/buffer/buffer_base.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The lock. `Buffer` embeds `*BufferBase` upstream and guards its own fields with the
@@ -321,6 +321,8 @@ pub(super) struct BufferBase {
     pub(super) fec_payload_type: u8,
     fec_ssrc: u32,
     pub(super) fec_decoder: Option<flexfec::Decoder>,
+    // extensions the publisher writes after it generates FEC
+    fec_mutable_ext_ids: Vec<u8>,
     // fecPktBuf: see the header
     pub(super) sn_range_map: utils::RangeMap<u64, u64>,
 
@@ -412,6 +414,7 @@ impl BufferBase {
             fec_payload_type: 0,
             fec_ssrc: 0,
             fec_decoder: None,
+            fec_mutable_ext_ids: Vec::new(),
             sn_range_map: utils::RangeMap::new(100),
             rtx_repaired_sns: Vec::new(),
             audio_level_config: audio::AudioLevelConfig::default(),
@@ -585,6 +588,10 @@ impl BufferBase {
 
                 act::ABS_CAPTURE_TIME_URI => {
                     self.abs_capture_time_ext_id = ext_id as u8;
+                }
+
+                sdp::ABS_SEND_TIME_URI | sdp::TRANSPORT_CC_URI => {
+                    self.fec_mutable_ext_ids.push(ext_id as u8);
                 }
 
                 _ => {}
@@ -1402,11 +1409,10 @@ impl BufferBase {
         }
 
         // b.getFECMediaPacketLocked is handed to the decoder with every call: see the header
-        self.fec_decoder = Some(flexfec::Decoder::new(
-            self.fec_ssrc,
-            self.ssrc(),
-            self.logger.clone(),
-        ));
+        let mut fec_decoder =
+            flexfec::Decoder::new(self.fec_ssrc, self.ssrc(), self.logger.clone());
+        fec_decoder.set_mutable_extension_ids(&self.fec_mutable_ext_ids);
+        self.fec_decoder = Some(fec_decoder);
         debugw!(self.logger, "flexfec decoder created", "fecSSRC" => self.fec_ssrc, "mediaSSRC" => self.ssrc());
     }
 

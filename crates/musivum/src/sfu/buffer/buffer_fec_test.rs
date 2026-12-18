@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/buffer/buffer_fec_test.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/buffer/buffer_fec_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the fields of the buffer that the tests reach into
 // are behind its lock, which the tests take; `readExtSequenceNumbers` reads as a task does
@@ -30,6 +30,7 @@ use crate::protocol::utils::mono;
 use crate::sfu::testutils::rtptest;
 use crate::telemetry::prometheus;
 use crate::webrtc::interceptor::flexfec::FlexEncoder03;
+use crate::webrtc::sdp;
 
 const FEC_TEST_MEDIA_SSRC: u32 = 0x11111111;
 const FEC_TEST_FEC_SSRC: u32 = 0x22222222;
@@ -360,6 +361,100 @@ async fn test_buffer_fec_recovers_encrypted_payload() {
         )
         .expect("FlexFEC recovery must preserve authenticated ciphertext byte-for-byte");
     assert_eq!(&plaintexts[DROPPED_IDX][..], &decrypted[..]);
+}
+
+// libwebrtc generates FEC before it writes abs-send-time and the transport-wide
+// sequence number, so FEC covers them as zeros. The buffer must give their
+// negotiated IDs to the decoder. The first packet has two-byte extension
+// headers, as a key frame with a large dependency descriptor has, so recovery
+// without zeroing corrupts the other extension of the dropped packet.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_buffer_fec_zeroes_mutable_extensions() {
+    const ABS_SEND_TIME_EXT_ID: u8 = 2;
+    const TRANSPORT_CC_EXT_ID: u8 = 4;
+    const OTHER_EXT_ID: u8 = 7;
+    const DROPPED_IDX: usize = 2;
+    let factory = FactoryOfBufferFactory::new(500, 200)
+        .with_flex_fec(true)
+        .create_buffer_factory();
+    factory.set_fec_pair(FEC_TEST_FEC_SSRC, FEC_TEST_MEDIA_SSRC);
+    let primary = new_buffer(&factory, FEC_TEST_MEDIA_SSRC);
+    let fec_buff = new_buffer(&factory, FEC_TEST_FEC_SSRC);
+    // prometheus.Init("test", livekit.NodeType_SERVER): see the header
+    assert_eq!(
+        Ok(()),
+        primary.bind(
+            webrtc::RtpParameters {
+                header_extensions: vec![
+                    webrtc::RtpHeaderExtensionParameter {
+                        uri: sdp::ABS_SEND_TIME_URI.to_string(),
+                        id: ABS_SEND_TIME_EXT_ID as i32,
+                    },
+                    webrtc::RtpHeaderExtensionParameter {
+                        uri: sdp::TRANSPORT_CC_URI.to_string(),
+                        id: TRANSPORT_CC_EXT_ID as i32,
+                    },
+                ],
+                codecs: vec![vp8_codec(), flex_fec_codec()],
+                ..Default::default()
+            },
+            &vp8_codec().rtp_codec_capability,
+            0,
+        )
+    );
+
+    let mut protected =
+        rtptest::generate_vp8_packets(120, 5, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
+    let mut received =
+        rtptest::generate_vp8_packets(120, 5, vp8_codec().payload_type, FEC_TEST_MEDIA_SSRC);
+    for i in 0..protected.len() {
+        let mut other = vec![i as u8, 0x01, 0x02];
+        if i == 0 {
+            other = vec![0u8; 20];
+        }
+        for p in [&mut protected[i], &mut received[i]] {
+            if i == 0 {
+                p.extension = true;
+                p.extension_profile = rtp::EXTENSION_PROFILE_TWO_BYTE;
+            }
+            p.set_extension(ABS_SEND_TIME_EXT_ID, Bytes::from_static(&[0, 0, 0]))
+                .unwrap();
+            p.set_extension(TRANSPORT_CC_EXT_ID, Bytes::from_static(&[0, 0]))
+                .unwrap();
+            p.set_extension(OTHER_EXT_ID, Bytes::from(other.clone()))
+                .unwrap();
+        }
+        received[i]
+            .set_extension(
+                ABS_SEND_TIME_EXT_ID,
+                Bytes::from(vec![0xA0u8.wrapping_add(i as u8), 0xB0, 0xC0]),
+            )
+            .unwrap();
+        received[i]
+            .set_extension(
+                TRANSPORT_CC_EXT_ID,
+                Bytes::from(vec![0x10, 0x80u8.wrapping_add(i as u8)]),
+            )
+            .unwrap();
+    }
+    let fec_packets =
+        FlexEncoder03::new(FEC_TEST_FEC_PT, FEC_TEST_FEC_SSRC).encode_fec(&protected, 1);
+    assert_eq!(1, fec_packets.len());
+
+    for (i, pkt) in received.iter().enumerate() {
+        if i != DROPPED_IDX {
+            write_packet(&primary, pkt);
+        }
+    }
+    write_packet(&fec_buff, &fec_packets[0]);
+    assert_eq!(1, primary.fec_decoder_stats().packets_recovered);
+
+    let ext_sn_by_sn = read_ext_sequence_numbers(&primary, received.len() - 1).await;
+    let dropped_ext_sn = ext_sn_by_sn[&received[0].sequence_number] + DROPPED_IDX as u64;
+    let mut raw = [0u8; 1500];
+    let n = primary.get_packet(&mut raw, dropped_ext_sn).unwrap();
+    let expected_raw = protected[DROPPED_IDX].marshal().unwrap();
+    assert_eq!(&expected_raw[..], &raw[..n]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
