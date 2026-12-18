@@ -19,7 +19,9 @@
 // dropping the sender. `TestShutdownICE` reads the selected pair from the
 // connection (no `iceTransport`), sends its checks from a socket on the loopback interface
 // (the original's takes any address), builds them with the STUN crate of `rtc`, and has
-// `require.Never` as a loop.
+// `require.Never` as a loop. `TestRejectedDataTrackChannelsReleaseAdmissionSlots` waits for
+// each channel's close through `on_close` or its state, where the original reads it detached
+// until it fails: a handler set after the close is not called.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -2511,7 +2513,9 @@ async fn test_rejected_data_track_channels_release_admission_slots() {
             move || closed.store(true, Ordering::SeqCst)
         });
         let deadline = std::time::Instant::now() + 5 * SECOND;
-        while !closed.load(Ordering::SeqCst) {
+        // A handler set after the channel has closed is not called, as pion's `OnClose`; the
+        // server can close it before the test gets to set one, so the state is read as well.
+        while !closed.load(Ordering::SeqCst) && dc.ready_state() != DataChannelState::Closed {
             assert!(
                 std::time::Instant::now() < deadline,
                 "server did not close rejected data track channel {i}"
