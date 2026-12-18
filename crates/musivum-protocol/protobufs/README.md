@@ -1,6 +1,6 @@
 # LiveKit protocol definitions
 
-These files are copied verbatim from the [LiveKit protocol repository](https://github.com/livekit/protocol/tree/21c02abf2b6c9567f24f1414c6a8d372d0eaaa1f/protobufs).
+These files are copied verbatim from the [LiveKit protocol repository](https://github.com/livekit/protocol/tree/74479d5d92bae40496828f67c087c3257312748c/protobufs).
 The version used by LiveKit is recorded under `[livekit.modules]` in
 [upstream.toml](../../../upstream.toml). The definitions retain LiveKit's Apache-2.0
 licence. This directory contains the messages Musivum uses and the LiveKit definitions they import.
