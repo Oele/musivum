@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, datatrack/extension_participant_sid.go at
-// v1.56.1-0.20261208141146-21c02abf2b6c.
+// v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `new` gives the value, not a pointer to it, and its
 // error is one of the package's enum; `unmarshal` borrows the extension. A Go string holds any

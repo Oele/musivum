@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/flexfec/loss_aggregator.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/flexfec/loss_aggregator.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `Update` gives an `Option` where the original gives a
 // fraction and a bool.

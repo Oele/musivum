@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, auth/grants.go at v1.56.1-0.20261208141146-21c02abf2b6c.
+// Ported from LiveKit's protocol, auth/grants.go at v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A grant that the original holds by a pointer is an
 // `Option`, and so is a `*bool`. `Clone()` is the derived `Clone` (a clone of nothing is the

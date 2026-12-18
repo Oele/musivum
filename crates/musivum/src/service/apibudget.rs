@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/apibudget.go at v1.14.0.
+// Ported from LiveKit, pkg/service/apibudget.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for any HTTP server, as the rest of the package. The
 // guard (`ApiDecodeGuard`) is not a middleware that reads the body itself: `checks` says

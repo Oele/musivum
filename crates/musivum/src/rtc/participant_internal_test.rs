@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_internal_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant_internal_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Every participant is made by
 // `new_participant_for_test_with_opts`, as upstream, on a node of its own (on the loopback

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_data_blob_handler.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant_data_blob_handler.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The functions of the original are methods of
 // `ParticipantImpl` (participant.go). Here they are the provided methods of the trait `ParticipantDataBlobHandler`, whose required methods are what they

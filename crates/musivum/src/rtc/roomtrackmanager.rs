@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/roomtrackmanager.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/roomtrackmanager.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. What `lock` guards is in an inner struct. A
 // `TrackInfo` and a `DataTrackInfo` are kept and handed out by value (`get_track_info` gives

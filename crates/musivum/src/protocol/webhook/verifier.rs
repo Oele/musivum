@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, webhook/verifier.go at v1.56.1-0.20261208141146-21c02abf2b6c.
+// Ported from LiveKit's protocol, webhook/verifier.go at v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A request is an `http::Request` whose body has been
 // read already, whatever server read it: it is borrowed, and there is nothing to close or to

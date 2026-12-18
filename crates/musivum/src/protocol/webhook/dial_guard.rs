@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, webhook/dial_guard.go at v1.56.1-0.20261208141146-21c02abf2b6c.
+// Ported from LiveKit's protocol, webhook/dial_guard.go at v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. `ErrBlockedAddress` is `Error::BlockedAddress`, with
 // the address that the original wraps it with (`errors.Is` is a match on the variant), and

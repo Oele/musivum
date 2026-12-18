@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, utils/timeoutqueue.go at v1.56.1-0.20261208141146-21c02abf2b6c.
+// Ported from LiveKit's protocol, utils/timeoutqueue.go at v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. An item is an `Arc`, which
 // the queue and its owner share. Its time, its sequence number, its links and whether it was

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker_dd.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/streamtracker/streamtracker_dd.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the tracker is made as an `Arc`, and `set_paused`,
 // `observe` and `layered_tracker` take it as that `Arc`: the first two to hand it to the

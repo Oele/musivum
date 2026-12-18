@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/timed_version.go at
-// v1.56.1-0.20261208141146-21c02abf2b6c.
+// v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; a generator is handed out as an `Arc` of the trait, and
 // the struct behind it, `timedVersionGenerator` upstream, is `DefaultTimedVersionGenerator`

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/forwarder.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/forwarder.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - What the lock guards is `ForwarderInner`, in an `RwLock`; the kind, the logger, the flag

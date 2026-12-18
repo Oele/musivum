@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/videolayerselector/ddforwarder.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/videolayerselector/ddforwarder.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The fields `descriptor` and `activeDecodeTargetsBitmask` are gone: they are the storage

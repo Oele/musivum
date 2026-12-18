@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, webhook/notifier.go at v1.56.1-0.20261208141146-21c02abf2b6c.
+// Ported from LiveKit's protocol, webhook/notifier.go at v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The `context.Context` of `QueueNotify` and of the
 // processed hook is dropped, as everywhere in Musivum. A `NotifyOption` is a boxed closure and

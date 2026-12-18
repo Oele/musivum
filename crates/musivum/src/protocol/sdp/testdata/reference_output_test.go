@@ -14,7 +14,7 @@
 //
 //	d=$PWD/crates/musivum/src/protocol/sdp/testdata
 //	r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/reference
-//	o=$r/gomod/github.com/livekit/protocol@v1.56.1-0.20261208141146-21c02abf2b6c/sdp
+//	o=$r/gomod/github.com/livekit/protocol@v1.56.1-0.20261215180639-74479d5d92ba/sdp
 //	t=$PWD/target/sdp-reference; rm -rf $t; mkdir -p $t
 //	sed '1s/.*/module sdpreference/' $r/livekit/go.mod > $t/go.mod; cp $r/livekit/go.sum $t/
 //	cp $o/sdp.go $d/reference_output_test.go $t/

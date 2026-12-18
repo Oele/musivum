@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/flexfec/fec_rate_table.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/flexfec/fec_rate_table.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the table is a `static`, its rows as the original
 // writes them (`rustfmt::skip`). The table is libwebrtc's, as the comment below says: its

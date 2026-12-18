@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/roomallocator_test.go at v1.14.0.
+// Ported from LiveKit, pkg/service/roomallocator_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. There is no router and no local node to make: the
 // allocator takes neither. In "return the request with the room preset applied" only the

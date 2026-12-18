@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transport/handler.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/transport/handler.go at v1.14.1.
 // Copyright 2024 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, against Musivum's connection layer: pion's
 // `*webrtc.TrackRemote` and `*webrtc.RTPReceiver` are the layer's seams

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/roomallocator.go at v1.14.0.
+// Ported from LiveKit, pkg/service/roomallocator.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node: there is no router and no node selector
 // (`NewRoomAllocator` takes neither, and cannot fail without the selector), and

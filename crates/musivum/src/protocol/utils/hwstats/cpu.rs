@@ -1,5 +1,5 @@
 // Ported from LiveKit's protocol, utils/hwstats/cpu.go, cpu_all.go and cpu_null.go at
-// v1.56.1-0.20261208141146-21c02abf2b6c.
+// v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The monitor of processes is not ported (see the
 // module's description): `procCallback`, `ProcMemoryEntry`, `GroupMemory`, `ProcStats`,

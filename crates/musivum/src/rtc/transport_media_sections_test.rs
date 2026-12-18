@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/transport_media_sections_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/transport_media_sections_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The client is a connection of Musivum's layer on a
 // node of its own; `webrtc.NewTrackLocalStaticRTP` is `StaticTrack` here, a local track that

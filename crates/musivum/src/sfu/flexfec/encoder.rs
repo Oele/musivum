@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/sfu/flexfec/encoder.go at v1.14.0.
+// Ported from LiveKit, pkg/sfu/flexfec/encoder.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The fields that `mu` guards are `EncoderInner`; the
 // atomics, and `onSent`, which is set when the encoder is made and only read after that, are

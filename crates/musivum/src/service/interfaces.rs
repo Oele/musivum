@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/interfaces.go at v1.14.0.
+// Ported from LiveKit, pkg/service/interfaces.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; only what one node needs: the stores of rooms and
 // participants and the room allocator. Not here: `EgressStore`, `IngressStore`, `SIPStore`

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/clientinfo_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/clientinfo_test.go at v1.14.1.
 // Copyright 2022 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the version that the original sets through the
 // embedded pointer is set through `Arc::make_mut`. The two tests at the end are new.

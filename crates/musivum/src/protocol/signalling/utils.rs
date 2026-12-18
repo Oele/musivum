@@ -1,4 +1,4 @@
-// Ported from LiveKit's protocol, signalling/utils.go at v1.56.1-0.20261208141146-21c02abf2b6c.
+// Ported from LiveKit's protocol, signalling/utils.go at v1.56.1-0.20261215180639-74479d5d92ba.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; the descriptions, the candidate and the ICE servers
 // are the types of `crate::webrtc::peerconnection`; a message that may be nil is an

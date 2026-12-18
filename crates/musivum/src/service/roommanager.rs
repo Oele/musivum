@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/roommanager.go at v1.14.0.
+// Ported from LiveKit, pkg/service/roommanager.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node and without psrpc. The context parameters
 // are dropped.

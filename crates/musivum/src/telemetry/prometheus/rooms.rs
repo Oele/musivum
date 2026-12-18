@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/telemetry/prometheus/rooms.go at v1.14.0.
+// Ported from LiveKit, pkg/telemetry/prometheus/rooms.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Only the functions that ported code calls are here,
 // more are added as they are needed. The collectors are Musivum's own (see the module's
@@ -710,7 +710,7 @@ mod tests {
         assert!(TRACK_SUBSCRIBE_CANCELS.load() >= before_total + 3);
     }
 
-    // Ported from LiveKit, pkg/telemetry/prometheus/rooms_test.go at v1.14.0: the original's
+    // Ported from LiveKit, pkg/telemetry/prometheus/rooms_test.go at v1.14.1: the original's
     // two tests, of the functions added for the telemetry service. They run one after the
     // other, as upstream's do, since both look at the same gauge. There is no `Init`.
     static PACKET_TRAILER_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());

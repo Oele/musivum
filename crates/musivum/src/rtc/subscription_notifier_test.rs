@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/subscription_notifier_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/subscription_notifier_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. It is a module of subscriptionmanager_test.rs, whose
 // test manager and helpers it uses. `newManualSubscriptionManager` stops the worker of a

@@ -897,7 +897,7 @@ fn dummy_receiver_and_its_red_receivers_are_freed() {
     assert_eq!(mime::MimeType::Opus, again.mime());
 }
 
-// Ported from LiveKit, pkg/rtc/wrappedreceiver_test.go at v1.14.0: the original's four tests
+// Ported from LiveKit, pkg/rtc/wrappedreceiver_test.go at v1.14.1: the original's four tests
 // and their helpers, from here to the end of the file.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; what differs is said at each test.

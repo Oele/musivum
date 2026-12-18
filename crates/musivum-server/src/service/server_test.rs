@@ -467,7 +467,7 @@ async fn the_api_decode_guard_runs_before_twirp() {
 }
 
 // Ported from LiveKit, the "api" case of TestAuthChainsTokenRevocation of
-// pkg/service/tokenrevocation_test.go at v1.14.0: the API key middleware of
+// pkg/service/tokenrevocation_test.go at v1.14.1: the API key middleware of
 // `new_http_handler` refuses a token of a participant revoked in the store it is given. The
 // fake key provider is a `SimpleKeyProvider` of the test's key; the "agent endpoint" and
 // "webtransport" cases are left out with agents and WebTransport.

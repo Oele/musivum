@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_sdp_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant_sdp_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. It is attached to participant.rs, beside
 // participant_internal_test.rs, whose `new_participant_for_test` it uses (the two are one

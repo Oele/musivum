@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/wsprotocol_test.go at v1.14.0.
+// Ported from LiveKit, pkg/service/wsprotocol_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The fake WebSocket client of the original, whose
 // `NextReader` returns a message, is an in-memory socket (`pair` below) that the test writes

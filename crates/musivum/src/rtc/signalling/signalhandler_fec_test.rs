@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signalhandler_fec_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/signalling/signalhandler_fec_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The handler holds the participant weakly (see
 // signalhandler.rs); the request goes to it as the router's message. A nil `FECProtection`

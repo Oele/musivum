@@ -1,6 +1,6 @@
 // Ported from LiveKit's protocol, rpc/room.psrpc.go, rpc/participant.psrpc.go and the topics
-// of rpc/typed_api.go at v1.56.1-0.20261208141146-21c02abf2b6c; with what of psrpc
-// v0.8.3-0.20261124192832-2826b474becf's errors.go and request options the calls here use.
+// of rpc/typed_api.go at v1.56.1-0.20261215180639-74479d5d92ba; with what of psrpc
+// v0.8.3-0.20261130174834-3a5e18b97e27's errors.go and request options the calls here use.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for one node and without psrpc's bus.
 // - The two services of `rpc/room.proto` and `rpc/participant.proto`, which the room manager

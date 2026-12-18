@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/mediaengine.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/mediaengine.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, against Musivum's connection layer: the media engine
 // is the layer's (`webrtc::peerconnection::MediaEngine`, `rtc`'s, which has pion's shape),

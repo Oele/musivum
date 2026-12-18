@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_data_blob_handler_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant_data_blob_handler_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. Upstream's tests make a whole participant
 // (`newParticipantForTest`, participant_internal_test.go). Here the participant is `TestParticipant`, which has what the methods use of it: the

@@ -1,7 +1,7 @@
 //! The Go package `github.com/livekit/protocol/livekit`: the protocol's messages, and the
 //! types the package adds by hand.
 //!
-//! Not here, of the package at v1.56.1-0.20261208141146-21c02abf2b6c: the messaging trunks
+//! Not here, of the package at v1.56.1-0.20261215180639-74479d5d92ba: the messaging trunks
 //! (messaging.go, livekit_messaging.pb.go, livekit_messaging.twirp.go), a service of its own
 //! that LiveKit's server does not take part in, and the errors of SIP's sensitive input
 //! (sensitive_input.go and its test), which only SIP's service gives.

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/utils/protobudget.go at v1.14.0.
+// Ported from LiveKit, pkg/utils/protobudget.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A message is decoded with prost, which takes no
 // descriptor: `unmarshal_proto_bounded` is given the message's (`livekit::message_descriptor`)

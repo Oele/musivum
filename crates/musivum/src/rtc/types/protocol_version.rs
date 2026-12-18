@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/types/protocol_version.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/types/protocol_version.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; `ProtocolVersion`, an `int` upstream, is a struct
 // around the number, 32 bits wide as the field of the protocol it is converted from

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/service/turnquota.go at v1.14.0.
+// Ported from LiveKit, pkg/service/turnquota.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The quota is made as an `Arc` (`new_turn_allocation_quota`)
 // and keeps a `Weak` of itself for its reclaim timers; a slot is an `Arc` (its identity is what

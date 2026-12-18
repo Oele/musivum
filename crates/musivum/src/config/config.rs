@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/config/config.go at v1.14.0.
+// Ported from LiveKit, pkg/config/config.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - The `yaml` tags are doc comments on the fields, and the names `yaml_struct!` lists for

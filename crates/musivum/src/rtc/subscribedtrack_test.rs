@@ -608,7 +608,7 @@ async fn subscribed_track_chooses_its_first_settings_when_it_is_bound() {
     );
 }
 
-// Ported from LiveKit, pkg/rtc/subscribedtrack_test.go at v1.14.0: the original's one test,
+// Ported from LiveKit, pkg/rtc/subscribedtrack_test.go at v1.14.1: the original's one test,
 // to the end of the file.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The original makes the struct by hand around a VP8

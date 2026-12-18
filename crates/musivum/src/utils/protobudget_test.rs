@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/utils/protobudget_test.go at v1.14.0.
+// Ported from LiveKit, pkg/utils/protobudget_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The JSON is pbjson's (serde_json), whose form is
 // protojson's default one; the other forms protojson writes (`UseProtoNames`,

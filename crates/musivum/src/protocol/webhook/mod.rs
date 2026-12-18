@@ -16,7 +16,7 @@
 //! [`DialControl`] ([`new_dial_control`]) keeps them from connecting to the addresses of the
 //! server's own networks.
 //!
-//! Not here, of the package at v1.56.1-0.20261208141146-21c02abf2b6c: `RedactSendError`
+//! Not here, of the package at v1.56.1-0.20261215180639-74479d5d92ba: `RedactSendError`
 //! (send_error.go and its test), which rewrites a delivery's error for a host whose webhook
 //! owners are tenants, a case of LiveKit Cloud that LiveKit's server does not have.
 
