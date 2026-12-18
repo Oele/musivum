@@ -2231,6 +2231,7 @@ async fn test_buffer_factory_overflow_notifies_once_without_sdps() {
                             Arc::new(types::FakeParticipantTelemetryListener::default());
                         l
                     },
+                    None,
                 ),
                 use_one_shot_signalling_mode: mode == "one-shot",
                 fire_on_track_by_sdp: false,

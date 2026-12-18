@@ -156,16 +156,22 @@ impl DataTrack {
         if handle == 0 {
             return Err(Error::DataTrackSubscriberHandlesExhausted);
         }
-        let bytes_stats = BytesTrackStats::new(&sub.get_country(), &self.id(), &sub.id(), {
-            // `sub.GetTelemetryListener`: see the header
-            let sub = Arc::downgrade(&sub);
-            move || -> Arc<dyn types::ParticipantTelemetryListener> {
-                match sub.upgrade() {
-                    Some(sub) => sub.get_telemetry_listener(),
-                    None => Arc::new(types::NullParticipantTelemetryListener {}),
+        let bytes_stats = BytesTrackStats::new(
+            &sub.get_country(),
+            &self.id(),
+            &sub.id(),
+            {
+                // `sub.GetTelemetryListener`: see the header
+                let sub = Arc::downgrade(&sub);
+                move || -> Arc<dyn types::ParticipantTelemetryListener> {
+                    match sub.upgrade() {
+                        Some(sub) => sub.get_telemetry_listener(),
+                        None => Arc::new(types::NullParticipantTelemetryListener {}),
+                    }
                 }
-            }
-        });
+            },
+            None,
+        );
         let data_down_track = match DataDownTrack::new(DataDownTrackParams {
             logger: sub.get_logger().with_values(&[("trackID", &self.id())]),
             subscriber_id: sub.id(),

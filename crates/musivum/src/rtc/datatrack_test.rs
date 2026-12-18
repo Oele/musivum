@@ -468,9 +468,13 @@ fn new_subscriber_with_transport(
 // A data track under the handle 7 with byte statistics and two subscribers, whose down
 // tracks have the handles 0x1234 and 0x00ab.
 fn new_subscribed_data_track() -> Subscribed {
-    let bytes = BytesTrackStats::new("", &"DTR_test".into(), &"pubID".into(), || {
-        Arc::new(FakeParticipantTelemetryListener::default())
-    });
+    let bytes = BytesTrackStats::new(
+        "",
+        &"DTR_test".into(),
+        &"pubID".into(),
+        || Arc::new(FakeParticipantTelemetryListener::default()),
+        None,
+    );
     let dt = DataTrack::new(
         DataTrackParams {
             logger: logger::get_logger(),

@@ -154,6 +154,7 @@ impl ParticipantImpl {
                     &livekit::TrackId::from(dti.sid.as_str()),
                     &self.id(),
                     self.telemetry_listener_func(),
+                    None,
                 )),
             },
             &dti,

@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalanddatastats.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/signalanddatastats.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust.
 // - Left out, with LiveKit's observability (`roomobs`), which is not ported: the field
@@ -8,8 +8,9 @@
 //   `kindDetails`, `trackName`, `sendFrames`, `recvFrames` and `lastReportAt`, the
 //   parameters `trackName`, `kind`, `kindDetails` and `participantReporter` of
 //   `NewBytesTrackStats` and the method `AddFrame` (with its calls in datatrack.go and
-//   datadowntrack.go), which exist for those reports only; for the same reason upstream's
-//   signalanddatastats_test.go, whose tests are all of those reports, is not ported. Of
+//   datadowntrack.go), which exist for those reports only; for the same reason the tests of
+//   upstream's signalanddatastats_test.go that are of those reports are not ported (the
+//   three that v1.14.1 adds, of stopping and of the group, are: see the test file). Of
 //   `BytesSignalStats` the fields `participantResolver` and
 //   `trackResolver`, the deferred reporters that `NewBytesSignalStats` makes from
 //   `telemetryService.RoomProjectReporter` (not in the trait here), their `Resolve` in
@@ -22,12 +23,16 @@
 // - `pID`, `trackID` and `done` of `BytesTrackStats` are behind a lock (`inner`): for the
 //   stats of a signal connection they are written after construction (`maybeStart`,
 //   `Reset`), upstream as plain fields while no worker runs. `done`, a `core.Fuse`, is a
-//   `CancellationToken`.
-// - A worker goroutine is a task, its ticker the runtime's interval. The task holds the
-//   stats until they are stopped, as the goroutine does: stats that are never stopped are
-//   never freed, and neither is their worker.
-// - `BytesSignalStats` embeds `BytesTrackStats` and has its `add_bytes`,
-//   `get_traffic_totals` and `stop` written out; it embeds
+//   `CancellationToken`; its `Once`, which `Stop` calls, is written out with a lock of its
+//   own (`done_once`): the function runs once, under that lock, and the fuse breaks after it.
+// - The group of `NewBytesTrackStats`, a pointer that may be nil, is an `Option`: no group,
+//   no periodic reports. The stats are a member of the group (`types::PeriodicReporter`),
+//   which holds them until `Stop` takes them out; they hold the group weakly. Stats that are
+//   never stopped stay in their group, as upstream.
+// - The worker goroutine of `BytesSignalStats` is a task, its ticker the runtime's
+//   interval. The task holds the stats until they are stopped, as the goroutine does.
+// - `BytesSignalStats` embeds `BytesTrackStats` and has its `add_bytes` and
+//   `get_traffic_totals` written out; it embeds
 //   `NullParticipantTelemetryListener` and has the trait's methods written out. `mu` guards
 //   `stopped`; the room and the participant, which upstream writes with `mu` held and the
 //   worker's reports read without it, have a lock of their own (`resolved`), which `reset`
@@ -39,11 +44,10 @@
 // - `on_track_stats` of `BytesSignalStats` writes the room into a copy of the stat, which it
 //   is handed by reference, and does nothing when no room is resolved, where the original
 //   dereferences nil: it is called by the worker, which runs while a room is resolved.
-// - The tests are new: the original has none.
 // Who holds whom: stats keep the closure that gives the telemetry listener (a participant
-// that owns its stats hands in one that holds it weakly); the worker task holds the stats
-// until `stop`. `BytesSignalStats` holds the telemetry service; the closure of its embedded
-// stats holds it weakly.
+// that owns its stats hands in one that holds it weakly); their group holds them until
+// `stop`, and they hold it weakly. `BytesSignalStats` holds the telemetry service; the
+// closure of its embedded stats holds it weakly; its worker task holds it until `stop`.
 
 use std::fmt;
 use std::sync::mpsc;
@@ -77,6 +81,8 @@ impl fmt::Display for BytesTrackType {
     }
 }
 
+pub const BYTES_TRACK_STATS_REPORT_INTERVAL: Duration = Duration::from_secs(5);
+
 // -------------------------------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -106,7 +112,12 @@ pub struct BytesTrackStats {
     total_recv_messages: atomic::Uint32,
     telemetry_listener: Box<dyn Fn() -> Arc<dyn types::ParticipantTelemetryListener> + Send + Sync>,
     // Not here: reporter roomobs.TrackReporter, of LiveKit's observability, which is not
-    // ported, and lastReportAt, for its reports.
+    // ported.
+    group: Option<Weak<types::StatsReporterGroup>>,
+    report_mu: Mutex<()>,
+    // Not here: lastReportAt, for the reports to the reporter.
+    // `done` is in `inner`; the lock of its `Once` (see the header):
+    done_once: Mutex<()>,
 }
 
 // What `BytesSignalStats` writes after construction: see the header.
@@ -125,6 +136,7 @@ impl BytesTrackStats {
         + Send
         + Sync
         + 'static,
+        group: Option<Arc<types::StatsReporterGroup>>,
     ) -> Arc<BytesTrackStats> {
         let s = Arc::new(BytesTrackStats {
             country: country.to_string(),
@@ -142,11 +154,14 @@ impl BytesTrackStats {
             total_send_messages: atomic::Uint32::default(),
             total_recv_messages: atomic::Uint32::default(),
             telemetry_listener: Box::new(telemetry_listener),
+            group: group.as_ref().map(Arc::downgrade),
+            report_mu: Mutex::new(()),
+            done_once: Mutex::new(()),
         });
-        time::spawn({
-            let s = s.clone();
-            async move { s.worker().await }
-        });
+        // `group.Add(s)`, which does nothing for a nil group
+        if let Some(group) = &group {
+            group.add(s.clone());
+        }
         s
     }
 
@@ -177,10 +192,26 @@ impl BytesTrackStats {
     }
 
     pub fn stop(&self) {
-        self.inner.read().done.cancel();
+        // `s.done.Once(func() { ... })`: see the header
+        let done = self.inner.read().done.clone();
+        if done.is_cancelled() {
+            return;
+        }
+        let _once = self.done_once.lock();
+        if done.is_cancelled() {
+            return;
+        }
+        // `s.group.Remove(s)`, which does nothing for a nil group or one that is gone
+        if let Some(group) = self.group.as_ref().and_then(Weak::upgrade) {
+            group.remove(self);
+        }
+        self.report();
+        done.cancel();
     }
 
-    fn report(&self) {
+    pub fn report(&self) {
+        let _report = self.report_mu.lock();
+
         // Not here: the duration since the last report, for the reporter.
 
         // Gate on packets, not bytes: an empty message still counts as a packet.
@@ -240,33 +271,11 @@ impl BytesTrackStats {
             // Not here: s.reporter.Tx(...), the same for what was sent, with the kind "sub".
         }
     }
+}
 
-    async fn worker(&self) {
-        // Not here: s.lastReportAt = time.Now(), for the reporter.
-        let done = self.inner.read().done.clone();
-
-        // Go's `time.NewTicker(5 * time.Second)`: the first tick comes after the interval,
-        // and ticks that the receiver is too slow for are dropped.
-        let interval: Duration = 5 * time::SECOND;
-        let mut ticker = tokio::time::interval_at(
-            tokio::time::Instant::now() + interval.to_std(),
-            interval.to_std(),
-        );
-        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-
-        loop {
-            tokio::select! {
-                _ = done.cancelled() => {
-                    break;
-                }
-                _ = ticker.tick() => {
-                    self.report();
-                }
-            }
-        }
-
-        // what the original defers: ticker.Stop() and
-        self.report();
+impl types::PeriodicReporter for BytesTrackStats {
+    fn report(&self) {
+        BytesTrackStats::report(self);
     }
 }
 
@@ -318,6 +327,9 @@ impl BytesSignalStats {
                     total_send_messages: atomic::Uint32::default(),
                     total_recv_messages: atomic::Uint32::default(),
                     telemetry_listener: Box::new(move || BytesSignalStats::telemetry_listener(&b)),
+                    group: None,
+                    report_mu: Mutex::new(()),
+                    done_once: Mutex::new(()),
                 },
                 telemetry: telemetry_service,
                 mu: Mutex::new(None),
@@ -335,10 +347,6 @@ impl BytesSignalStats {
 
     pub fn get_traffic_totals(&self) -> TrafficTotals {
         self.bytes_track_stats.get_traffic_totals()
-    }
-
-    pub fn stop(&self) {
-        self.bytes_track_stats.stop();
     }
 
     pub fn resolve_room(&self, ri: Option<&livekit::Room>) {
@@ -380,7 +388,7 @@ impl BytesSignalStats {
     pub fn reset(&self) {
         let mut stopped = self.mu.lock();
         if let Some(s) = stopped.take() {
-            self.bytes_track_stats.stop();
+            self.bytes_track_stats.inner.read().done.cancel();
             wait_stopped(s);
             self.bytes_track_stats.inner.write().done = CancellationToken::new();
         }
@@ -420,9 +428,39 @@ impl BytesSignalStats {
         time::spawn(s.worker(stopped_tx));
     }
 
+    // Stop ends the worker, which sends the final report. Signal stats run their own worker, as the
+    // signal connection can be on a different node from the participant.
+    pub fn stop(&self) {
+        let _stopped = self.mu.lock();
+        self.bytes_track_stats.inner.read().done.cancel();
+    }
+
     async fn worker(self: Arc<Self>, stopped: mpsc::Sender<()>) {
-        self.bytes_track_stats.worker().await;
-        // close(s.stopped)
+        // Not here: s.lastReportAt = time.Now(), for the reporter.
+        let done = self.bytes_track_stats.inner.read().done.clone();
+
+        // Go's `time.NewTicker(BytesTrackStatsReportInterval)`: the first tick comes after
+        // the interval, and ticks that the receiver is too slow for are dropped.
+        let interval = BYTES_TRACK_STATS_REPORT_INTERVAL;
+        let mut ticker = tokio::time::interval_at(
+            tokio::time::Instant::now() + interval.to_std(),
+            interval.to_std(),
+        );
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                _ = done.cancelled() => {
+                    break;
+                }
+                _ = ticker.tick() => {
+                    self.bytes_track_stats.report();
+                }
+            }
+        }
+
+        // what the original defers: ticker.Stop(), s.Report() and close(s.stopped)
+        self.bytes_track_stats.report();
         drop(stopped);
     }
 

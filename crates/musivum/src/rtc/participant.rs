@@ -554,6 +554,7 @@ impl ParticipantImpl {
                 &bytes_track_id_for_participant_id(BytesTrackType::Data, &params.sid),
                 &params.sid,
                 move || telemetry_listener_of(&cell),
+                None,
             )
         };
 
@@ -1987,6 +1988,7 @@ impl ParticipantImpl {
                         &livekit::TrackId::from(dti.sid.as_str()),
                         &self.id(),
                         self.telemetry_listener_func(),
+                        None,
                     )),
                 },
                 dti,

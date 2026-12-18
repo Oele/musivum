@@ -149,11 +149,17 @@ fn manager_params(
         logger: Default::default(),
         publisher_handler: publisher_handler.clone(),
         subscriber_handler: subscriber_handler.clone(),
-        data_channel_stats: BytesTrackStats::new("", &"TR_data".into(), &"PA_1".into(), || {
-            let l: Arc<dyn ParticipantTelemetryListener> =
-                Arc::new(FakeParticipantTelemetryListener::default());
-            l
-        }),
+        data_channel_stats: BytesTrackStats::new(
+            "",
+            &"TR_data".into(),
+            &"PA_1".into(),
+            || {
+                let l: Arc<dyn ParticipantTelemetryListener> =
+                    Arc::new(FakeParticipantTelemetryListener::default());
+                l
+            },
+            None,
+        ),
         use_one_shot_signalling_mode: false,
         fire_on_track_by_sdp: false,
         enable_data_tracks: false,

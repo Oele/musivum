@@ -1,8 +1,11 @@
-// New for musivum: the original's tests of these stats (since v1.14.0) are all of what is
-// reported to LiveKit's observability, which is not ported. The interval of the reports is
-// the original's, five seconds: the test of it runs on the runtime's paused clock. Since
-// livekit/livekit#5243 the stats of a signal connection tell the telemetry service of no
-// participant joining or leaving.
+// New for musivum, but for the three tests at the end: the original's other tests of these
+// stats (since v1.14.0) are of what is reported to LiveKit's observability, which is not
+// ported. The interval of the reports is the original's, five seconds: the test of it runs on
+// the runtime's paused clock. Since livekit/livekit#5243 the stats of a signal connection
+// tell the telemetry service of no participant joining or leaving. Since
+// livekit/livekit#5347 the stats of a data track or a data channel are reported by the
+// group of their participant. The three tests at the end are upstream's, with a header of
+// their own.
 
 use std::time::Duration as StdDuration;
 
@@ -58,6 +61,28 @@ fn totals(s: &TrafficTotals) -> (u64, u32, u64, u32) {
     (s.send_bytes, s.send_messages, s.recv_bytes, s.recv_messages)
 }
 
+// Stats of the track "TR_data" of "PA_1" in a group of the original's interval, which tell
+// the listener.
+fn new_stats_in_group(
+    country: &str,
+    track_id: &str,
+    listener: &Arc<FakeParticipantTelemetryListener>,
+) -> (Arc<BytesTrackStats>, Arc<types::StatsReporterGroup>) {
+    let group = types::StatsReporterGroup::new(BYTES_TRACK_STATS_REPORT_INTERVAL);
+    let l = listener.clone();
+    let s = BytesTrackStats::new(
+        country,
+        &track_id.into(),
+        &"PA_1".into(),
+        move || {
+            let l: Arc<dyn ParticipantTelemetryListener> = l.clone();
+            l
+        },
+        Some(group.clone()),
+    );
+    (s, group)
+}
+
 #[test]
 fn the_track_of_a_participants_bytes_is_named_after_its_type_and_the_participant() {
     assert_eq!("DT", BytesTrackType::Data.to_string());
@@ -75,11 +100,7 @@ fn the_track_of_a_participants_bytes_is_named_after_its_type_and_the_participant
 #[tokio::test(start_paused = true)]
 async fn bytes_are_counted_in_each_direction_and_reported_at_the_interval_until_stopped() {
     let listener = Arc::new(FakeParticipantTelemetryListener::default());
-    let l = listener.clone();
-    let s = BytesTrackStats::new("NL", &"TR_data".into(), &"PA_1".into(), move || {
-        let l: Arc<dyn ParticipantTelemetryListener> = l.clone();
-        l
-    });
+    let (s, group) = new_stats_in_group("NL", "TR_data", &listener);
     let key = |stream_type| stats_key_for_data("NL", stream_type, "PA_1".into(), "TR_data".into());
 
     s.add_bytes(100, true);
@@ -119,12 +140,11 @@ async fn bytes_are_counted_in_each_direction_and_reported_at_the_interval_until_
     );
     assert_eq!((150, 3, 7, 1), totals(&s.get_traffic_totals()));
 
-    // `stop` ends the worker: it reports what was counted since the last report and lets
-    // go of the stats
+    // `stop` takes the stats out of their group, which lets go of them, and reports what was
+    // counted since the last report
     s.add_bytes(9, false);
     assert_eq!(2, Arc::strong_count(&s));
     s.stop();
-    tokio::time::sleep(StdDuration::from_millis(1)).await;
     assert_eq!(4, listener.on_track_stats_call_count());
     assert_eq!(
         (key(livekit::StreamType::Upstream), stat(9, 1)),
@@ -137,23 +157,55 @@ async fn bytes_are_counted_in_each_direction_and_reported_at_the_interval_until_
     tokio::time::sleep(StdDuration::from_secs(11)).await;
     assert_eq!(4, listener.on_track_stats_call_count());
     assert_eq!((151, 4, 16, 2), totals(&s.get_traffic_totals()));
+
+    // a second `stop` does nothing
+    s.stop();
+    assert_eq!(4, listener.on_track_stats_call_count());
+    group.stop();
 }
 
 #[tokio::test(start_paused = true)]
 async fn stats_that_counted_nothing_report_nothing() {
     let listener = Arc::new(FakeParticipantTelemetryListener::default());
-    let l = listener.clone();
-    let s = BytesTrackStats::new("", &"TR_data".into(), &"PA_1".into(), move || {
-        let l: Arc<dyn ParticipantTelemetryListener> = l.clone();
-        l
-    });
+    let (s, group) = new_stats_in_group("", "TR_data", &listener);
 
     tokio::time::sleep(StdDuration::from_secs(11)).await;
     s.stop();
-    tokio::time::sleep(StdDuration::from_millis(1)).await;
     assert_eq!(1, Arc::strong_count(&s));
     assert_eq!(0, listener.on_track_stats_call_count());
     assert_eq!((0, 0, 0, 0), totals(&s.get_traffic_totals()));
+    group.stop();
+}
+
+// Stats without a group report only when they are stopped.
+#[tokio::test(start_paused = true)]
+async fn stats_without_a_group_report_when_stopped() {
+    let listener = Arc::new(FakeParticipantTelemetryListener::default());
+    let l = listener.clone();
+    let s = BytesTrackStats::new(
+        "",
+        &"TR_data".into(),
+        &"PA_1".into(),
+        move || {
+            let l: Arc<dyn ParticipantTelemetryListener> = l.clone();
+            l
+        },
+        None,
+    );
+
+    s.add_bytes(3, true);
+    tokio::time::sleep(StdDuration::from_secs(11)).await;
+    assert_eq!(0, listener.on_track_stats_call_count());
+    assert_eq!(1, Arc::strong_count(&s));
+    s.stop();
+    assert_eq!(1, listener.on_track_stats_call_count());
+    let key = stats_key_for_data(
+        "",
+        livekit::StreamType::Downstream,
+        "PA_1".into(),
+        "TR_data".into(),
+    );
+    assert_eq!((key, stat(3, 1)), listener.on_track_stats_args_for_call(0));
 }
 
 // Since livekit/livekit#5313 a direction is reported when it had messages, whether or not
@@ -161,11 +213,7 @@ async fn stats_that_counted_nothing_report_nothing() {
 #[tokio::test(start_paused = true)]
 async fn empty_messages_are_reported() {
     let listener = Arc::new(FakeParticipantTelemetryListener::default());
-    let l = listener.clone();
-    let s = BytesTrackStats::new("", &"TR_DTPA_1".into(), &"PA_1".into(), move || {
-        let l: Arc<dyn ParticipantTelemetryListener> = l.clone();
-        l
-    });
+    let (s, group) = new_stats_in_group("", "TR_DTPA_1", &listener);
     let key = |stream_type| stats_key_for_data("", stream_type, "PA_1".into(), "TR_DTPA_1".into());
 
     s.add_bytes(0, false);
@@ -181,6 +229,7 @@ async fn empty_messages_are_reported() {
         listener.on_track_stats_args_for_call(1)
     );
     s.stop();
+    group.stop();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -336,4 +385,96 @@ async fn reset_waits_for_the_worker_and_the_stats_start_again_for_another_room()
     assert_eq!((40, 1, 2, 1), totals(&s.get_traffic_totals()));
     assert_eq!(0, telemetry.participant_joined_call_count());
     assert_eq!(0, telemetry.participant_left_call_count());
+}
+
+// ------------------------------------------------
+// Ported from LiveKit, pkg/rtc/signalanddatastats_test.go at v1.14.1: the three tests of
+// stopping and of the group, from here on.
+// Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Changes: translated from Go to Rust. What the original's test reporter records of a report
+// is what the telemetry listener is told here: the bytes and the packets of a direction.
+// `newTestBytesTrackStats` makes its stats with `BytesTrackStats::new`, which also puts them
+// in the group the test gives (`s.group = group; group.Add(s)` upstream); the track's name is
+// for the reporter only. The reporters of the telemetry service
+// (`RoomProjectReporterReturns`) are not ported. A `defer group.Stop()` is a call at the end.
+// The other tests of the file are left out, as they are of what is reported to the reporter
+// only (see the header of signalanddatastats.rs).
+
+// `newTestBytesTrackStats(trackID, trackName)`, with the group that the original's tests set
+// afterwards: what is reported is what the listener is told.
+fn new_test_bytes_track_stats(
+    track_id: &str,
+    group: Option<Arc<types::StatsReporterGroup>>,
+) -> (Arc<BytesTrackStats>, Arc<FakeParticipantTelemetryListener>) {
+    let reporter = Arc::new(FakeParticipantTelemetryListener::default());
+    let l = reporter.clone();
+    let s = BytesTrackStats::new(
+        "",
+        &track_id.into(),
+        &"".into(),
+        move || {
+            let l: Arc<dyn ParticipantTelemetryListener> = l.clone();
+            l
+        },
+        group,
+    );
+    (s, reporter)
+}
+
+// Left out (see above): `TestBytesTrackStatsReportsPublishedDataTrack`,
+// `TestBytesTrackStatsReportsSubscribedDataTrack`,
+// `TestBytesTrackStatsReportsSignalWithoutTrackDetails`,
+// `TestBytesTrackStatsReportsNothingWithoutTraffic` and `TestBytesTrackStatsReportsEmptyMessages`.
+
+#[test]
+fn test_bytes_track_stats_stop_reports_once_and_leaves_group() {
+    let group = types::StatsReporterGroup::new(time::HOUR);
+
+    let (s, reporter) = new_test_bytes_track_stats("DTR_test", Some(group.clone()));
+
+    s.add_bytes(100, true);
+    s.stop();
+    s.stop();
+
+    assert_eq!(1, reporter.on_track_stats_call_count());
+    assert_eq!(
+        100,
+        reporter.on_track_stats_args_for_call(0).1.streams[0].primary_bytes
+    );
+    group.stop();
+}
+
+// The original's stats would dereference the nil room of the signal connection if `Stop`
+// reported; here a report without a room tells the telemetry service nothing either way
+// (`on_track_stats`, see the header of signalanddatastats.rs).
+#[test]
+fn test_bytes_signal_stats_stop_before_join_does_not_report() {
+    let ts = Arc::new(FakeTelemetryService::default());
+    // `ts.RoomProjectReporterReturns(roomobs.NewNoopProjectReporter())`: not ported
+    let s = BytesSignalStats::new(ts.clone());
+
+    s.add_bytes(100, true);
+    s.stop();
+
+    assert_eq!(0, ts.track_stats_call_count());
+}
+
+#[test]
+fn test_bytes_track_stats_stop_during_ticks_reports_all_bytes() {
+    let group = types::StatsReporterGroup::new(time::MILLISECOND);
+
+    let (s, reporter) = new_test_bytes_track_stats("DTR_test", Some(group.clone()));
+
+    for _ in 0..50 {
+        s.add_bytes(10, true);
+        std::thread::sleep(StdDuration::from_micros(100));
+    }
+    s.stop();
+
+    let mut sent: u64 = 0;
+    for i in 0..reporter.on_track_stats_call_count() {
+        sent += reporter.on_track_stats_args_for_call(i).1.streams[0].primary_bytes;
+    }
+    assert_eq!(500, sent);
+    group.stop();
 }
