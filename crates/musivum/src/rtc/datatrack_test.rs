@@ -1,11 +1,12 @@
-// Ported from LiveKit, pkg/rtc/datatrack_test.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/datatrack_test.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The subscriber of the tests is given a transport for
 // data tracks: the fake has none to return by itself, where counterfeiter's returns nil.
 // `GetReporterReturns` is left out with the reporter. A `defer dt.Close()` is a call at the
-// end of its block. The data track manager of the tests is given its participant weakly, as
-// the participant gives it, and the test holds the participant. Goroutines are threads. The
-// benchmark is left out. The tests after upstream's ("New for Musivum") are new: upstream's
+// end of its block, and so is a `t.Cleanup(dt.Close)`. The data track manager of the tests is
+// given its participant weakly, as the participant gives it, and the test holds the
+// participant. Goroutines are threads. The tests of the demand wait with the thread, as
+// upstream's do, while the track's timers run on the runtime. The benchmark is left out. The tests after upstream's ("New for Musivum") are new: upstream's
 // do not reach the down tracks. What they expect is the original's: it is what a Go test
 // laid over `pkg/rtc` at v1.13.11 printed for the same calls; v1.14.0 changes none of it.
 // The counts of the byte statistics follow from the sizes of the packets.
@@ -57,6 +58,9 @@ fn test_data_track_revoke_disallowed_subscribers() {
             participant_id: Box::new(|| "pubID".into()),
             participant_identity: "pub".into(),
             bytes_track_stats: None,
+            on_demand_changed: None,
+            demand_notify_queue: None,
+            dynacast_pause_delay: Duration::ZERO,
         },
         &livekit::DataTrackInfo {
             pub_handle: 1,
@@ -97,6 +101,9 @@ fn new_test_revoke_data_track(sid: &str, name: &str) -> Arc<DataTrack> {
             participant_id: Box::new(|| "pubID".into()),
             participant_identity: "pub".into(),
             bytes_track_stats: None,
+            on_demand_changed: None,
+            demand_notify_queue: None,
+            dynacast_pause_delay: Duration::ZERO,
         },
         &livekit::DataTrackInfo {
             pub_handle: 1,
@@ -283,6 +290,9 @@ async fn test_data_track_handle_exhaustion() {
             participant_id: Box::new(|| "pub".into()),
             participant_identity: Default::default(),
             bytes_track_stats: None,
+            on_demand_changed: None,
+            demand_notify_queue: None,
+            dynacast_pause_delay: Duration::ZERO,
         },
         &livekit::DataTrackInfo {
             sid: "DTR_test".into(),
@@ -426,6 +436,279 @@ fn test_data_track_close_notifies_unpublish() {
     assert!(manager.get_published_data_tracks().is_empty());
 }
 
+// `OnDemandChanged` that records what it is told.
+fn record_demand(reported: &Arc<Mutex<Vec<bool>>>) -> Option<Box<dyn Fn(bool) + Send + Sync>> {
+    let reported = reported.clone();
+    Some(Box::new(move |has_subscribers| {
+        reported.lock().push(has_subscribers);
+    }))
+}
+
+#[test]
+fn test_data_track_demand() {
+    let reported: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let require_reported = |expected: &[bool]| {
+        eventually(
+            || reported.lock().as_slice() == expected,
+            SECOND.to_std(),
+            (10 * MILLISECOND).to_std(),
+        );
+    };
+
+    let dt = DataTrack::new(
+        DataTrackParams {
+            logger: logger::get_logger(),
+            participant_id: Box::new(|| "pubID".into()),
+            participant_identity: "pub".into(),
+            bytes_track_stats: None,
+            on_demand_changed: record_demand(&reported),
+            demand_notify_queue: None,
+            dynacast_pause_delay: Duration::ZERO,
+        },
+        &livekit::DataTrackInfo {
+            pub_handle: 1,
+            sid: "DTR_test".into(),
+            name: "test".into(),
+            ..Default::default()
+        },
+    );
+
+    let sub = new_test_data_track_subscriber("subID", "sub", false);
+    let res = dt.add_subscriber(sub.clone());
+    assert_eq!(None, res.err());
+    dt.remove_subscriber(&sub.id());
+
+    dt.start_demand_updates();
+    require_reported(&[false]);
+
+    let res = dt.add_subscriber(sub.clone());
+    assert_eq!(None, res.err());
+    dt.notify_subscription_node(&"nodeB".into(), true);
+    dt.remove_subscriber(&sub.id());
+    require_reported(&[false, true]);
+
+    dt.notify_subscription_node(&"nodeB".into(), false);
+    require_reported(&[false, true, false]);
+
+    dt.notify_subscription_node(&"nodeB".into(), true);
+    dt.notify_subscription_node(&"nodeC".into(), true);
+    require_reported(&[false, true, false, true]);
+    dt.clear_subscriber_nodes();
+    require_reported(&[false, true, false, true, false]);
+
+    dt.close();
+}
+
+#[test]
+fn test_data_track_get_all_subscribers() {
+    let dt = DataTrack::new(
+        DataTrackParams {
+            logger: logger::get_logger(),
+            participant_id: Box::new(|| "pubID".into()),
+            participant_identity: "pub".into(),
+            bytes_track_stats: None,
+            on_demand_changed: None,
+            demand_notify_queue: None,
+            dynacast_pause_delay: Duration::ZERO,
+        },
+        &livekit::DataTrackInfo {
+            pub_handle: 1,
+            sid: "DTR_test".into(),
+            name: "test".into(),
+            ..Default::default()
+        },
+    );
+
+    assert!(dt.get_all_subscribers().is_empty());
+
+    let sub_a = new_test_data_track_subscriber("subA", "a", false);
+    let sub_b = new_test_data_track_subscriber("subB", "b", false);
+    for sub in [&sub_a, &sub_b] {
+        let res = dt.add_subscriber(sub.clone());
+        assert_eq!(None, res.err());
+    }
+    // `require.ElementsMatch`
+    let mut all = dt.get_all_subscribers();
+    all.sort();
+    assert_eq!(vec![sub_a.id(), sub_b.id()], all);
+
+    dt.remove_subscriber(&sub_a.id());
+    assert_eq!(vec![sub_b.id()], dt.get_all_subscribers());
+
+    dt.close();
+}
+
+// `newDemandRecordingDataTrack(t, offDelay)`: the track, and a function that gives a copy of
+// what it reported. The test closes the track at its end (`t.Cleanup(dt.Close)`).
+fn new_demand_recording_data_track(
+    off_delay: Duration,
+) -> (Arc<DataTrack>, impl Fn() -> Vec<bool>) {
+    let reported: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let dt = DataTrack::new(
+        DataTrackParams {
+            logger: logger::get_logger(),
+            participant_id: Box::new(|| "pubID".into()),
+            participant_identity: "pub".into(),
+            bytes_track_stats: None,
+            on_demand_changed: record_demand(&reported),
+            demand_notify_queue: None,
+            dynacast_pause_delay: off_delay,
+        },
+        &livekit::DataTrackInfo {
+            pub_handle: 1,
+            sid: "DTR_test".into(),
+            name: "test".into(),
+            ..Default::default()
+        },
+    );
+    (dt, move || reported.lock().clone())
+}
+
+// The publisher is told the track has no subscribers only once it has had none for the
+// off delay, so a subscriber that leaves and comes back does not stop the data.
+#[test]
+fn test_data_track_demand_off_delay() {
+    const OFF_DELAY: Duration = Duration::from_millis(200);
+    let (dt, reported) = new_demand_recording_data_track(OFF_DELAY);
+    dt.start_demand_updates();
+    let sub = new_test_data_track_subscriber("subID", "sub", false);
+
+    let res = dt.add_subscriber(sub.clone());
+    assert_eq!(None, res.err());
+    eventually(
+        || reported() == [false, true],
+        SECOND.to_std(),
+        (5 * MILLISECOND).to_std(),
+    );
+
+    // leaves and comes back within the delay: nothing reported
+    dt.remove_subscriber(&sub.id());
+    std::thread::sleep((OFF_DELAY / 2).to_std());
+    let res = dt.add_subscriber(sub.clone());
+    assert_eq!(None, res.err());
+    std::thread::sleep(OFF_DELAY.to_std());
+    assert_eq!(vec![false, true], reported());
+
+    // a subscriber on another node also keeps the data flowing
+    dt.notify_subscription_node(&"nodeB".into(), true);
+    dt.remove_subscriber(&sub.id());
+    std::thread::sleep((OFF_DELAY * 3 / 2).to_std());
+    assert_eq!(vec![false, true], reported());
+
+    // gone for longer than the delay: reported once
+    let start = time::now();
+    dt.notify_subscription_node(&"nodeB".into(), false);
+    eventually(
+        || reported() == [false, true, false],
+        SECOND.to_std(),
+        (5 * MILLISECOND).to_std(),
+    );
+    assert!(time::since(start) >= OFF_DELAY);
+
+    dt.close();
+}
+
+// After a migration, the publisher keeps sending until the subscriber nodes report again,
+// and stops only if none does within the wait.
+#[test]
+fn test_data_track_demand_after_migration() {
+    const WAIT: Duration = Duration::from_millis(200);
+
+    {
+        let name = "a subscriber node reports within the wait";
+        let (dt, reported) = new_demand_recording_data_track(Duration::ZERO);
+        dt.start_demand_updates_deferred(WAIT);
+        eventually(
+            || reported() == [true],
+            SECOND.to_std(),
+            (5 * MILLISECOND).to_std(),
+        );
+
+        dt.notify_subscription_node(&"nodeB".into(), true);
+        std::thread::sleep((WAIT * 3 / 2).to_std());
+        assert_eq!(vec![true], reported(), "{name}");
+
+        // later changes follow the normal rules
+        dt.notify_subscription_node(&"nodeB".into(), false);
+        eventually(
+            || reported() == [true, false],
+            SECOND.to_std(),
+            (5 * MILLISECOND).to_std(),
+        );
+        dt.close();
+    }
+
+    {
+        let name = "no subscriber node reports";
+        let (dt, reported) = new_demand_recording_data_track(Duration::ZERO);
+        let start = time::now();
+        dt.start_demand_updates_deferred(WAIT);
+        eventually(
+            || reported() == [true, false],
+            SECOND.to_std(),
+            (5 * MILLISECOND).to_std(),
+        );
+        assert!(time::since(start) >= WAIT, "{name}");
+        dt.close();
+    }
+
+    {
+        let name = "a node that reports no subscribers does not cut the wait short";
+        let (dt, reported) = new_demand_recording_data_track(Duration::ZERO);
+        dt.start_demand_updates_deferred(WAIT);
+        dt.notify_subscription_node(&"nodeB".into(), false);
+        std::thread::sleep((WAIT / 2).to_std());
+        assert_eq!(vec![true], reported(), "{name}");
+
+        // another node, slower to report, still finds the track on
+        dt.notify_subscription_node(&"nodeC".into(), true);
+        std::thread::sleep(WAIT.to_std());
+        assert_eq!(vec![true], reported(), "{name}");
+        dt.close();
+    }
+
+    {
+        let name = "already has a local subscriber";
+        let (dt, reported) = new_demand_recording_data_track(Duration::ZERO);
+        let res = dt.add_subscriber(new_test_data_track_subscriber("subID", "sub", false));
+        assert_eq!(None, res.err(), "{name}");
+        dt.start_demand_updates_deferred(WAIT);
+        std::thread::sleep((WAIT * 3 / 2).to_std());
+        assert_eq!(vec![true], reported(), "{name}");
+        dt.close();
+    }
+}
+
+#[test]
+fn test_data_track_resend_demand() {
+    let (dt, reported) = new_demand_recording_data_track(time::HOUR);
+
+    // nothing to resend before demand updates start
+    dt.resend_demand();
+    std::thread::sleep((20 * MILLISECOND).to_std());
+    assert!(reported().is_empty());
+
+    dt.start_demand_updates();
+    dt.notify_subscription_node(&"nodeB".into(), true);
+    dt.resend_demand();
+    eventually(
+        || reported() == [false, true, true],
+        SECOND.to_std(),
+        (5 * MILLISECOND).to_std(),
+    );
+
+    // while the off delay runs, the publisher was last told there are subscribers
+    dt.notify_subscription_node(&"nodeB".into(), false);
+    dt.resend_demand();
+    eventually(
+        || reported() == [false, true, true, true],
+        SECOND.to_std(),
+        (5 * MILLISECOND).to_std(),
+    );
+
+    dt.close();
+}
+
 // ------------------------------------------------
 // New for Musivum, from here on.
 
@@ -481,6 +764,9 @@ fn new_subscribed_data_track() -> Subscribed {
             participant_id: Box::new(|| "pubID".into()),
             participant_identity: "pub".into(),
             bytes_track_stats: Some(bytes.clone()),
+            on_demand_changed: None,
+            demand_notify_queue: None,
+            dynacast_pause_delay: Duration::ZERO,
         },
         &livekit::DataTrackInfo {
             pub_handle: 7,

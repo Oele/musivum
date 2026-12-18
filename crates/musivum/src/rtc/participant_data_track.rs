@@ -156,6 +156,9 @@ impl ParticipantImpl {
                     self.telemetry_listener_func(),
                     None,
                 )),
+                on_demand_changed: None,
+                demand_notify_queue: None,
+                dynacast_pause_delay: crate::go::time::Duration::ZERO,
             },
             &dti,
         );

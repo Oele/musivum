@@ -311,6 +311,9 @@ fn test_resubscribe_notifications(data: bool) {
                         }),
                         participant_identity: publisher.identity(),
                         bytes_track_stats: None,
+                        on_demand_changed: None,
+                        demand_notify_queue: None,
+                        dynacast_pause_delay: crate::go::time::Duration::ZERO,
                     },
                     &livekit::DataTrackInfo {
                         sid: track_id.to_string(),

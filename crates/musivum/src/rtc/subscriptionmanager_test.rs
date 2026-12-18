@@ -631,6 +631,9 @@ async fn test_data_track_resubscribe_during_close() {
             participant_identity: "pub".into(),
             participant_id: Box::new(|| "pubID".into()),
             bytes_track_stats: None,
+            on_demand_changed: None,
+            demand_notify_queue: None,
+            dynacast_pause_delay: crate::go::time::Duration::ZERO,
         },
         &livekit::DataTrackInfo {
             sid: "track".to_string(),

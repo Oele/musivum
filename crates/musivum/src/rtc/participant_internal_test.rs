@@ -816,6 +816,9 @@ async fn test_set_permission_data_track_subscriptions() {
             },
             participant_identity: "pub".into(),
             bytes_track_stats: None,
+            on_demand_changed: None,
+            demand_notify_queue: None,
+            dynacast_pause_delay: Duration::ZERO,
         },
         &livekit::DataTrackInfo {
             pub_handle: 1,

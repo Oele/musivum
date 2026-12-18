@@ -74,12 +74,28 @@ impl DataTrack for CloseDuringDataTrackAdd {
         self.data_track.is_subscriber(sub_id)
     }
 
+    fn get_all_subscribers(&self) -> Vec<livekit::ParticipantId> {
+        self.data_track.get_all_subscribers()
+    }
+
     fn revoke_disallowed_subscribers(
         &self,
         allowed_subscriber_identities: &[livekit::ParticipantIdentity],
     ) -> Vec<livekit::ParticipantIdentity> {
         self.data_track
             .revoke_disallowed_subscribers(allowed_subscriber_identities)
+    }
+
+    fn notify_subscription_node(&self, node_id: &livekit::NodeId, enabled: bool) {
+        self.data_track.notify_subscription_node(node_id, enabled);
+    }
+
+    fn clear_subscriber_nodes(&self) {
+        self.data_track.clear_subscriber_nodes();
+    }
+
+    fn resend_demand(&self) {
+        self.data_track.resend_demand();
     }
 
     fn add_data_down_track(&self, sender: Arc<dyn DataTrackSender>) -> Result<(), Error> {

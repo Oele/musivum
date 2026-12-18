@@ -1464,10 +1464,15 @@ pub trait DataTrack: Send + Sync {
     ) -> Result<Option<Arc<dyn DataDownTrack>>, Error>;
     fn remove_subscriber(&self, participant_id: &livekit::ParticipantId);
     fn is_subscriber(&self, sub_id: &livekit::ParticipantId) -> bool;
+    fn get_all_subscribers(&self) -> Vec<livekit::ParticipantId>;
     fn revoke_disallowed_subscribers(
         &self,
         allowed_subscriber_identities: &[livekit::ParticipantIdentity],
     ) -> Vec<livekit::ParticipantIdentity>;
+
+    fn notify_subscription_node(&self, node_id: &livekit::NodeId, enabled: bool);
+    fn clear_subscriber_nodes(&self);
+    fn resend_demand(&self);
 
     fn add_data_down_track(&self, sender: Arc<dyn DataTrackSender>) -> Result<(), Error>;
     fn delete_data_down_track(&self, subscriber_id: &livekit::ParticipantId);
