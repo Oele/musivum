@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/participant_signal.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/participant_signal.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The methods are those of `ParticipantImpl`
 // (participant.rs), in an `impl` block of their own; the traits it implements hand on to them.
@@ -309,6 +309,8 @@ impl ParticipantImpl {
             std::mem::take(&mut updates.queued_updates)
         };
 
+        self.up_data_track_manager.resend_data_track_demand();
+
         if !queued_updates.is_empty() {
             return self.send_participant_update(&queued_updates);
         }
@@ -320,6 +322,8 @@ impl ParticipantImpl {
     // handshake. Called when the connection opens, including when it opens without a
     // ReconnectResponse having been written.
     pub(super) fn flush_queued_updates(&self) {
+        self.up_data_track_manager.resend_data_track_demand();
+
         let queued_updates = std::mem::take(&mut self.update_lock.lock().queued_updates);
 
         if queued_updates.is_empty() {
@@ -686,6 +690,16 @@ impl ParticipantImpl {
                     sub_handles: handles.clone(),
                 },
             ))?)
+    }
+
+    pub(super) fn send_data_track_demand_update(
+        &self,
+        data_track_demand_update: livekit::DataTrackDemandUpdate,
+    ) -> Result<(), Error> {
+        Ok(self.signaller.write_message(
+            self.signalling
+                .signal_data_track_demand_update(data_track_demand_update),
+        )?)
     }
 
     pub(super) fn send_store_data_blob_response(
