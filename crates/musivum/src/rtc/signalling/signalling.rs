@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/signalling.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/signalling/signalling.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A message is a `routing::Message`, and nil, which the
 // builders of the lists return for an empty list, is `None`. What a message is built from is
@@ -266,6 +266,17 @@ impl ParticipantSignalling for Signalling {
         Some(Message::from(livekit::SignalResponse {
             message: Some(signal_response::Message::DataTrackSubscriberHandles(
                 data_track_subscriber_handles,
+            )),
+        }))
+    }
+
+    fn signal_data_track_demand_update(
+        &self,
+        data_track_demand_update: livekit::DataTrackDemandUpdate,
+    ) -> Option<Message> {
+        Some(Message::from(livekit::SignalResponse {
+            message: Some(signal_response::Message::DataTrackDemandUpdate(
+                data_track_demand_update,
             )),
         }))
     }

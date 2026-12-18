@@ -1,4 +1,4 @@
-// Ported from LiveKit, pkg/rtc/signalling/interfaces.go at v1.14.0.
+// Ported from LiveKit, pkg/rtc/signalling/interfaces.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. A message is a `routing::Message`; one that may be
 // nil, which the builders of `ParticipantSignalling` return and `WriteMessage` takes, is an
@@ -175,6 +175,12 @@ pub trait ParticipantSignalling: Send + Sync {
     fn signal_data_track_subscriber_handles(
         &self,
         data_track_subscriber_handles: livekit::DataTrackSubscriberHandles,
+    ) -> Option<Message> {
+        None
+    }
+    fn signal_data_track_demand_update(
+        &self,
+        data_track_demand_update: livekit::DataTrackDemandUpdate,
     ) -> Option<Message> {
         None
     }
