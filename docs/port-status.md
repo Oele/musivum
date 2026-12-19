@@ -282,10 +282,28 @@ from the browser), the phone's audio received, DTLS 1.2 with the browser as clie
 
 ## On a degraded network
 
-At v1.14.0 (2026-12-11; Musivum at fe4e8db against LiveKit's v1.14.0 release; three runs of
+At v1.14.1 (2026-12-19; Musivum at 554cddb against LiveKit's v1.14.1 release; three runs of
 each scenario against each server, the two taken in turn, each run started below a load
 average of 2, none flagged busy; `tests/netem/runs/`,
 `node tests/netem/compare.js 'runs/*/reference' 'runs/*/musivum'`): no metric of Musivum's
+is worse than LiveKit's beyond its tolerance in any scenario. The one metric whose ranges are
+apart: under 2% loss the subscriber concealed 555 [375–589] ms of audio against
+274 [253–275]. It swings more than that between runs of one server (LiveKit's three at
+v1.14.0: 56, 589 and 838 ms; Musivum's 15, 254 and 274), with as many audio packets lost, so
+it is taken for timing. Under 5% loss in bursts 2 [2–3] freezes against 3 [2–4]
+(0.79 [0.73–1.26] against 1.40 [0.94–3.88] s). Under the 150 ms delay both went down to 360p
+in all runs (Musivum no longer to 180p) and were back at 720p within the run once. Under
+the capped downlink both went down to 180p in all runs; Musivum's round trip during the cap
+is 2 ms in two runs and 246 in the third, LiveKit's 9 to 64. Under the capped uplink both
+went to 360p and were back at 720p after 19 s; after the blackout both took 12 s. Against
+Musivum's own runs at v1.14.0 (below): nothing worse beyond the tolerance; ranges apart in
+the audio concealed under 2% loss (above) and under the delay (295 [285–295] against
+273 ms), and one frame dropped in the blackout against none.
+
+At v1.14.0 (2026-12-11; Musivum at fe4e8db against LiveKit's v1.14.0 release; three runs of
+each scenario against each server, the two taken in turn, each run started below a load
+average of 2, none flagged busy; `tests/netem/runs-v1.14.0/`,
+`node tests/netem/compare.js 'runs-v1.14.0/*/reference' 'runs-v1.14.0/*/musivum'`): no metric of Musivum's
 is worse than LiveKit's beyond its tolerance in any scenario. Ranges apart in Musivum's
 favour: under 5% loss in bursts 2 freezes in each run against 4 (0.84 [0.83–3.36] against
 4.01 [1.42–4.16] s), and in the blackout no frame dropped against 1 [1–4]. Ranges apart
