@@ -42,7 +42,9 @@ const ADVERTISED = {host: '127.0.0.2', port: 39522};
 const MEDIA_PORT = 39522;
 const RELAY = {host: '127.0.0.2', port: 39539};
 const RELAY_FRONT = `${RELAY.host}:${RELAY.port}`;
-const CONTROL_PORT = 39520;
+// The relay's control, on 127.0.0.2 like its front: a connection between two programs on 127.0.0.1
+// can have 39520 as its own port, but none has an address of 127.0.0.2 unless it binds one.
+const CONTROL = {host: '127.0.0.2', port: 39520};
 const SEED = Number(process.env.NETEM_SEED || 1);
 const WARMUP_MS = 45000;
 const repo = path.resolve(__dirname, '../..');
@@ -94,9 +96,9 @@ function buildRelay() {
   return path.join(process.env.CARGO_TARGET_DIR || path.join(repo, 'target'), 'release', 'netem-relay');
 }
 
-function controlConnection(port) {
+function controlConnection({host, port}) {
   return new Promise((resolve, reject) => {
-    const sock = net.connect(port, '127.0.0.1');
+    const sock = net.connect(port, host);
     let buf = '';
     const waiting = [];
     sock.setEncoding('utf8');
@@ -119,20 +121,33 @@ function controlConnection(port) {
   });
 }
 
+// The relay's ports lie in the kernel's range of ephemeral ports, so another program's
+// connection can hold one of them for a while, and the relay then exits before it is ready.
+// It is started again after a pause, up to RELAY_STARTS times.
+const RELAY_STARTS = 10;
+const RELAY_PAUSE_MS = 30000;
+
 async function startRelay(bin) {
   const args = ['--front', RELAY_FRONT, '--server', `127.0.0.1:${MEDIA_PORT}`, '--ports', '39523-39537',
-    '--control', `127.0.0.1:${CONTROL_PORT}`, '--seed', String(SEED), '--stdin-lifeline'];
-  const child = spawn('sh', ['-c', 'ulimit -d 8388608; exec timeout 600 "$@"', 'sh', bin, ...args],
-    {stdio: ['pipe', 'pipe', 'inherit']});
-  await new Promise((resolve, reject) => {
-    child.stdout.once('data', resolve);
-    child.once('exit', code => reject(new Error(`netem-relay exited with ${code}`)));
-  });
-  const control = await controlConnection(CONTROL_PORT);
-  return {
-    control,
-    stop: () => { control.end(); child.stdin.end(); child.kill(); },
-  };
+    '--control', `${CONTROL.host}:${CONTROL.port}`, '--seed', String(SEED), '--stdin-lifeline'];
+  for (let start = 1; ; start++) {
+    const child = spawn('sh', ['-c', 'ulimit -d 8388608; exec timeout 600 "$@"', 'sh', bin, ...args],
+      {stdio: ['pipe', 'pipe', 'inherit']});
+    const exited = await new Promise(resolve => {
+      child.stdout.once('data', () => resolve(undefined));
+      child.once('exit', code => resolve(code));
+    });
+    if (exited === undefined) {
+      const control = await controlConnection(CONTROL);
+      return {
+        control,
+        stop: () => { control.end(); child.stdin.end(); child.kill(); },
+      };
+    }
+    if (start === RELAY_STARTS) throw new Error(`netem-relay exited with ${exited}`);
+    console.error(`netem-relay exited with ${exited}; starting it again in ${RELAY_PAUSE_MS / 1000} s`);
+    await sleep(RELAY_PAUSE_MS);
+  }
 }
 
 // ---- In the browser ----

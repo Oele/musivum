@@ -2,7 +2,7 @@
 //! the media path, and impairs what passes it (see `lib.rs` for what it does to a packet).
 //!
 //!   netem-relay --front 127.0.0.2:39539 --server 127.0.0.1:39522 --ports 39523-39537
-//!               --control 127.0.0.1:39520 [--seed 1] [--stdin-lifeline]
+//!               --control 127.0.0.2:39520 [--seed 1] [--stdin-lifeline]
 //!
 //! The browsers are given `--front` as the server's ICE candidate, so they send their media
 //! there. For every client address that sends to the front, the relay takes a port of
