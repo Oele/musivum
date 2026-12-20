@@ -186,8 +186,12 @@ The room API, webhooks, metrics, ICE over TCP and the embedded TURN server follo
   samples the server's CPU, RSS and threads, the machine's load and the CPU temperature;
   `lk` reports per subscriber the tracks it got, their bitrate and the packets lost. A run
   starts below 75 °C and a load of 8, and is stopped above 90 °C for 30 s (the fan takes a
-  few seconds to spin up) or 97 °C for 10 s, a load of 16 or an RSS of 6 GB. Three runs per
-  scenario and server are in `tests/load/runs/`; `python3 -I tests/load/compare.py
+  few seconds to spin up) or 97 °C for 10 s, a load of 16 or an RSS of 6 GB. Other programs'
+  work raises both servers' CPU by a tenth to a half, as the clock drops when the CPU heats
+  up and the caches are shared. So a run is taken again if, during it, the rest of the machine
+  used 0.6 cores or more (`compare.py`'s "rest of the machine" row) or the CPU passed 82 °C;
+  the load average is no guide to this. Three runs per scenario and server, the two servers
+  back to back, are in `tests/load/runs/`; `python3 -I tests/load/compare.py
   'runs/*/reference' 'runs/*/musivum'` compares them the same way.
 
 ## Following upstream
@@ -271,7 +275,7 @@ no fix is taken ahead of a release at present.
 - Upstream discussions cover the [RTP padding size](https://github.com/webrtc-rs/rtc/issues/327)
   and [transceiver codec handling](https://github.com/webrtc-rs/rtc/issues/328).
   The local `rtc` crate also supplies the DTLS retransmission interval.
-- The remaining CPU difference under load, in small rooms (against v1.14.0 level with
-  LiveKit in a room of 10 and 2% more in calls of four; at v1.13.11 it was 4 to 8%; with 50
+- The remaining CPU difference under load, in small rooms (against v1.14.1 level with
+  LiveKit in a room of 10 and 1% more in calls of four; at v1.13.11 it was 4 to 8%; with 50
   or 100 subscribers in a room Musivum uses less): most of it is in the write of each packet
   through `rtc`'s pipeline (`docs/port-status.md`, "Under load").

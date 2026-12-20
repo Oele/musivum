@@ -10,7 +10,9 @@ one), or a path prefix with a * in a directory's name for several runs of the ta
 (runs/*/reference for runs/1/reference-<scenario>.json, runs/2/..., ...: the three-run sets
 are in runs/). For example `python3 -I compare.py 'runs/*/reference' 'runs/*/musivum'`.
 runs/<n>/ is the n-th `LOAD_RESULTS=runs/<n> ./run.sh <target> <scenario>` of each target and
-scenario (the targets taken in turn, each run started below a load average of 2).
+scenario, the two targets back to back. A run is taken again when the rest of the machine was
+busy during it: 0.6 cores or more on the row of that name, or a temperature above 82 °C. Other
+programs' work raises both servers' CPU by a tenth to a half, through the clock and the caches.
 
 The marks, from the second's point of view:
   <<  worse: the ranges are apart by more than the metric's tolerance
@@ -68,6 +70,14 @@ def field(path):
     return lambda r: get(r, path)
 
 
+def rest_of_machine(r):
+    """What the rest of the machine used while the load was steady, in cores: the machine's
+    busy CPU less the server's and the load generator's, from the samples."""
+    xs = [x['machineCpu'] - x['cpu'] - x['lkCpu'] for x in r.get('samples', [])
+          if x.get('phase') == 'steady' and 'machineCpu' in x and 'lkCpu' in x]
+    return round(sum(xs) / len(xs), 2) if xs else None
+
+
 # The rows: a name, the value of a run, which way is better ('up', 'down' or None), and the
 # tolerance a difference has to pass to count: {'abs': x} (apart by more than x),
 # {'rel': f} (the worse end below f times the better one) or {'ratio': k, 'floor': x} (the
@@ -88,6 +98,7 @@ ROWS = [
     ('rss MB, peak', field('server.rssPeakMB'), 'down', {'ratio': 3, 'floor': 500}),
     ('threads, peak', field('server.threadsPeak'), None, None),
     ('lk cpu cores, steady', field('loadGenerator.cpuSteady.mean'), None, None),
+    ('rest of the machine, cpu cores', rest_of_machine, None, None),
     ('load average (max)', field('machine.load1.max'), None, None),
     ('temperature °C (max)', field('machine.tempC.max'), None, None),
 ]

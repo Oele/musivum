@@ -361,13 +361,31 @@ subscriber counts about 10% fewer lost packets.
 
 ## Under load
 
-At v1.14.0 (2026-12-11; Musivum at fe4e8db against LiveKit's v1.14.0 release, three runs
-of each scenario against each server, taken in turn; `tests/load/runs/`,
+At v1.14.1 (2026-12-20; Musivum at dbe1099 against LiveKit's v1.14.1 release, three runs of
+each scenario against each server, the two back to back; `tests/load/runs/`,
 `python3 -I tests/load/compare.py 'runs/*/reference' 'runs/*/musivum'`): every subscriber gets
-all its media in all runs, with no loss and no errors. Musivum's memory is 14 MB idle
-against 52, and 60 to 70% of LiveKit's at the peak. Steady CPU in cores, median [range],
-LiveKit against Musivum: a 0.050 [0.049–0.051] against 0.050; b 0.232 [0.228–0.235] against
-0.166 [0.165–0.166]; c 0.321 [0.316–0.324] against 0.327 [0.326–0.329], 2% more; d
+all its media in all runs, with no loss and no errors. Musivum's memory is 14 MB idle against
+50, and 58 to 69% of LiveKit's at the peak. Steady CPU in cores, median [range], LiveKit
+against Musivum: a 0.052 [0.050–0.052] against 0.051 [0.050–0.051]; b 0.232 [0.230–0.239]
+against 0.176 [0.172–0.179], 24% less; c 0.319 [0.316–0.323] against 0.323 [0.322–0.324], 1%
+more; d 0.218 [0.216–0.219] against 0.178 [0.178–0.179], 18% less. The load generator uses 5%
+more CPU against Musivum in a, 9% in b, 2% in c and the same in d. Each run kept the rest of
+the machine below 0.6 cores and the CPU at or below 82 °C. 15 of the first 24 runs were taken
+again, because other work during them had raised the server's CPU by 10 to 22%. Against
+v1.14.0, LiveKit's figures and Musivum's in a, c and d are the same within 4%. Musivum's b is
+6% higher, in runs during which the rest of the machine was busier (0.38 cores against 0.25).
+Musivum at fe4e8db (the v1.14.0 port) and at dbe1099, run back to back four times on a and b,
+come out the same: a 0.049 [0.048–0.050] against 0.050 [0.049–0.052], b 0.168 [0.167–0.170]
+against 0.169 [0.167–0.172] (`tests/load/runs-ab-v1.14.1/`, `python3 -I tests/load/compare.py
+'runs-ab-v1.14.1/*/fe4e8db/musivum' 'runs-ab-v1.14.1/*/dbe1099/musivum'`).
+
+At v1.14.0 (2026-12-11; Musivum at fe4e8db against LiveKit's v1.14.0 release, three runs
+of each scenario against each server, taken in turn; `tests/load/runs-v1.14.0/`,
+`python3 -I tests/load/compare.py 'runs-v1.14.0/*/reference' 'runs-v1.14.0/*/musivum'`):
+every subscriber gets all its media in all runs, with no loss and no errors. Musivum's memory
+is 14 MB idle against 52, and 60 to 70% of LiveKit's at the peak. Steady CPU in cores, median
+[range], LiveKit against Musivum: a 0.050 [0.049–0.051] against 0.050; b 0.232 [0.228–0.235]
+against 0.166 [0.165–0.166]; c 0.321 [0.316–0.324] against 0.327 [0.326–0.329], 2% more; d
 0.217 [0.213–0.217] against 0.177 [0.176–0.177]. The load generator uses 5 to 7% more CPU
 against Musivum in a and b (0.093 against 0.088 cores, 0.280 against 0.263), the same in c
 and d.
