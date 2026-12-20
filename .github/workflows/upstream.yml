@@ -30,7 +30,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: LiveKit's latest release, against the pin
         id: release
@@ -53,7 +53,7 @@ jobs:
             echo "tag=$latest" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: steps.release.outputs.tag
         with:
           go-version: stable
@@ -65,7 +65,7 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
         run: scripts/upstream-diff.sh "$TAG"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.release.outputs.tag
         with:
           name: upstream-${{ steps.release.outputs.tag }}

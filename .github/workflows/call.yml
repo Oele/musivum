@@ -23,17 +23,17 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # run.sh builds musivum-server in release mode, installs the call's Node packages,
       # finds Chrome (the runner has it) and runs the call on loopback ports 39500 to 39511.
       - run: tests/call/run.sh musivum
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: call-musivum
           path: |
