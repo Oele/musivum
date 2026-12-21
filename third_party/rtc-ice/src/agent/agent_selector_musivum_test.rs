@@ -248,6 +248,18 @@ fn a_lite_agent_follows_every_nomination_without_checks_of_its_own() {
         selected_remote(&a),
         "a lite agent follows the last nomination"
     );
+
+    // Nor does it check a pair back on a check without nomination.
+    a.write_outs.clear();
+    let mut m = check(&a, false);
+    a.handle_inbound(Instant::now(), &mut m, 0, prflx).unwrap();
+    let out = sent(&mut a);
+    assert_eq!(vec![prflx], of_class(&out, CLASS_SUCCESS_RESPONSE));
+    assert!(
+        of_class(&out, CLASS_REQUEST).is_empty(),
+        "a lite agent sends no checks"
+    );
+    assert_eq!(Some(lower), selected_remote(&a));
 }
 
 #[test]

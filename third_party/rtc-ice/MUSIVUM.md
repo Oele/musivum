@@ -41,8 +41,9 @@ on loopback the packets still arrived, so the browser tests did not see it.
 
 `src/agent/agent_selector_musivum_test.rs` has the tests: a nomination that moves from the
 first, peer-reflexive pair to a trickled one; a full agent that keeps a pair of higher
-priority; a lite agent that follows every nomination without checks of its own; a check
-without nomination that leaves the selected pair. Each fails on the published crate.
+priority; a lite agent that follows every nomination without checks of its own (also on a
+check without nomination); a check without nomination that leaves the selected pair. Each
+fails on the published crate.
 
 The second change: a candidate signalled at the transport address of a peer-reflexive one takes its place (RFC
 8838, Section 11.4; pion's `replaceRedundantPeerReflexiveCandidates`), in
@@ -77,7 +78,10 @@ change.
 From 0.21.2 to 0.21.3 the crate added its own handling of a nomination to a lite agent (it
 puts the pair into the valid list and follows the latest nomination, as this change did),
 so the change keeps that branch and no longer has a lite part of its own, except that a lite
-agent does not check back (merged by hand).
+agent does not check back (merged by hand). The lite agent's test checked only nominations, which
+that branch answers without a check of its own, so it passed on the published crate from then
+on; since the move to 0.21.4 it also sends a check without nomination, which the published crate
+checks back on.
 
 From 0.21.3 to 0.21.4 the crate added SPED (DTLS handshake packets carried in the connectivity
 checks, draft-hancke-webrtc-sped, and checks that come before the answer answered at once), which is

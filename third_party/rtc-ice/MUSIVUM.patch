@@ -1,7 +1,7 @@
 diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_musivum_test.rs
 --- a/src/agent/agent_selector_musivum_test.rs
 +++ b/src/agent/agent_selector_musivum_test.rs
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,363 @@
 +// musivum: the controlled agent's handling of nominations (see MUSIVUM.md), against the
 +// rules of pion's controlled selector: a nomination is answered, one on a pair not yet
 +// checked takes effect when the check succeeds, and a later nomination moves the selected
@@ -252,6 +252,18 @@ diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_
 +        selected_remote(&a),
 +        "a lite agent follows the last nomination"
 +    );
++
++    // Nor does it check a pair back on a check without nomination.
++    a.write_outs.clear();
++    let mut m = check(&a, false);
++    a.handle_inbound(Instant::now(), &mut m, 0, prflx).unwrap();
++    let out = sent(&mut a);
++    assert_eq!(vec![prflx], of_class(&out, CLASS_SUCCESS_RESPONSE));
++    assert!(
++        of_class(&out, CLASS_REQUEST).is_empty(),
++        "a lite agent sends no checks"
++    );
++    assert_eq!(Some(lower), selected_remote(&a));
 +}
 +
 +#[test]
