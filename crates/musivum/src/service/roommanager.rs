@@ -94,7 +94,7 @@ const TOKEN_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub(super) const TOKEN_DEFAULT_TTL: Duration = Duration::from_secs(10 * 60);
 
 // `version.Version` of the server the original is built as
-const VERSION: &str = "1.14.0";
+const VERSION: &str = "1.14.1";
 // `agent.CurrentProtocol` (pkg/agent is not ported)
 const AGENT_CURRENT_PROTOCOL: i32 = 1;
 

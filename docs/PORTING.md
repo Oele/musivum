@@ -230,7 +230,9 @@ close to their originals so that each release can be followed as a diff. Per rel
 5. **Moving the pin.** `scripts/upstream-diff.sh --bump-unchanged vX.Y.Z` writes the new
    version into each header whose origins did not change, and into no other; the places the
    report lists as naming the old version outside a header are looked at by hand.
-   `target/upstream/vX.Y.Z/upstream.toml` becomes `upstream.toml`, and
+   `target/upstream/vX.Y.Z/upstream.toml` becomes `upstream.toml`, and `VERSION` in
+   `service/roommanager.rs`, the version the server tells its clients (upstream's
+   `version/version.go`, not ported), takes the new number; a test holds it to the pin.
    `scripts/fetch-reference.sh` fetches the new reference. Run against the new pin, the
    report lists no header that does not name it.
 6. **Before it is committed.** `scripts/check.sh`; the browser call against both servers

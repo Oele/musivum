@@ -506,7 +506,7 @@ fn expected_join(room: &str) -> livekit::JoinResponse {
             region: "testregion".to_string(),
             ..Default::default()
         }),
-        server_version: "1.14.0".to_string(),
+        server_version: "1.14.1".to_string(),
         ice_servers: vec![livekit::IceServer {
             urls: vec![
                 "stun:global.stun.twilio.com:3478".to_string(),
@@ -520,7 +520,7 @@ fn expected_join(room: &str) -> livekit::JoinResponse {
         ping_timeout: 15,
         ping_interval: 5,
         server_info: Some(livekit::ServerInfo {
-            version: "1.14.0".to_string(),
+            version: "1.14.1".to_string(),
             // the original sent 18; v1.14.0 says 20 (rtc/types/protocol_version.rs)
             protocol: 20,
             region: "testregion".to_string(),
@@ -1132,4 +1132,19 @@ async fn test_room_side_operations() {
         node.rm
             .list_participants(&livekit::ListParticipantsRequest { room })
     );
+}
+
+// `VERSION` is the original's `version.Version`, of a package that is not ported, so the
+// report of a new release (scripts/upstream-diff.sh) does not list it: it is held to the pin
+// here, the tag of `[livekit]` in upstream.toml.
+#[test]
+fn test_version_is_the_pin() {
+    let pin = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../upstream.toml"));
+    let tag = pin
+        .split("\n[")
+        .find(|section| section.starts_with("livekit]"))
+        .and_then(|section| section.lines().find_map(|l| l.strip_prefix("tag = \"v")))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect("upstream.toml names the tag of [livekit]");
+    assert_eq!(tag, VERSION);
 }
