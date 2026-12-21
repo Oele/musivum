@@ -138,6 +138,10 @@ both are connected; every one has to open on both sides. It fails on the publish
 Upstream fixed it after 0.21.4, in webrtc-rs/rtc#385 (merged 2026-12-20): `create_data_channel`
 opens a channel at once only on the association whose `SCTPHandshakeComplete` the data channel
 handler has handled, if it is still established. When a release has that, the change goes.
+The copy also gives the crate's own `create_data_channel_dials_immediately_when_sctp_association_present`
+(`src/peer_connection/mod.rs`) an established association, made through SNAP as upstream's
+version of the test does since #385: it dialed on `Association::default()`, which is still
+handshaking, so with the change the channel waited and the test failed.
 
 The fifth change: `RTCPeerConnection::set_remote_description` (`src/peer_connection/mod.rs`)
 stops a transceiver whose section in a remote offer is inactive, as pion's

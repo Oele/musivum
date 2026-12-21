@@ -149,6 +149,55 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                  let mut sender =
                      RTCRtpSenderInternal::new(track.kind(), track, vec![], send_encodings);
  
+@@ -2827,6 +2846,34 @@
+         assert_ne!(a_ice, b_ice);
+     }
+ 
++    /// musivum: an established association, as SCTP-over-SDP (SNAP) sets one up: both INITs
++    /// are known up front, so it is established without a handshake on the wire (upstream's
++    /// helper of webrtc-rs/rtc#385, after 0.21.4).
++    fn established_association() -> (AssociationHandle, sctp::Association) {
++        use sctp::{
++            ClientConfig, Endpoint, EndpointConfig, LocalInit, RemoteInit, TransportConfig,
++        };
++        let config = TransportConfig::default();
++        let peer = LocalInit::generate(&config);
++        let remote = RemoteInit::parse(&peer.chunk_bytes()).unwrap();
++        let mut endpoint = Endpoint::new(
++            "127.0.0.1:5000".parse().unwrap(),
++            shared::TransportProtocol::UDP,
++            std::sync::Arc::new(EndpointConfig::new()),
++            None,
++        );
++        let (handle, association) = endpoint
++            .connect_with_snap(
++                ClientConfig::default(),
++                "127.0.0.1:5001".parse().unwrap(),
++                LocalInit::generate(&config),
++                &remote,
++            )
++            .unwrap();
++        assert!(!association.is_handshaking() && !association.is_closed());
++        (handle, association)
++    }
++
+     #[test]
+     fn create_data_channel_dials_immediately_when_sctp_association_present() {
+         let mut pc = RTCPeerConnectionBuilder::new()
+@@ -2839,9 +2886,12 @@
+         // after `prepare_transport` has settled the role. Without it there is no correct
+         // stream-id parity to pick and the channel would rightly defer (RFC 8832 §6).
+         pc.dtls_transport_mut().dtls_role = RTCDtlsRole::Client;
++        // musivum: an established association, as `create_data_channel` dials only on one whose
++        // handshake is complete (see MUSIVUM.md); `Association::default()` is still handshaking.
++        let (handle, association) = established_association();
+         pc.sctp_transport_mut()
+             .sctp_associations
+-            .insert(AssociationHandle(0), sctp::Association::default());
++            .insert(handle, association);
+ 
+         let _dc = pc.create_data_channel("test", None).unwrap();
+ 
 diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/transport/dtls/mod.rs
 --- a/src/peer_connection/transport/dtls/mod.rs
 +++ b/src/peer_connection/transport/dtls/mod.rs
