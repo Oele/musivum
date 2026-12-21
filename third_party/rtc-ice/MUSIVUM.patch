@@ -120,7 +120,7 @@ diff -ruN a/src/agent/agent_selector_musivum_test.rs b/src/agent/agent_selector_
 +/// What the agent sent since the last call: (to, message).
 +fn sent(a: &mut Agent) -> Vec<(SocketAddr, Message)> {
 +    let mut out = vec![];
-+    while let Some(t) = a.write_outs.pop_front() {
++    while let Some(t) = a.poll_write() {
 +        let mut m = Message::new();
 +        m.raw = t.message.to_vec();
 +        m.decode().unwrap();
@@ -378,7 +378,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
  trait ControllingSelector {
      fn start(&mut self, now: Instant);
      fn contact_candidates(&mut self, now: Instant);
-@@ -325,7 +330,7 @@
+@@ -336,7 +341,7 @@
  
                  // Calculate RTT and track response received
                  let rtt = now.duration_since(pending_request.timestamp);
@@ -387,7 +387,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
  
                  trace!(
                      "Found valid candidate pair: {} (local_addr {} <-> remote_addr {}), p.state: {}, isUseCandidate: {}, {}, rtt: {:.3}ms",
-@@ -366,7 +371,7 @@
+@@ -377,7 +382,7 @@
  
          if let Some(pair_index) = self.find_pair(local_index, remote_index) {
              // Track request received on the candidate pair
@@ -396,7 +396,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
  
              // RFC 8445 §7.3.1.4: a Binding request on a pair that is not yet Succeeded
              // triggers a check on it, including a pair that had been marked Failed.
-@@ -420,7 +425,7 @@
+@@ -431,7 +436,7 @@
              self.add_pair(local_index, remote_index);
              // Track request received on newly created pair
              if let Some(pair_index) = self.find_pair(local_index, remote_index) {
@@ -405,7 +405,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
              }
          }
      }
-@@ -513,7 +518,7 @@
+@@ -530,7 +535,7 @@
  
                  // Calculate RTT and track response received
                  let rtt = now.duration_since(pending_request.timestamp);
@@ -414,7 +414,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
  
                  trace!(
                      "Found valid candidate pair: {} (local_addr {} <-> remote_addr {}), rtt: {:.3}ms",
-@@ -522,6 +527,20 @@
+@@ -539,6 +544,20 @@
                      self.remote_candidates[p.remote_index].addr(),
                      rtt.as_millis()
                  );
@@ -435,7 +435,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
              } else {
                  // This shouldn't happen
                  error!("Success response from invalid candidate pair");
-@@ -549,7 +568,7 @@
+@@ -566,7 +585,7 @@
  
          if let Some(pair_index) = self.find_pair(local_index, remote_index) {
              // Track request received on the candidate pair
@@ -444,7 +444,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
  
              let use_candidate = m.contains(ATTR_USE_CANDIDATE);
              if use_candidate && self.lite {
-@@ -578,10 +597,22 @@
+@@ -595,10 +614,22 @@
                      // previously sent by this pair produced a successful response and
                      // generated a valid pair (Section 7.2.5.3.2).  The agent sets the
                      // nominated flag value of the valid pair to true.
@@ -469,7 +469,7 @@ diff -ruN a/src/agent/agent_selector.rs b/src/agent/agent_selector.rs
                  } else {
                      // If the received Binding request triggered a new check to be
                      // enqueued in the triggered-check queue (Section 7.3.1.4), once the
-@@ -591,12 +622,94 @@
+@@ -608,12 +639,94 @@
                      // MUST remove the candidate pair from the valid list, set the
                      // candidate pair state to Failed, and set the checklist state to
                      // Failed.
@@ -580,7 +580,7 @@ diff -ruN a/src/agent/mod.rs b/src/agent/mod.rs
  
  /// Configuration for a new [`Agent`]: servers, timeouts and role.
  pub mod agent_config;
-@@ -543,23 +546,37 @@
+@@ -572,23 +575,37 @@
          let mut all_added = true;
          for c in remote_candidates {
              if !self.remote_candidates.iter().any(|cand| cand.equal(&c)) {
@@ -631,7 +631,7 @@ diff -ruN a/src/agent/mod.rs b/src/agent/mod.rs
                      {
                          self.add_pair(local_index, remote_index);
                      }
-@@ -571,6 +588,38 @@
+@@ -600,6 +617,38 @@
          all_added
      }
  

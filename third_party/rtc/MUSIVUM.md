@@ -1,8 +1,8 @@
-# rtc, with a transceiver's codecs as pion has them, pion's DTLS retransmission setting, pion's rule for reusing a transceiver, and data channels made during the SCTP handshake
+# rtc, with a transceiver's codecs as pion has them, pion's DTLS retransmission setting, pion's rule for reusing a transceiver, data channels made during the SCTP handshake, and pion's stop of a transceiver a remote offer makes inactive
 
-This directory is the crate `rtc` 0.21.3 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
+This directory is the crate `rtc` 0.21.4 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
 or Apache-2.0: the two licence files here are that repository's) as published on crates.io,
-with four source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
+with five source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
 the licences and the README are here: its examples, tests, documents and scripts are not
 needed to build it as a dependency. The README links to the upstream checkout for those files.
 
@@ -77,7 +77,11 @@ dtls crate's default, a flight sent again after a second, seven times at most; L
 100 ms. With 30% of the packets lost while two browsers joined (`tests/netem`,
 `setup-loss-30`), LiveKit was connected in under a second and Musivum not within the ten
 seconds the client waits after ICE ("could not establish pc connection"); with 100 ms it
-connects in 0.9 s. Unset, nothing changes.
+connects in 0.9 s. Unset, nothing changes. In 0.21.4 the DTLS configuration is built on a
+builder that may already have an MTU (for SPED, which Musivum leaves off); the interval is set on
+it (merged by hand). Upstream's main has a setting of its own since webrtc-rs/rtc#391, after
+0.21.4 (`with_dtls_flight_interval`); when a release has it, the change goes and Musivum's
+setting engine uses that.
 
 The copy also gives the field the patch adds (`dtls_retransmission_interval`, `None`) in two
 tests of `src/peer_connection/handler/dtls.rs` that 0.21.2 added, so that they build.
@@ -103,7 +107,13 @@ receive direction", LiveKit's Swift SDK 2.21.0) and no media flowed after it. Te
 `crates/musivum/src/webrtc/peerconnection/peerconnection_test.rs`): the section of the
 client's microphone stays recvonly, a section the client offered to receive on is still
 taken, and a track with no such section gets a transceiver of its own. It fails on the
-published crate.
+published crate. Since 0.21.4 the crate answers a section with the transceiver's direction
+intersected with the reverse of the offered one (webrtc-rs/rtc#377), so the client's sendonly
+offer would no longer be answered sendrecv; but the subscribed track would still be put on the
+transceiver of the client's microphone, whose answer is then recvonly, and never be sent. The
+crate no longer changes a transceiver's own direction when a remote offer is set (pion does, in
+`SetRemoteDescription`), so `set_current_remote_direction` is called at the top of the branch
+for a transceiver that was there before the offer (merged by hand).
 
 The fourth change: `RTCPeerConnection::create_data_channel` (`src/peer_connection/mod.rs`)
 opens a new channel's data transport at once only on an association whose handshake is
@@ -125,9 +135,38 @@ of 40 runs on a busy machine). Test: `test_a_data_channel_made_during_the_sctp_h
 (`crates/musivum/src/webrtc/peerconnection/sctp_handshake_test.rs`) drives two of the crate's
 connections by hand and makes a channel on either side after each of the first datagrams once
 both are connected; every one has to open on both sides. It fails on the published crate.
+Upstream fixed it after 0.21.4, in webrtc-rs/rtc#385 (merged 2026-12-20): `create_data_channel`
+opens a channel at once only on the association whose `SCTPHandshakeComplete` the data channel
+handler has handled, if it is still established. When a release has that, the change goes.
+
+The fifth change: `RTCPeerConnection::set_remote_description` (`src/peer_connection/mod.rs`)
+stops a transceiver whose section in a remote offer is inactive, as pion's
+`SetRemoteDescription` does (pion/webrtc as LiveKit builds it: livekit/webrtc-pion
+v4.2.25-warp.5) and as the crate did up to 0.21.3. 0.21.4 (webrtc-rs/rtc#377, which made
+hold and unhold reversible) stops a transceiver only for a rejected section (port 0), and takes
+`a=inactive` for a hold.
+
+Why: a client of LiveKit's JavaScript SDK unpublishes a track with `removeTrack`, which leaves
+its sendonly transceiver inactive, and offers the section inactive. Stopping the transceiver is
+what unbinds the streams of its receiver, and so ends the track on the server for everybody
+subscribed to it. On 0.21.4 as published, the browser call's subscriber did not see the camera
+unpublished ("bob sees alice unpublish the camera: false", `tests/call/run.sh musivum`), and
+the connection layer's `test_transceiver_stop`
+(`crates/musivum/src/webrtc/peerconnection/peerconnection_test.rs`, whose server stops a
+transceiver and offers its section inactive) failed: the other side's sink was not told that
+the stream was over. Both pass with the change. Upstream's main moves on towards the W3C's
+rules after 0.21.4 (webrtc-rs/rtc#382: a section that stops receiving mutes the remote track, a
+rejected one ends it; #416: a stopped transceiver's section is rejected in the next offer),
+against which Musivum's unpublish will have to be checked when a release has them.
+
+The answer to a remote offer is still 0.21.4's intersection of directions, not pion's, which
+changes the transceiver's own direction instead (a sendrecv transceiver becomes sendonly for a
+recvonly section, an inactive one recvonly for a sendrecv or sendonly section); no test and no
+browser check has needed that.
 
 It is used through `[patch.crates-io]`. To move to a newer rtc: replace the sources with the
 new version's and apply `MUSIVUM.patch` (made with `diff -ruN a b` against the published
 crate). If the change is accepted upstream, this directory goes away; the codec part was
-proposed there as webrtc-rs/rtc#328 (an issue, 2026-11-15); the transceiver reuse and the
-channels made during the handshake have not been proposed yet.
+proposed there as webrtc-rs/rtc#328 (an issue, 2026-11-15); the transceiver reuse has not been
+proposed yet, and the channels made during the handshake are fixed upstream after 0.21.4
+(#385).

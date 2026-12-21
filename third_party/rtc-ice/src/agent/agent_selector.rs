@@ -110,6 +110,10 @@ impl Agent {
                         Box::<UseCandidateAttr>::default(),
                         Box::new(AttrControlling(self.tie_breaker)),
                         Box::new(PriorityAttr(pair.local_priority)),
+                        Box::new(
+                            self.sped
+                                .next_attributes(now, &self.pending_binding_requests),
+                        ),
                         Box::new(MessageIntegrity::new_short_term_integrity_with_provider(
                             remote_credentials.pwd.clone(),
                             self.crypto_provider.crypto(),
@@ -169,7 +173,8 @@ impl Agent {
     }
 
     /// Processes a Binding success response whose MESSAGE-INTEGRITY is valid. Returns whether it
-    /// answers, from where it was sent, a request of ours.
+    /// answers, from where it was sent, a request of ours; only such a response has its SPED
+    /// attributes read, before it can select the pair.
     pub(crate) fn handle_success_response(
         &mut self,
         now: Instant,
@@ -281,6 +286,10 @@ impl ControllingSelector for Agent {
                 Box::new(Username::new(ATTR_USERNAME, username)),
                 Box::new(AttrControlling(self.tie_breaker)),
                 Box::new(PriorityAttr(self.local_candidates[local_index].priority())),
+                Box::new(
+                    self.sped
+                        .next_attributes(now, &self.pending_binding_requests),
+                ),
                 Box::new(MessageIntegrity::new_short_term_integrity_with_provider(
                     remote_credentials.pwd.clone(),
                     self.crypto_provider.crypto(),
@@ -317,6 +326,8 @@ impl ControllingSelector for Agent {
                 );
                 return false;
             }
+            // The response's SPED attributes are read before it can select the pair.
+            self.receive_sped(now, m);
 
             trace!(
                 "inbound STUN (SuccessResponse) from {} to {}",
@@ -464,6 +475,10 @@ impl ControlledSelector for Agent {
                 Box::new(Username::new(ATTR_USERNAME, username)),
                 Box::new(AttrControlled(self.tie_breaker)),
                 Box::new(PriorityAttr(self.local_candidates[local_index].priority())),
+                Box::new(
+                    self.sped
+                        .next_attributes(now, &self.pending_binding_requests),
+                ),
                 Box::new(MessageIntegrity::new_short_term_integrity_with_provider(
                     remote_credentials.pwd.clone(),
                     self.crypto_provider.crypto(),
@@ -506,6 +521,8 @@ impl ControlledSelector for Agent {
                 );
                 return false;
             }
+            // The response's SPED attributes are read before it can select the pair.
+            self.receive_sped(now, m);
 
             trace!(
                 "inbound STUN (SuccessResponse) from {} to {}",

@@ -123,6 +123,7 @@ impl DTLSConn {
 
         // Prepare flights
         self.current_retransmit_count = 0;
+        self.repeated_flight_seqs.clear();
         self.retransmit = self.current_flight.has_retransmit();
 
         let result =
@@ -194,7 +195,9 @@ impl DTLSConn {
     /// (`prepare` sets the count back to zero). The crate waited the configured interval every
     /// time, so with `maximum_retransmit_number` (7) a short interval gave the handshake little
     /// time in all: 0.8 s at LiveKit's 100 ms, too little for a client behind a relay on a mobile
-    /// network. With the doubling the seven retransmissions cover 25.5 s at 100 ms.
+    /// network. With the doubling the seven retransmissions cover 25.5 s at 100 ms. A flight
+    /// sent again at once because the peer repeated its own (`trigger_retransmit`) is counted,
+    /// and so doubles the wait, too.
     pub(crate) fn retransmit_interval(&self) -> Duration {
         let doublings = self.current_retransmit_count.min(16) as u32;
         self.handshake_config
@@ -202,6 +205,26 @@ impl DTLSConn {
             .saturating_mul(1u32 << doublings)
             .min(Duration::from_secs(60))
     }
+    fn trigger_retransmit(&mut self) -> HandshakeState {
+        if !self.retransmit {
+            return HandshakeState::Sending;
+        }
+        self.current_retransmit_count += 1;
+        if self.current_retransmit_count > self.maximum_retransmit_number {
+            warn!(
+                "[handshake:{}] {} current_retransmit_count {} > maximum_retransmit_number {}, HandshakeState::Errored",
+                srv_cli_str(self.state.is_client),
+                self.current_flight,
+                self.current_retransmit_count,
+                self.maximum_retransmit_number,
+            );
+            self.current_retransmit_timer = None;
+            HandshakeState::Errored
+        } else {
+            HandshakeState::Sending
+        }
+    }
+
     fn wait(&mut self) -> Result<HandshakeState> {
         if self.handshake_rx.take().is_some() {
             debug!(
@@ -209,6 +232,7 @@ impl DTLSConn {
                 srv_cli_str(self.state.is_client),
                 self.current_flight
             );
+            let prev_recv_seq = self.state.handshake_recv_sequence;
             let result = self.current_flight.parse(
                 /*&mut self.handle_queue_tx,*/ &mut self.state,
                 &self.cache,
@@ -231,11 +255,23 @@ impl DTLSConn {
                         self.current_retransmit_timer = None;
                         return Err(err);
                     }
+                    if alert.is_none() && self.has_complete_repeated_peer_flight() {
+                        self.repeated_flight_seqs.clear();
+                        return Ok(self.trigger_retransmit());
+                    }
                 }
                 Ok(next_flight) => {
                     // A partial or repeated flight must not cancel retransmission.
                     // Only a complete next flight advances the handshake (RFC 6347 4.2.4).
                     self.current_retransmit_timer = None;
+                    let new_recv_seq = self.state.handshake_recv_sequence;
+                    if new_recv_seq > prev_recv_seq
+                        && let (Ok(start), Ok(end)) =
+                            (u16::try_from(prev_recv_seq), u16::try_from(new_recv_seq))
+                    {
+                        self.prev_flight_recv_range = Some((start, end));
+                    }
+                    self.repeated_flight_seqs.clear();
                     debug!(
                         "[handshake:{}] {} -> {}",
                         srv_cli_str(self.state.is_client),
@@ -296,19 +332,7 @@ impl DTLSConn {
                 self.maximum_retransmit_number,
             );
             if self.retransmit {
-                self.current_retransmit_count += 1;
-                if self.current_retransmit_count > self.maximum_retransmit_number {
-                    warn!(
-                        "[handshake:{}] {} current_retransmit_count {} > maximum_retransmit_number {}, HandshakeState::Errored",
-                        srv_cli_str(self.state.is_client),
-                        self.current_flight,
-                        self.current_retransmit_count,
-                        self.maximum_retransmit_number,
-                    );
-                    Some(HandshakeState::Errored)
-                } else {
-                    Some(HandshakeState::Sending)
-                }
+                Some(self.trigger_retransmit())
             } else {
                 self.current_retransmit_timer =
                     Some(now + self.handshake_config.retransmit_interval);

@@ -477,6 +477,16 @@ pub(crate) fn verify_server_cert(
     Ok(chains)
 }
 
+/// The explicit nonce of an AES-GCM or AES-CCM record: the record's 64-bit sequence number, which
+/// in DTLS is the epoch followed by the 48-bit sequence number (RFC 6655 section 3).
+///
+/// RFC 5288 and RFC 6655 section 3 require it to be distinct for every record under one key, and
+/// RFC 9325 section 7.2.1 recommends the sequence number. A record's epoch and sequence number never
+/// repeat under one key, so neither does this; a random value would repeat by chance.
+pub(crate) fn aead_explicit_nonce(h: &RecordLayerHeader) -> [u8; 8] {
+    ((u64::from(h.epoch) << 48) | (h.sequence_number & 0x0000_ffff_ffff_ffff)).to_be_bytes()
+}
+
 pub(crate) fn generate_aead_additional_data(h: &RecordLayerHeader, payload_len: usize) -> [u8; 13] {
     let mut additional_data = [0u8; 13];
     // SequenceNumber MUST be set first
@@ -489,13 +499,6 @@ pub(crate) fn generate_aead_additional_data(h: &RecordLayerHeader, payload_len: 
     additional_data[11..].copy_from_slice(&(payload_len as u16).to_be_bytes());
 
     additional_data
-}
-
-/// The explicit part of an AES-GCM or AES-CCM record nonce: the record's epoch and sequence
-/// number, as RFC 9325 7.2.1 recommends. They never repeat under one key, where 8 random bytes
-/// can; and a repeated GCM nonce gives away the authentication key.
-pub(crate) fn explicit_nonce(h: &RecordLayerHeader) -> [u8; 8] {
-    ((u64::from(h.epoch) << 48) | (h.sequence_number & 0x0000_ffff_ffff_ffff)).to_be_bytes()
 }
 
 #[cfg(test)]

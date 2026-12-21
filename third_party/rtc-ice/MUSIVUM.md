@@ -1,6 +1,6 @@
 # rtc-ice, with a controlled agent that follows the nomination
 
-This directory is the crate `rtc-ice` 0.21.3 of webrtc-rs (https://github.com/webrtc-rs/rtc,
+This directory is the crate `rtc-ice` 0.21.4 of webrtc-rs (https://github.com/webrtc-rs/rtc,
 MIT or Apache-2.0: the two licence files here are that repository's) as published on
 crates.io, with three changes, `MUSIVUM.patch`. Of the published crate `src`, `examples` (which
 its unchanged `Cargo.toml` names, so that `cargo test` runs here), the licences and the README
@@ -78,6 +78,12 @@ From 0.21.2 to 0.21.3 the crate added its own handling of a nomination to a lite
 puts the pair into the valid list and follows the latest nomination, as this change did),
 so the change keeps that branch and no longer has a lite part of its own, except that a lite
 agent does not check back (merged by hand).
+
+From 0.21.3 to 0.21.4 the crate added SPED (DTLS handshake packets carried in the connectivity
+checks, draft-hancke-webrtc-sped, and checks that come before the answer answered at once), which is
+off unless `rtc`'s setting engine turns it on (`with_ice_sped`; Musivum does not). The patch
+applied as it was; its test reads what the agent sent through `poll_write`, as the crate's own
+tests do since 0.21.4 (the agent's queue of writes holds more than datagrams now).
 
 It is used through `[patch.crates-io]`. To move to a newer rtc-ice: replace the sources with
 the new version's and apply `MUSIVUM.patch`. If the change is accepted upstream, this

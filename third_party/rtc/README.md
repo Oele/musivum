@@ -1,5 +1,5 @@
-This is the upstream README for `rtc` 0.21.3. The examples and workspace commands below
-use the [upstream checkout](https://github.com/webrtc-rs/rtc/tree/faec193535109de6d2d3ce4fda5185e2f03c23ba).
+This is the upstream README for `rtc` 0.21.4. The examples and workspace commands below
+use the [upstream checkout](https://github.com/webrtc-rs/rtc/tree/1414099b968376e7547b5cf56240e6c06df054df).
 See [MUSIVUM.md](MUSIVUM.md) for the changes in the copy used by Musivum.
 
 <h1 align="center">
@@ -364,8 +364,8 @@ from 1.015 µs to 262 ns). Every per-packet benchmark is at parity with or faste
 path does not recover media from ULPFEC packets. **This changes the default offer's SDP**: payload type 116 is gone.
 Register it explicitly with `MIME_TYPE_ULP_FEC` if you need it.
 
-See the [upstream changelog](https://github.com/webrtc-rs/rtc/blob/faec193535109de6d2d3ce4fda5185e2f03c23ba/CHANGELOG.md)
-and [crypto provider migration examples](https://github.com/webrtc-rs/rtc/blob/faec193535109de6d2d3ce4fda5185e2f03c23ba/docs/crypto-provider-migration.md).
+See the [upstream changelog](https://github.com/webrtc-rs/rtc/blob/1414099b968376e7547b5cf56240e6c06df054df/CHANGELOG.md)
+and [crypto provider migration examples](https://github.com/webrtc-rs/rtc/blob/1414099b968376e7547b5cf56240e6c06df054df/docs/crypto-provider-migration.md).
 
 ## Examples
 

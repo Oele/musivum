@@ -116,7 +116,7 @@ fn check(a: &Agent, nominate: bool) -> Message {
 /// What the agent sent since the last call: (to, message).
 fn sent(a: &mut Agent) -> Vec<(SocketAddr, Message)> {
     let mut out = vec![];
-    while let Some(t) = a.write_outs.pop_front() {
+    while let Some(t) = a.poll_write() {
         let mut m = Message::new();
         m.raw = t.message.to_vec();
         m.decode().unwrap();

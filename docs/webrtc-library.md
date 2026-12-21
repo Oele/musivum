@@ -1,7 +1,7 @@
 # The WebRTC library: `rtc`
 
 Musivum uses **`rtc`**, the protocol core of webrtc-rs. The initial evaluation on
-2026-11-14 used 0.21.1. Musivum now builds on 0.21.3 with local changes to four crates
+2026-11-14 used 0.21.1. Musivum now builds on 0.21.4 with local changes to four crates
 under the upstream MIT or Apache-2.0 licence. Each crate documents its changes and tests:
 [`rtc`](../third_party/rtc/MUSIVUM.md), [`rtc-rtp`](../third_party/rtc-rtp/MUSIVUM.md),
 [`rtc-ice`](../third_party/rtc-ice/MUSIVUM.md) and [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md).
@@ -118,7 +118,7 @@ hard-coded.
    whose codec is gone); and replaces a transceiver's preferences with the other side's
    codecs at every remote description, offer or answer (pion only for a transceiver a
    remote offer creates), so preferences did not outlive a renegotiation. `third_party/rtc`
-   is `rtc` 0.21.3 with all of this as pion has it, in five places of about 150 changed
+   is `rtc` 0.21.4 with all of this as pion has it, in five places of about 150 changed
    lines (`MUSIVUM.md`, `MUSIVUM.patch`), used through `[patch.crates-io]`. Incoming payload
    types are mapped through the codecs the latest remote description gave the receiver's
    media section, where `rtc` used the preferences it had set from it (pion uses its media
@@ -135,7 +135,7 @@ hard-coded.
    check coming before its candidates; when it nominated a better pair later, Musivum went
    on sending DTLS and media to the first. On loopback that still arrived; behind a phone's
    hotspot ICE connected and the connection never did (found in production, 2026-11-14).
-   `third_party/rtc-ice` is `rtc-ice` 0.21.3 with pion's rules (`MUSIVUM.md`,
+   `third_party/rtc-ice` is `rtc-ice` 0.21.4 with pion's rules (`MUSIVUM.md`,
    `MUSIVUM.patch`), used through `[patch.crates-io]`, and with pion's replacement of a
    peer-reflexive candidate by one signalled at its address (RFC 8838, 11.4), which `rtc`
    did not do either. Since 0.21.3 `rtc-ice` itself has a lite agent follow the latest
@@ -156,7 +156,8 @@ hard-coded.
    after seven retransmissions, where pion doubles the wait each time: at 100 ms a handshake
    had 0.8 s in all, and an iPhone behind a TURN relay on a mobile network failed it in
    production. `third_party/rtc-dtls` has pion's backoff (100, 200, 400 ms … to 60 s; the
-   seven cover 25.5 s).
+   seven cover 25.5 s). Upstream's main has a setting for the interval and a backoff of its
+   own since webrtc-rs/rtc#391 and #412, after 0.21.4.
 8. **Two of pion's DTLS security fixes were not in it.** On 2026-12-03 the `rtc` crates were
    compared with the security advisories pion had published for the code they port (dtls,
    stun, rtp, interceptor, webrtc: thirteen). Eleven did not apply: fixed in 0.21.2 already,
@@ -165,8 +166,9 @@ hard-coded.
    every retransmission a new RTX sequence number). Two did, in `rtc-dtls`: AES-GCM and
    AES-CCM records took a random explicit nonce, which can repeat under a key
    (GHSA-9f3f-wv7r-qc8r), and a server verified the client's certificate flight again for
-   every datagram before its Finished (GHSA-qpgj-64qg-5m4r). `third_party/rtc-dtls` has
-   pion's fixes, each with a test that fails without it (its `MUSIVUM.md`).
+   every datagram before its Finished (GHSA-qpgj-64qg-5m4r). `third_party/rtc-dtls` had
+   pion's fixes, each with a test that fails without it, until 0.21.4, which has both as
+   webrtc-rs's own after Musivum reported them privately (its `MUSIVUM.md`).
 9. **Its `add_track` reuses a transceiver the other side only sends on.** `rtc` gives a new
    track to any transceiver of its kind that has no sender, and makes it send. On a single
    peer connection LiveKit adds a subscribed track with `AddTrack` on the connection the
@@ -187,7 +189,15 @@ hard-coded.
    of rejected data track channels, which makes its first channel as soon as ICE is
    connected, failed now and then for it (found on 2026-12-18). `third_party/rtc` dials only
    on an association whose handshake is complete, and leaves the others to the connected
-   procedure, as for a channel made before the association.
+   procedure, as for a channel made before the association. Upstream fixed it after 0.21.4
+   (webrtc-rs/rtc#385).
+11. **Since 0.21.4 an inactive section no longer stops a transceiver.** To make hold and
+   unhold reversible, `rtc` 0.21.4 stops a transceiver only for a rejected section (port 0)
+   of a remote offer, where pion, and `rtc` before, stop it for an inactive one too. LiveKit's
+   JavaScript SDK unpublishes a track with `removeTrack`, which offers its section inactive,
+   and the stop is what ends the track on the server: on 0.21.4 as published, the browser
+   call's subscriber never saw the camera unpublished. `third_party/rtc` stops it again, as
+   pion does.
 
 None of these changes the structure of the port.
 

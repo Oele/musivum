@@ -1,7 +1,7 @@
 diff -ruN a/src/peer_connection/configuration/setting_engine.rs b/src/peer_connection/configuration/setting_engine.rs
---- a/src/peer_connection/configuration/setting_engine.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/peer_connection/configuration/setting_engine.rs	2026-12-08 10:45:01.103416660 +0100
-@@ -358,6 +358,8 @@
+--- a/src/peer_connection/configuration/setting_engine.rs
++++ b/src/peer_connection/configuration/setting_engine.rs
+@@ -406,6 +406,8 @@
      pub(crate) replay_protection: ReplayProtection,
      pub(crate) sdp_media_level_fingerprints: bool,
      pub(crate) answering_dtls_role: RTCDtlsRole,
@@ -10,7 +10,7 @@ diff -ruN a/src/peer_connection/configuration/setting_engine.rs b/src/peer_conne
      pub(crate) disable_certificate_fingerprint_verification: bool,
      pub(crate) allow_insecure_verification_algorithm: bool,
      pub(crate) disable_media_engine_copy: bool,
-@@ -622,6 +624,14 @@
+@@ -678,6 +680,14 @@
          self
      }
  
@@ -26,9 +26,9 @@ diff -ruN a/src/peer_connection/configuration/setting_engine.rs b/src/peer_conne
      /// per candidate, and the amount of time between connection attempts.
      ///
 diff -ruN a/src/peer_connection/handler/dtls.rs b/src/peer_connection/handler/dtls.rs
---- a/src/peer_connection/handler/dtls.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/peer_connection/handler/dtls.rs	2026-12-08 10:45:01.105777784 +0100
-@@ -554,6 +554,8 @@
+--- a/src/peer_connection/handler/dtls.rs
++++ b/src/peer_connection/handler/dtls.rs
+@@ -556,6 +556,8 @@
                  disable_certificate_fingerprint_verification: false,
                  replay_protection: Default::default(),
                  crypto_provider: provider,
@@ -37,7 +37,7 @@ diff -ruN a/src/peer_connection/handler/dtls.rs b/src/peer_connection/handler/dt
              },
          )
          .expect("transport");
-@@ -584,6 +586,8 @@
+@@ -586,6 +588,8 @@
                  disable_certificate_fingerprint_verification: false,
                  replay_protection: Default::default(),
                  crypto_provider: provider,
@@ -47,9 +47,9 @@ diff -ruN a/src/peer_connection/handler/dtls.rs b/src/peer_connection/handler/dt
          )
          .expect("transport");
 diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
---- a/src/peer_connection/internal.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/peer_connection/internal.rs	2026-12-08 10:45:01.109157129 +0100
-@@ -136,6 +136,7 @@
+--- a/src/peer_connection/internal.rs
++++ b/src/peer_connection/internal.rs
+@@ -143,6 +143,7 @@
              disable_certificate_fingerprint_verification: setting_engine
                  .disable_certificate_fingerprint_verification,
              replay_protection: setting_engine.replay_protection,
@@ -58,29 +58,38 @@ diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
          })?;
  
 diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
---- a/src/peer_connection/mod.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/peer_connection/mod.rs	2026-12-18 08:54:18.458663728 +0100
-@@ -1451,6 +1451,9 @@
+--- a/src/peer_connection/mod.rs
++++ b/src/peer_connection/mod.rs
+@@ -1477,6 +1477,15 @@
+                         let transceiver = if let Some(i) =
+                             RTCPeerConnection::find_by_mid(mid_value, &self.rtp_transceivers)
+                         {
++                            // musivum: an inactive section stops its transceiver, as pion's
++                            // `SetRemoteDescription` does (and the crate did before 0.21.4), not
++                            // only a rejected one: a client that unpublishes a track (removeTrack
++                            // on a sendonly transceiver) offers it inactive, and the stop is what
++                            // unbinds its streams and ends the track.
++                            if direction == RTCRtpTransceiverDirection::Inactive {
++                                self.rtp_transceivers[i]
++                                    .stop(&self.media_engine, &mut self.interceptor)?;
++                            }
+                             Some(&mut self.rtp_transceivers[i])
+                         } else {
+                             RTCPeerConnection::satisfy_type_and_direction(
+@@ -1487,7 +1496,11 @@
                          };
  
                          if let Some(transceiver) = transceiver {
+-                            transceiver.set_codec_preferences_from_remote_description(
 +                            // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
 +                            transceiver.set_current_remote_direction(direction);
 +
-                             if direction == RTCRtpTransceiverDirection::Recvonly {
-                                 if transceiver.direction() == RTCRtpTransceiverDirection::Sendrecv {
-                                     transceiver.set_direction(RTCRtpTransceiverDirection::Sendonly);
-@@ -1473,7 +1476,8 @@
-                                 transceiver.set_direction(RTCRtpTransceiverDirection::Recvonly);
-                             }
- 
--                            transceiver.set_codec_preferences_from_remote_description(
 +                            // Musivum's patch: the preferences stay, as pion's do.
 +                            transceiver.set_remote_codecs_from_remote_description(
                                  media,
                                  &self.media_engine,
                              )?;
-@@ -1512,6 +1516,8 @@
+@@ -1526,6 +1539,8 @@
                              // is later rolled back, the transceiver is stopped and removed
                              // (RFC 9429, Section 5.7) — unless a track is attached via add_track.
                              transceiver.set_created_by_remote_description(true);
@@ -89,7 +98,7 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
  
                              self.add_rtp_transceiver(transceiver);
                          }
-@@ -1556,10 +1562,9 @@
+@@ -1570,10 +1585,9 @@
  
                          transceiver.set_current_direction(direction);
  
@@ -103,7 +112,7 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                      }
                  }
              }
-@@ -2020,13 +2025,19 @@
+@@ -2039,13 +2053,19 @@
          // role — but if it somehow is not resolved, there is no correct parity to pick, and
          // "wait for the connected procedure" is the right answer rather than an error. That is
          // the ordinary path for every channel created before negotiation.
@@ -126,7 +135,7 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
              && matches!(dtls_role, RTCDtlsRole::Client | RTCDtlsRole::Server)
          {
              let max_channels = self.sctp_transport().max_channels();
-@@ -2126,10 +2137,9 @@
+@@ -2145,10 +2165,9 @@
          let (track, send_encodings, codec_preferences) =
              self.normalize_sender_track(track, send_encodings)?;
          for (id, transceiver) in self.rtp_transceivers.iter_mut().enumerate() {
@@ -141,18 +150,18 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                      RTCRtpSenderInternal::new(track.kind(), track, vec![], send_encodings);
  
 diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/transport/dtls/mod.rs
---- a/src/peer_connection/transport/dtls/mod.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/peer_connection/transport/dtls/mod.rs	2026-12-08 10:45:01.106922609 +0100
-@@ -14,7 +14,7 @@
+--- a/src/peer_connection/transport/dtls/mod.rs
++++ b/src/peer_connection/transport/dtls/mod.rs
+@@ -15,7 +15,7 @@
  use shared::error::{Error, Result};
  use shared::{TransportContext, TransportProtocol};
  use std::sync::Arc;
 -use std::time::SystemTime;
 +use std::time::{Duration, SystemTime};
  
+ pub(crate) mod client_start;
  pub(crate) mod fingerprint;
- pub(crate) mod parameters;
-@@ -63,6 +63,8 @@
+@@ -65,6 +65,8 @@
      pub(crate) allow_insecure_verification_algorithm: bool,
      pub(crate) disable_certificate_fingerprint_verification: bool,
      pub(crate) replay_protection: ReplayProtection,
@@ -161,7 +170,7 @@ diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/tran
  }
  
  pub(crate) struct RTCDtlsTransportConfig {
-@@ -76,6 +78,7 @@
+@@ -78,6 +80,7 @@
      pub(crate) allow_insecure_verification_algorithm: bool,
      pub(crate) disable_certificate_fingerprint_verification: bool,
      pub(crate) replay_protection: ReplayProtection,
@@ -169,7 +178,7 @@ diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/tran
      pub(crate) crypto_provider: Arc<dyn RTCCryptoProvider>,
  }
  
-@@ -92,6 +95,7 @@
+@@ -94,6 +97,7 @@
              allow_insecure_verification_algorithm,
              disable_certificate_fingerprint_verification,
              replay_protection,
@@ -177,7 +186,7 @@ diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/tran
              crypto_provider,
          } = config;
          if !certificates.is_empty() {
-@@ -129,6 +133,7 @@
+@@ -131,6 +135,7 @@
              allow_insecure_verification_algorithm,
              disable_certificate_fingerprint_verification,
              replay_protection,
@@ -185,19 +194,19 @@ diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/tran
              crypto_provider,
          })
      }
-@@ -247,8 +252,11 @@
- 
-         let profiles = self.supported_srtp_protection_profiles()?;
- 
+@@ -255,8 +260,11 @@
+             Some(mtu) => builder.with_mtu(mtu),
+             None => builder,
+         };
 +        // musivum: a retransmission interval of zero is the dtls crate's default (1 s)
 +        let flight_interval = self.dtls_retransmission_interval.unwrap_or_default();
          Ok(Arc::new(
-             ::dtls::config::ConfigBuilder::default()
+             builder
 +                .with_flight_interval(flight_interval)
                  .with_crypto_provider(self.crypto_provider.clone())
                  .with_certificates(vec![certificate])
                  .with_srtp_protection_profiles(profiles)
-@@ -401,6 +409,7 @@
+@@ -410,6 +418,7 @@
              allow_insecure_verification_algorithm: false,
              disable_certificate_fingerprint_verification: false,
              replay_protection: ReplayProtection::default(),
@@ -205,7 +214,7 @@ diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/tran
              crypto_provider: crypto::default_provider().expect("test crypto provider"),
          })
          .expect("a self-signed ECDSA certificate is generated when none is supplied")
-@@ -510,6 +519,7 @@
+@@ -531,6 +540,7 @@
                  allow_insecure_verification_algorithm: false,
                  disable_certificate_fingerprint_verification: false,
                  replay_protection: ReplayProtection::default(),
@@ -214,8 +223,8 @@ diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/tran
              })
          };
 diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
---- a/src/rtp_transceiver/internal.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/rtp_transceiver/internal.rs	2026-12-12 18:30:52.571823086 +0100
+--- a/src/rtp_transceiver/internal.rs
++++ b/src/rtp_transceiver/internal.rs
 @@ -4,7 +4,7 @@
  use crate::rtp_transceiver::rtp_receiver::internal::RTCRtpReceiverInternal;
  use crate::rtp_transceiver::rtp_sender::internal::RTCRtpSenderInternal;
@@ -354,8 +363,8 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
      }
  }
 diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/rtp_receiver/internal.rs
---- a/src/rtp_transceiver/rtp_receiver/internal.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/rtp_transceiver/rtp_receiver/internal.rs	2026-12-12 18:30:52.571823086 +0100
+--- a/src/rtp_transceiver/rtp_receiver/internal.rs
++++ b/src/rtp_transceiver/rtp_receiver/internal.rs
 @@ -7,8 +7,8 @@
  };
  use crate::rtp_transceiver::rtp_sender::rtp_capabilities::RTCRtpCapabilities;
@@ -479,8 +488,8 @@ diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/r
          self.track = track;
      }
 diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp_sender/internal.rs
---- a/src/rtp_transceiver/rtp_sender/internal.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/rtp_transceiver/rtp_sender/internal.rs	2026-12-12 18:30:52.571823086 +0100
+--- a/src/rtp_transceiver/rtp_sender/internal.rs
++++ b/src/rtp_transceiver/rtp_sender/internal.rs
 @@ -3,6 +3,7 @@
  use crate::peer_connection::configuration::interceptor_registry::create_stream_info;
  use crate::peer_connection::configuration::media_engine::MediaEngine;
@@ -503,8 +512,8 @@ diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp
              self.last_returned_parameters = Some(RTCRtpSendParameters {
                  rtp_parameters,
 diff -ruN a/src/rtp_transceiver/rtp_sender/rtp_codec.rs b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
---- a/src/rtp_transceiver/rtp_sender/rtp_codec.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/rtp_transceiver/rtp_sender/rtp_codec.rs	2026-12-12 18:30:52.571823086 +0100
+--- a/src/rtp_transceiver/rtp_sender/rtp_codec.rs
++++ b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
 @@ -254,21 +254,23 @@
          .find_map(|value| value.trim().parse::<PayloadType>().ok())
  }

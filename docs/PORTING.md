@@ -41,9 +41,9 @@ hands over RTP and RTCP as they are and leaves retransmission, feedback, bandwid
 and pacing to LiveKit's ported code. str0m, the other candidate, does those itself.
 The [WebRTC library notes](webrtc-library.md) describe the experiment, the connection layer
 (shared UDP sockets and ICE over TCP) and the four patched webrtc-rs crates in
-[`third_party/`](../third_party/). They cover RTP padding in `rtc-rtp`, codec preferences
-and DTLS configuration in `rtc`, candidate selection in `rtc-ice`, and handshake and record
-handling in `rtc-dtls`.
+[`third_party/`](../third_party/). They cover RTP padding in `rtc-rtp`, codec preferences,
+DTLS configuration, transceiver reuse and stopping and data channels in `rtc`, candidate
+selection in `rtc-ice`, and handshake retransmission in `rtc-dtls`.
 
 ## Sources used beyond the listed ones
 
@@ -71,8 +71,9 @@ was checked:
   `external_ip_mapper.go`) are followed in `mediatransportutil/rtcconfig/webrtc_config.rs`,
   reduced to what that package configures. The changes to [`rtc-ice`](../third_party/rtc-ice/MUSIVUM.md)
   also follow pion's candidate selection and replacement rules.
-- **pion/dtls** (MIT) is the source for retransmission backoff and the two security fixes
-  carried by [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md).
+- **pion/dtls** (MIT) is the source for the retransmission backoff carried by
+  [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md), and was for the two security fixes it
+  carried until `rtc` 0.21.4 had them.
 - **gopkg.in/yaml.v3 v3.0.1**: its decoder (`decode.go`, `resolve.go`, Apache-2.0, Canonical)
   is followed in `config/yaml.rs`, so that a LiveKit configuration file is read as LiveKit
   reads it (which scalars are bools and numbers, decoding onto defaults, strict mode). Its

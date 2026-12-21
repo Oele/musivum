@@ -1,6 +1,7 @@
 use crate::peer_connection::certificate::RTCCertificate;
 use crate::peer_connection::configuration::setting_engine::ReplayProtection;
 use crate::peer_connection::transport::RTCTransportId;
+use crate::peer_connection::transport::dtls::client_start::DtlsClientStart;
 use crate::peer_connection::transport::dtls::parameters::RTCDtlsParameters;
 use crate::peer_connection::transport::dtls::role::{DEFAULT_DTLS_ROLE_ANSWER, RTCDtlsRole};
 use crate::peer_connection::transport::dtls::state::RTCDtlsTransportState;
@@ -16,6 +17,7 @@ use shared::{TransportContext, TransportProtocol};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+pub(crate) mod client_start;
 pub(crate) mod fingerprint;
 pub(crate) mod parameters;
 pub(crate) mod role;
@@ -191,6 +193,7 @@ impl DtlsTransport {
         &mut self,
         ice_role: RTCIceRole,
         remote_dtls_parameters: RTCDtlsParameters,
+        client_start: DtlsClientStart,
     ) -> Result<Arc<::dtls::config::HandshakeConfig>> {
         if self.state != RTCDtlsTransportState::New {
             return Err(Error::ErrInvalidDTLSStart);
@@ -252,10 +255,15 @@ impl DtlsTransport {
 
         let profiles = self.supported_srtp_protection_profiles()?;
 
+        let builder = ::dtls::config::ConfigBuilder::default();
+        let builder = match client_start.handshake_mtu() {
+            Some(mtu) => builder.with_mtu(mtu),
+            None => builder,
+        };
         // musivum: a retransmission interval of zero is the dtls crate's default (1 s)
         let flight_interval = self.dtls_retransmission_interval.unwrap_or_default();
         Ok(Arc::new(
-            ::dtls::config::ConfigBuilder::default()
+            builder
                 .with_flight_interval(flight_interval)
                 .with_crypto_provider(self.crypto_provider.clone())
                 .with_certificates(vec![certificate])
@@ -306,9 +314,10 @@ impl DtlsTransport {
         &mut self,
         local_ice_role: RTCIceRole,
         remote_dtls_parameters: RTCDtlsParameters,
+        client_start: DtlsClientStart,
     ) -> Result<()> {
         let dtls_handshake_config =
-            self.prepare_transport(local_ice_role, remote_dtls_parameters)?;
+            self.prepare_transport(local_ice_role, remote_dtls_parameters, client_start)?;
 
         if self.dtls_role == RTCDtlsRole::Client {
             self.dtls_endpoint = Some(::dtls::endpoint::Endpoint::new(
@@ -459,7 +468,11 @@ mod tests {
         // The pre-#808 behaviour, and what every existing caller gets.
         assert!(
             transport(vec![])
-                .prepare_transport(RTCIceRole::Controlling, remote_params())
+                .prepare_transport(
+                    RTCIceRole::Controlling,
+                    remote_params(),
+                    DtlsClientStart::OnSelectedPair,
+                )
                 .is_ok()
         );
     }
@@ -474,7 +487,11 @@ mod tests {
                 CipherSuiteId::Tls_Ecdhe_Ecdsa_With_Aes_256_Cbc_Sha,
                 CipherSuiteId::Tls_Ecdhe_Ecdsa_With_ChaCha20_Poly1305_Sha256,
             ])
-            .prepare_transport(RTCIceRole::Controlling, remote_params())
+            .prepare_transport(
+                RTCIceRole::Controlling,
+                remote_params(),
+                DtlsClientStart::OnSelectedPair,
+            )
             .is_ok()
         );
     }
@@ -485,7 +502,11 @@ mod tests {
         // PSK is configured, leaving nothing usable. If `set_dtls_cipher_suites` were
         // dropped on the floor, the default set would be used and this would succeed.
         let err = transport(vec![CipherSuiteId::Tls_Psk_With_Aes_128_Ccm])
-            .prepare_transport(RTCIceRole::Controlling, remote_params())
+            .prepare_transport(
+                RTCIceRole::Controlling,
+                remote_params(),
+                DtlsClientStart::OnSelectedPair,
+            )
             .expect_err("a PSK-only list with no PSK leaves no usable suite");
         assert!(
             err.to_string().contains("CipherSuite"),
@@ -525,7 +546,11 @@ mod tests {
         };
 
         let error = build(vec![SrtpProtectionProfile::Srtp_Aead_Aes_128_Gcm])?
-            .prepare_transport(RTCIceRole::Controlling, remote_params())
+            .prepare_transport(
+                RTCIceRole::Controlling,
+                remote_params(),
+                DtlsClientStart::OnSelectedPair,
+            )
             .expect_err("the provider's unsupported profile must not be advertised");
         assert!(error.to_string().contains("supports none"));
 
@@ -534,7 +559,11 @@ mod tests {
                 SrtpProtectionProfile::Srtp_Aead_Aes_128_Gcm,
                 SrtpProtectionProfile::Srtp_Aes128_Cm_Hmac_Sha1_80,
             ])?
-            .prepare_transport(RTCIceRole::Controlling, remote_params())
+            .prepare_transport(
+                RTCIceRole::Controlling,
+                remote_params(),
+                DtlsClientStart::OnSelectedPair,
+            )
             .is_ok()
         );
         Ok(())
