@@ -1973,6 +1973,24 @@ async fn test_ice_lite_placement() {
     }
 }
 
+// New for Musivum (upstream has no test of it): `EnableWarp` turns SPED and SNAP on in the
+// setting engine of the connection, which shows in an offer as the SCTP INIT
+// (`a=sctp-init`); how the two connect is in the layer's `test_warp`.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_enable_warp() {
+    for enable_warp in [false, true] {
+        let handler = Arc::new(FakeHandler::default());
+        let mut params = transport_params(&handler);
+        params.is_offerer = true;
+        params.enable_warp = enable_warp;
+        let tr = PcTransport::new(params).unwrap();
+        tr.pc.create_data_channel("test", None).unwrap();
+        let offer = tr.pc.create_offer(None).unwrap();
+        assert_eq!(offer.sdp.contains("a=sctp-init:"), enable_warp);
+        tr.close();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_shutdown_ice() {
     use crate::webrtc::stun::message::{BINDING_REQUEST, BINDING_SUCCESS, Message, TransactionId};

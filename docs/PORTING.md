@@ -71,6 +71,10 @@ was checked:
   `external_ip_mapper.go`) are followed in `mediatransportutil/rtcconfig/webrtc_config.rs`,
   reduced to what that package configures. The changes to [`rtc-ice`](../third_party/rtc-ice/MUSIVUM.md)
   also follow pion's candidate selection and replacement rules.
+- **pion/webrtc** as LiveKit builds it (`livekit/webrtc-pion` v4.2.25-warp.5, MIT): read for
+  what `EnableSped` and `EnableSctpSnap` do (the DTLS handshake in the ICE checks without a
+  word in the description; the SCTP INIT in the description), to map LiveKit's `enable_warp`
+  onto `rtc`'s modes in `webrtc/peerconnection/settings.rs`; nothing copied.
 - **pion/dtls** (MIT) is the source for the retransmission backoff carried by
   [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md), and was for the two security fixes it
   carried until `rtc` 0.21.4 had them.

@@ -19,6 +19,9 @@ use crate::webrtc::{
     MIME_TYPE_H264, MIME_TYPE_OPUS, MIME_TYPE_RTX, MIME_TYPE_VP8, MIME_TYPE_VP9, RtcpFeedback,
     RtpCodecCapability, TrackLocalWriter,
 };
+use rtc::peer_connection::transport::{
+    RTCIceSpedOutcome, RTCIceSpedUnusedReason, RTCSctpSnapNotNegotiatedReason, RTCSctpSnapOutcome,
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(5);
@@ -1865,6 +1868,85 @@ async fn test_data_channel_send_errors_and_listeners() {
 /// lite, the node's addresses), and one that is a full ICE agent, advertises an address of
 /// its own and was given ICE servers, as LiveKit changes its copy of the setting engine for
 /// some clients.
+/// WARP (`enable_warp`: pion's `EnableSped` and `EnableSctpSnap`, as LiveKit builds pion) on the
+/// server. With a client that does it too, the DTLS handshake rides in the ICE checks and the
+/// SCTP handshake is skipped; with one that does not, as no browser does, the connection comes
+/// up as it would without. Either way, whichever side offers, a data channel carries messages
+/// both ways.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_warp() {
+    let warp = |setting_engine: SettingEngine| SettingEngine {
+        sped: true,
+        sctp_snap: true,
+        ..setting_engine
+    };
+    let has_init =
+        |pc: &PeerConnection| pc.local_description().unwrap().sdp.contains("a=sctp-init:");
+    let outcomes = |peer: &Peer| {
+        peer.pc.shared.inner.read(|core| {
+            let sctp = core.rtc.sctp().unwrap();
+            (sctp.transport().ice_sped_outcome(), sctp.snap_outcome())
+        })
+    };
+
+    for server_offers in [false, true] {
+        for client_warp in [true, false] {
+            let what = format!("server offers: {server_offers}, client warp: {client_warp}");
+            let server = Peer::new(
+                &Node::new(NodeConfig::default()).unwrap(),
+                warp(SettingEngine {
+                    lite: true,
+                    answering_dtls_role: DtlsRole::Server,
+                    ..Default::default()
+                }),
+            );
+            let client = Peer::new(
+                &Node::new(NodeConfig::default()).unwrap(),
+                if client_warp {
+                    warp(SettingEngine::default())
+                } else {
+                    SettingEngine::default()
+                },
+            );
+            let (opener, other) = if server_offers {
+                (&server, &client)
+            } else {
+                (&client, &server)
+            };
+            let _echo = echo_incoming(other);
+            let channel = opener.pc.create_data_channel("_reliable", None).unwrap();
+            let log = ChannelLog::watch(&channel);
+
+            negotiate(&opener.pc, &other.pc);
+            // An offer has the INIT where SNAP is on, an answer only to an offer that has one.
+            assert_eq!(has_init(&client.pc), client_warp, "{what}");
+            assert_eq!(has_init(&server.pc), server_offers || client_warp, "{what}");
+
+            connected(&client, &server).await;
+            eventually_async(|| log.is_open(), WAIT, TICK).await;
+            channel.send(b"warp").unwrap();
+            eventually_async(|| log.messages.lock().len() == 1, WAIT, TICK).await;
+            assert_eq!(&log.messages.lock()[0].data[..], b"warp", "{what}");
+
+            let (server_sped, server_snap) = outcomes(&server);
+            if client_warp {
+                assert_eq!(server_sped, RTCIceSpedOutcome::Embedded, "{what}");
+                assert_eq!(server_snap, RTCSctpSnapOutcome::Negotiated, "{what}");
+                assert_eq!(outcomes(&client), (server_sped, server_snap), "{what}");
+            } else {
+                let unused = RTCIceSpedOutcome::NotUsed(RTCIceSpedUnusedReason::PeerDidNotRespond);
+                assert_eq!(server_sped, unused, "{what}");
+                let unsaid = RTCSctpSnapNotNegotiatedReason::RemoteDidNotAdvertise;
+                assert_eq!(
+                    server_snap,
+                    RTCSctpSnapOutcome::NotNegotiated(unsaid),
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_settings_per_connection() {
     // pion's setters that do more than set a field.

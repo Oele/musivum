@@ -25,13 +25,13 @@ use crate::webrtc::Error;
 /// Set on pion's engine by LiveKit and not here, because `rtc` 0.21 has no such setting:
 /// `DisableSRTPReplayProtection` and `DisableSRTCPReplayProtection` (a window can be sized,
 /// not switched off), `SetDTLSEllipticCurves`, `SetDTLSInsecureSkipHelloVerify`,
-/// `SetDTLSConnectContextMaker` (no limit on the time of a handshake), `DisableCloseByDTLS`, `EnableSCTPZeroChecksum`, `SetSCTPMinCwnd`,
-/// `SetSCTPFastRtxWnd`, `SetSCTPCwndCAStep`, `EnableSped`, `EnableSctpSnap`. Not here
-/// because the layer does it
-/// otherwise: `DetachDataChannels` and `EnableDataChannelBlockWrite` (a channel has `send`,
-/// which never waits), `SetFireOnTrackBeforeFirstRTP` (a track is announced with its first
-/// packet), `BufferFactory` (the connection's `PacketSink`), `DisableMediaEngineCopy` (a
-/// connection has the media engine it was given), `LoggerFactory` (the connection's logger),
+/// `SetDTLSConnectContextMaker` (no limit on the time of a handshake), `DisableCloseByDTLS`,
+/// `EnableSCTPZeroChecksum`, `SetSCTPMinCwnd`, `SetSCTPFastRtxWnd`, `SetSCTPCwndCAStep`. Not
+/// here because the layer does it otherwise: `DetachDataChannels` and
+/// `EnableDataChannelBlockWrite` (a channel has `send`, which never waits),
+/// `SetFireOnTrackBeforeFirstRTP` (a track is announced with its first packet),
+/// `BufferFactory` (the connection's `PacketSink`), `DisableMediaEngineCopy` (a connection
+/// has the media engine it was given), `LoggerFactory` (the connection's logger),
 /// `SetInterfaceFilter`, `SetIPFilter`, `SetICEAddressRewriteRules`,
 /// `SetIncludeLoopbackCandidate` and `SetEphemeralUDPPortRange` (nothing is gathered: the
 /// outcome of these is `host_candidate_ips`), `SetICETCPMux` (the node's TCP listener,
@@ -101,6 +101,16 @@ pub struct SettingEngine {
     /// socket can be reached at is left out, and with none left the connection advertises
     /// nothing.
     pub host_candidate_ips: Option<Vec<IpAddr>>,
+    /// `EnableSped` (pion as LiveKit builds it, `livekit/webrtc-pion`): the DTLS handshake
+    /// rides in the ICE checks, so that it overlaps ICE instead of following it. LiveKit's
+    /// pion does it without a word in the description, which is `rtc`'s `IceSpedMode::InBand`:
+    /// a peer whose first answer to a check has nothing of the handshake in it gets the
+    /// handshake the usual way.
+    pub sped: bool,
+    /// `EnableSctpSnap` (the same): the SCTP INIT goes in the description (`a=sctp-init`),
+    /// so that the association comes up without the SCTP handshake when the other side's
+    /// description has one too; else the handshake runs as usual.
+    pub sctp_snap: bool,
 }
 
 impl SettingEngine {
@@ -116,13 +126,13 @@ impl SettingEngine {
         self.ice_keepalive_interval = Some(keep_alive_interval);
     }
 
-    /// pion's `SetAnsweringDTLSRole`, which takes the client's role or the server's and
-    /// refuses anything else.
     /// pion's `SetDTLSRetransmissionInterval`.
     pub fn set_dtls_retransmission_interval(&mut self, interval: Duration) {
         self.dtls_retransmission_interval = Some(interval);
     }
 
+    /// pion's `SetAnsweringDTLSRole`, which takes the client's role or the server's and
+    /// refuses anything else.
     pub fn set_answering_dtls_role(&mut self, role: DtlsRole) -> Result<(), Error> {
         if role != DtlsRole::Client && role != DtlsRole::Server {
             return Err(Error::Other(
@@ -154,6 +164,12 @@ impl SettingEngine {
             .with_multicast_dns_mode(self.ice_multicast_dns_mode)
             .with_network_types(self.network_types.clone())
             .with_ignore_rid_pause_for_recv(self.ignore_rid_pause_for_recv);
+        if self.sped {
+            builder = builder.with_ice_sped(rtc_engine::IceSpedMode::InBand);
+        }
+        if self.sctp_snap {
+            builder = builder.with_sctp_snap(rtc_engine::SctpSnapMode::Enabled);
+        }
         if self.sctp_max_message_size > 0 {
             builder = builder.with_sctp_max_message_size(rtc_engine::SctpMaxMessageSize::Bounded(
                 self.sctp_max_message_size,

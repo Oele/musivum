@@ -11,14 +11,15 @@
 //   registers its interceptors and pion its buffer factory (the RTX info extractor, the RTT
 //   from XR responder with its empty callback, the pairings of `SimTracks`). The settings
 //   `rtc` does not have are comments at their places (the layer's settings.rs lists them):
-//   the DTLS curves, the HelloVerify skip, the DTLS handshake time limit, close by DTLS, SRTP replay protection, SCTP zero checksum, warp, detached
-//   channels and blocking writes (the writers wait on the buffered amount instead,
-//   `block_write`), firing `OnTrack` before the first packet. The address rewrite rules and
-//   IP filter for a client that cannot do prflx over relay are applied to a copy of the
-//   node's settings, whose addresses (`host_candidate_ips`) the connection advertises; when
-//   they cannot be worked out that is logged as the rules not being set. pion's GCC
-//   estimator (`UseSendSideBWEInterceptor`, off by default) is not carried over: with that
-//   switch the remote estimator is used, and a warning says so (new). The unhandle-simulcast
+//   the DTLS curves, the HelloVerify skip, the DTLS handshake time limit, close by DTLS,
+//   SRTP replay protection, SCTP zero checksum, detached channels and blocking writes (the
+//   writers wait on the buffered amount instead, `block_write`), firing `OnTrack` before
+//   the first packet. The address rewrite rules and IP filter for a client that cannot do
+//   prflx over relay are applied to a copy of the node's settings, whose addresses
+//   (`host_candidate_ips`) the connection advertises; when they cannot be worked out that
+//   is logged as the rules not being set. pion's GCC estimator
+//   (`UseSendSideBWEInterceptor`, off by default) is not carried over: with that switch the
+//   remote estimator is used, and a warning says so (new). The unhandle-simulcast
 //   interceptor has nothing to be installed in (sfu/interceptor/unhandlesimulcast.rs); the
 //   sink takes the pairings of `SimTracks`. Without a buffer factory in the configuration
 //   (`WebRTCConfig{}` of the tests) there is no sink, and the RTX and FEC pairs of a
@@ -547,7 +548,8 @@ fn new_peer_connection(
 
     if params.enable_warp {
         debugw!(params.logger, "enable warp");
-        // `se.EnableSped(true)`, `se.EnableSctpSnap(true)`: not in `rtc`
+        se.sped = true;
+        se.sctp_snap = true;
     }
 
     //
