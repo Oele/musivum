@@ -1,10 +1,10 @@
 // Ported from LiveKit, pkg/service/turnquota_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. BenchmarkTURNAllocationQuota_Allow is left out.
-// TestTURNQuotaRetransmissionHandledBeforeAdmission has its server on port 39566, its client
-// (the TURN tests' `TestClient`, which sends a request again after `rto` as pion's client
-// does) on 39567, and its relays on 39545..=39559, taking turns on that range
-// (`testutils::lock_fixed_turn_ports`), in place of ephemeral ports.
+// The client of TestTURNQuotaRetransmissionHandledBeforeAdmission is the TURN tests'
+// `TestClient`, which sends a request again after `rto` as pion's client does; its relays are
+// on 39545..=39559 in place of ephemeral ports, taking turns on that range
+// (`testutils::lock_fixed_turn_ports`).
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -263,7 +263,7 @@ impl PacketConn for DropFirstTurnAllocateResponse {
 async fn test_turn_quota_retransmission_handled_before_admission() {
     let _ports = crate::testutils::lock_fixed_turn_ports().await;
     let conn = Arc::new(DropFirstTurnAllocateResponse {
-        packet_conn: net::listen_packet("udp4", "127.0.0.1:39566").unwrap(),
+        packet_conn: net::listen_packet("udp4", "127.0.0.1:0").unwrap(),
         dropped: atomic::Bool::new(false),
     });
     let q = new_turn_allocation_quota(1);
@@ -299,13 +299,7 @@ async fn test_turn_quota_retransmission_handled_before_admission() {
         ..Default::default()
     })
     .unwrap();
-    let mut client = TestClient::udp_on(
-        "127.0.0.1:39567".parse().unwrap(),
-        conn.local_addr().socket_addr(),
-        "user",
-        "secret",
-    )
-    .await;
+    let mut client = TestClient::udp(conn.local_addr().socket_addr(), "user", "secret").await;
     client.rto = Some(std::time::Duration::from_millis(20));
     client.allocate().await.unwrap();
     assert!(conn.dropped.load());

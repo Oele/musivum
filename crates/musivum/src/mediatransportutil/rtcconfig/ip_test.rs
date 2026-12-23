@@ -577,7 +577,16 @@ fn test_get_external_ip_answers() {
             if *server == refusing.server() && matches!(**err, Error::Stun(_))),
         "{err:?}"
     );
-    let responder = StunResponder::reflecting();
+    // The first address ends the lookup, and the servers are asked at the same time, each from
+    // a thread of its own: the server with the address waits until the other has been asked.
+    let refused = refusing.requests.clone();
+    let responder = StunResponder::start(move |_, req, from| {
+        let until = Instant::now() + std::time::Duration::from_secs(3);
+        while refused.load(Ordering::SeqCst) < 2 && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        vec![binding_success(req.transaction_id, from)]
+    });
     assert_eq!(
         "127.0.0.1",
         get_external_ip(
@@ -588,8 +597,9 @@ fn test_get_external_ip_answers() {
         )
         .unwrap()
     );
-    assert_eq!(2, refusing.requests());
-    assert_eq!(1, responder.requests());
+    // (More than that only if an answer took longer than the 500 ms to the next request.)
+    assert!(refusing.requests() >= 2);
+    assert!(responder.requests() >= 1);
 }
 
 #[test]

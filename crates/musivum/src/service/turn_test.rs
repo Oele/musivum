@@ -3,8 +3,7 @@
 // Changes: translated from Go to Rust. A connection the listener closed reads as the end of
 // the stream (`Ok(0)`), which is Go's `io.EOF` error. TestNewTurnServer_InvalidPeerCIDRFailsStartup
 // has no bind addresses, as there: nothing is bound. TestNewTurnServerPermissionBudget has its
-// server on port 39563, its client on 39564 and its relays on 39545..=39559 (in place of an
-// ephemeral port and 41000..=41200), taking turns on that range
+// relays on 39545..=39559 (in place of 41000..=41200), taking turns on that range
 // (`testutils::lock_fixed_turn_ports`). New: three tests of the certificate read again when
 // its files change (`ReloadingCert`), at the end. `allocateTURNRelay` and
 // `TestNewTurnServer_RelayAddressFamily` are not ported: the test needs a server on the
@@ -22,6 +21,7 @@ use crate::mediatransportutil::rtcconfig::NodeIp;
 use crate::protocol::auth::SimpleKeyProvider;
 use crate::service::turnpermission::new_turn_permission_budget;
 use crate::service::turnquota::turnquota_test::udp_addr;
+use crate::service::turnrelay::turnrelay_test::listen_udp;
 use crate::webrtc::stun::message::{
     METHOD_CHANNEL_BIND, METHOD_CREATE_PERMISSION, METHOD_REFRESH, METHOD_SEND, Method,
 };
@@ -501,14 +501,17 @@ fn test_turn_permission_budget_lifecycle() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_new_turn_server_permission_budget() {
     let _ports = crate::testutils::lock_fixed_turn_ports().await;
-    let port_number = 39563;
+    let port = listen_udp();
+    let port_number = port.local_addr().port();
+    port.close().unwrap();
+    drop(port);
     let mut conf = Config::default();
     conf.rtc.rtc_config.node_ip = NodeIp {
         v4: "127.0.0.1".to_string(),
         ..Default::default()
     };
     conf.turn.enabled = true;
-    conf.turn.udp_port = port_number;
+    conf.turn.udp_port = port_number as i64;
     conf.turn.bind_addresses = vec!["127.0.0.1".to_string()];
     conf.turn.relay_port_range_start = 39545;
     conf.turn.relay_port_range_end = 39559;
@@ -522,14 +525,8 @@ async fn test_new_turn_server_permission_budget() {
     let p_id = livekit::ParticipantId::new("principal");
     let (username, expiry) = h.create_username(TURN_TEST_API_KEY, &p_id, 300);
     let password = h.create_password(TURN_TEST_API_KEY, &p_id, expiry).unwrap();
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port_number as u16);
-    let mut client = TestClient::udp_on(
-        "127.0.0.1:39564".parse().unwrap(),
-        addr,
-        &username,
-        &password,
-    )
-    .await;
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port_number);
+    let mut client = TestClient::udp(addr, &username, &password).await;
     client.allocate().await.unwrap();
     client
         .create_permission(&["127.0.0.1:5000".parse().unwrap()])

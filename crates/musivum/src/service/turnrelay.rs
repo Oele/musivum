@@ -288,4 +288,4 @@ pub(crate) fn get_turn_media_ports(rtc_conf: &RtcConfig) -> Vec<PortRange> {
 
 #[cfg(test)]
 #[path = "turnrelay_test.rs"]
-mod turnrelay_test;
+pub(crate) mod turnrelay_test;

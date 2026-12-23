@@ -8,7 +8,7 @@
 // relay itself (pion's client has `AllocateTCP`). The tests that make servers on the fixed
 // relay range take turns (`testutils::lock_fixed_turn_ports`), as do pion's tests of it.
 // TestNoBroadcastRelayAddressGenerator asks the port range generator itself (see
-// `turnrelay.rs`), its relay on that range and its peer on port 39565;
+// `turnrelay.rs`), its relay on that range;
 // TestNoBroadcastRelayAddressGenerator_FailsClosed, of the wrapper, is not here.
 
 use std::net::SocketAddr;
@@ -147,7 +147,7 @@ impl RelayAddressGenerator for FakeRelayAddressGenerator {
     }
 }
 
-fn listen_udp() -> Arc<UdpConn> {
+pub(crate) fn listen_udp() -> Arc<UdpConn> {
     net::listen_packet("udp4", "127.0.0.1:0").unwrap()
 }
 
@@ -306,7 +306,7 @@ async fn test_no_broadcast_relay_address_generator() {
     assert_eq!(Some(nix::errno::Errno::EACCES as i32), err.raw_os_error());
 
     // unicast is unchanged
-    let peer = net::listen_packet("udp4", "127.0.0.1:39565").unwrap();
+    let peer = listen_udp();
     conn.write_to(b"unicast", peer.local_addr()).await.unwrap();
     let (got, _) = read_from(&peer, Duration::from_secs(2)).await.unwrap();
     assert_eq!(b"unicast", &got[..]);

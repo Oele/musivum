@@ -11,7 +11,7 @@
 //   server may already run on the machine); the second client of "Filter on client address and
 //   peer IP" has an ephemeral port as well. TestRelayAddressGeneratorPortRange allocates in
 //   39545..=39559 (a range kept for the tests, held while it runs:
-//   `testutils::lock_fixed_turn_ports`), its one port is 39545, and "Range"
+//   `testutils::lock_fixed_turn_ports`), its one port is one that is free, and "Range"
 //   makes 5 relays where the original makes 25 in a range of a thousand ports.
 // - pion's `test.TimeOut` and `test.CheckRoutines` have no counterpart.
 // - Not ported: what tests RFC 6062's TCP relays (`AllocateListener` in TestServerConfig,
@@ -1259,19 +1259,23 @@ async fn test_relay_address_generator_port_range() {
 
     // One Port
     {
+        let free = net::listen_packet("udp4", "127.0.0.1:0").unwrap();
+        let port = free.local_addr().port();
+        drop(free);
+
         let (conn, addr) = relay_address_generator_port_range
             .allocate_packet_conn(AllocateListenerConfig {
                 network: "udp".to_string(),
-                requested_port: 39545,
+                requested_port: port.into(),
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(39545, addr.port(), "One Port");
+        assert_eq!(port, addr.port(), "One Port");
 
         let Addr::Udp(udp_addr) = conn.local_addr() else {
             panic!("One Port: a UDP address");
         };
-        assert_eq!(udp_addr.port(), 39545, "One Port");
+        assert_eq!(udp_addr.port(), port, "One Port");
 
         assert!(conn.close().is_ok());
 
