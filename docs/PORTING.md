@@ -280,9 +280,10 @@ no fix is taken ahead of a release at present.
 
 ## Open questions
 
-- Upstream discussions cover the [RTP padding size](https://github.com/webrtc-rs/rtc/issues/327)
-  and [transceiver codec handling](https://github.com/webrtc-rs/rtc/issues/328).
-  The local `rtc` crate also supplies the DTLS retransmission interval.
+- The four patched copies under `third_party/` stay until `rtc` does the same itself. The
+  [RTP padding size](https://github.com/webrtc-rs/rtc/issues/327) is on its branch for 0.22,
+  not released yet; [codec preferences](https://github.com/webrtc-rs/rtc/issues/328) came
+  with 0.21.5. What each copy still changes is in its `MUSIVUM.md`.
 - The remaining CPU difference under load, in small rooms (against v1.14.1 level with
   LiveKit in a room of 10 and 1% more in calls of four; at v1.13.11 it was 4 to 8%; with 50
   or 100 subscribers in a room Musivum uses less): most of it is in the write of each packet

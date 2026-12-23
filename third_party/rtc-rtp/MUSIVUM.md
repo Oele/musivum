@@ -17,5 +17,6 @@ The copy also gives the field (`padding_size`, 0) in a test of
 `src/packetizer/packetizer_test.rs` that 0.21.2 added, so that it builds.
 
 It is used through `[patch.crates-io]`. To move to a newer rtc-rtp: replace the sources with
-the new version's and apply `MUSIVUM.patch`. If the change is accepted upstream, this
-directory goes away; it was proposed there as webrtc-rs/rtc#327 (an issue, 2026-11-15).
+the new version's and apply `MUSIVUM.patch`. It was proposed upstream as webrtc-rs/rtc#327
+(an issue, 2026-11-15), and is on upstream's branch v0.22.x since 2026-11-30 (f4d576d6). With
+the first release that has it, this directory goes away.
