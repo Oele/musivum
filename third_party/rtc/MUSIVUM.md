@@ -125,6 +125,13 @@ What went with the move from 0.21.4 to 0.21.5, besides the codecs:
   (`crates/musivum/src/webrtc/peerconnection/sctp_handshake_test.rs`) passes on the published
   crate, and the copy no longer adapts the crate's own test of a channel dialed at once.
 
+Since 0.21.5 the crate also leaves a retired transceiver out of `get_transceivers` without
+renumbering the others. Musivum's connection layer went by the length of that list and so did
+not take a transceiver made after one was retired (`sync_transceivers` in
+`crates/musivum/src/webrtc/peerconnection/mod.rs`; `tests/call/republish.js` failed 3 of 3:
+nobody was subscribed to the camera published again in a recycled m-line).
+`test_a_section_rejected_and_taken_again_gets_a_transceiver` checks it.
+
 It is used through `[patch.crates-io]`. To move to a newer rtc: replace the sources with the
 new version's and apply `MUSIVUM.patch` (made with `diff -ruN a/src b/src` against the
 published crate). If the changes are accepted upstream, this directory goes away; the sender's

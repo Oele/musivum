@@ -205,7 +205,10 @@ hard-coded.
    (port 0) in the next offer, where pion keeps it, inactive, for good; LiveKit stops a
    transceiver itself when a cached one cannot take a returning subscription.
    `third_party/rtc` stops the transceiver of an inactive section again, and stops a
-   transceiver as pion does (`stop_as_pion`): its section stays, inactive.
+   transceiver as pion does (`stop_as_pion`): its section stays, inactive. 0.21.5 also leaves
+   a transceiver whose section a final answer rejected out of its list of transceivers,
+   without renumbering the others; the connection layer now goes by their indices
+   (`tests/call/republish.js` found it).
 12. **Since 0.21.5 a replaced track keeps the first track's `a=msid`.** As browsers do,
    `rtc` 0.21.5 (webrtc-rs/rtc#425) names a sender's first track in every later description;
    pion names the track the sender has. LiveKit gives senders their tracks with

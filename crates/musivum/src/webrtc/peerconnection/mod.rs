@@ -1209,9 +1209,15 @@ impl Inner {
     }
 
     /// Makes this layer's list of transceivers as long as `rtc`'s, which grows when a track
-    /// is added and when a remote description brings new media.
+    /// is added and when a remote description brings new media. `rtc` lists a transceiver by
+    /// its index, and leaves out one it retired (since 0.21.5: one whose section a final answer
+    /// rejected) without renumbering the others: the list goes to the last index it has.
     pub(crate) fn sync_transceivers(&self, core: &mut Core) {
-        let count = core.rtc.get_transceivers().count();
+        let count = core
+            .rtc
+            .get_transceivers()
+            .last()
+            .map_or(0, |index| index + 1);
         while core.transceivers.len() < count {
             let index = core.transceivers.len();
             core.transceivers

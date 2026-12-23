@@ -2384,6 +2384,63 @@ async fn test_transceiver_stop() {
     client.pc.close().unwrap();
 }
 
+/// New for Musivum. A section that the other side rejects (port 0) and then takes for a new
+/// track, with a mid of its own, gets a transceiver of its own on both sides. `rtc` leaves a
+/// transceiver whose section a final answer rejected out of its list since 0.21.5 (it is
+/// retired), without renumbering the others; this layer went by the length of that list, and
+/// so never took the new transceiver (LiveKit's Swift SDK stops the transceiver of a track it
+/// unpublishes, and libwebrtc puts the next new one into that m-line: `tests/call/republish.js`,
+/// where nobody was subscribed to the camera published again).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_a_section_rejected_and_taken_again_gets_a_transceiver() {
+    let server = Peer::server();
+    let client = Peer::client();
+    let sendonly = || {
+        Some(RtpTransceiverInit {
+            direction: RtpTransceiverDirection::Sendonly,
+        })
+    };
+    client
+        .pc
+        .add_transceiver_from_track(TestTrack::new("camera", RtpCodecType::Video), sendonly())
+        .unwrap();
+    negotiate(&client.pc, &server.pc);
+
+    // The client's next offer rejects the camera's section, as one of a stopped transceiver.
+    let offer = client.pc.create_offer(None).unwrap();
+    client.pc.set_local_description(offer.clone()).unwrap();
+    let mut rejecting = offer;
+    rejecting.sdp = rejecting.sdp.replacen("m=video 9 ", "m=video 0 ", 1);
+    server.pc.set_remote_description(rejecting).unwrap();
+    let answer = server.pc.create_answer().unwrap();
+    server.pc.set_local_description(answer).unwrap();
+    client
+        .pc
+        .set_remote_description(server.pc.local_description().unwrap())
+        .unwrap();
+
+    // A new camera, in a section of its own: each side has a transceiver for it.
+    let again = client
+        .pc
+        .add_transceiver_from_track(TestTrack::new("again", RtpCodecType::Video), sendonly())
+        .unwrap();
+    negotiate(&client.pc, &server.pc);
+    assert_eq!(again.mid(), "1");
+    let offer = server.pc.remote_description().unwrap().sdp;
+    let transceiver = server
+        .pc
+        .get_transceivers()
+        .into_iter()
+        .find(|t| t.mid() == "1");
+    assert!(transceiver.is_some(), "{offer}");
+    assert_eq!(
+        transceiver.unwrap().current_direction(),
+        RtpTransceiverDirection::Recvonly
+    );
+    client.pc.close().unwrap();
+    server.pc.close().unwrap();
+}
+
 /// The sink is told of the streams a connection sends, in order with everything else it is
 /// told, and that the connection has closed: once, after everything else.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
