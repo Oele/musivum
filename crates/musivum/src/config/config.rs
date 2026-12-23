@@ -1533,8 +1533,8 @@ impl Config {
     }
 }
 
-// SetLogger and InitLoggerFromConfig are not ported yet: `crate::protocol::logger` has no
-// `SetLogger` and no `InitFromConfig` for them to call.
+// SetLogger and InitLoggerFromConfig are not here: the log is set up from the configuration
+// by the server (`logger.rs` of musivum-server); a program that embeds Musivum has its own.
 
 // The permission bits of a file, Go's `Mode().Perm()`.
 #[cfg(unix)]

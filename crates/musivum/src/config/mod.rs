@@ -5,8 +5,8 @@
 //! Musivum leaves out are taken and not read ([`Config::ignored_sections`]).
 //!
 //! [`yaml`] is the reading of YAML into these structs, done the way the original's YAML
-//! library does it. [`logger`], [`webhook`] and [`metric`] have the configuration structs
-//! of packages that are not ported yet.
+//! library does it. [`logger`], [`webhook`] and [`metric`] have the configuration of
+//! other packages.
 
 #[allow(clippy::module_inception)]
 mod config;

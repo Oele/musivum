@@ -504,9 +504,9 @@ pub fn record_track_subscribe_failure(err: &str, is_user_error: bool) {
     }
 }
 
-// The original has tests of its own (`rooms_test.go`) for functions that are not here yet.
-// These are new. The statics are shared with every test of the crate that reports to them
-// while this one runs, so it looks at what only it changes, or expects "at least".
+// The tests here are new, but for those of the original (`rooms_test.go`), which say so. The
+// statics are shared with every test of the crate that reports to them while this one runs,
+// so it looks at what only it changes, or expects "at least".
 #[cfg(test)]
 mod tests {
     use super::super::HistogramSnapshot;

@@ -20,8 +20,8 @@
 //   constants, with the values of the test file's `init()` in a test build, which like
 //   `init()` holds for every test of the crate. The one test that changes the reconcile
 //   interval for itself makes its manager with `new_with_reconcile_interval`: tests run at
-//   the same time here. `subscriptionTimeout` is `iceFailedTimeoutTotal` of `transport.go`,
-//   which is not ported yet: its value is written out as `ICE_FAILED_TIMEOUT_TOTAL`.
+//   the same time here. `subscriptionTimeout` is `iceFailedTimeoutTotal` of `transport.go`
+//   (`ICE_FAILED_TIMEOUT_TOTAL` of transport_impl.rs).
 // - The reconciler is a task. The two queues are bounded tokio channels of which the worker
 //   holds the receiving halves, `closeCh` is a `CancellationToken`, and `doneCh` is a flag
 //   with a condition variable that the worker sets when it ends, also when it is dropped
@@ -83,6 +83,8 @@ use crate::limits;
 use crate::protocol::livekit;
 use crate::protocol::logger::Logger;
 use crate::protocol::utils;
+#[cfg(not(test))]
+use crate::rtc::ICE_FAILED_TIMEOUT_TOTAL;
 use crate::rtc::types::{
     ChangeNotifier, DataDownTrack, DataResolverResult, DataTrackResolver, LocalParticipant,
     MediaResolverResult, MediaTrack, MediaTrackResolver, ParticipantTelemetryListener,
@@ -108,11 +110,6 @@ const MAX_UNSUBSCRIBE_WAIT: Duration = SECOND;
 // what the test file's `init()` sets the first three to
 #[cfg(test)]
 use subscriptionmanager_test::{NOT_FOUND_TIMEOUT, RECONCILE_INTERVAL, SUBSCRIPTION_TIMEOUT};
-
-// `iceFailedTimeoutTotal` of transport.go, which is not ported yet: iceFailedTimeout (5 s)
-// + iceDisconnectedTimeout (10 s), the total time between connecting and failure
-#[cfg(not(test))]
-const ICE_FAILED_TIMEOUT_TOTAL: Duration = Duration::from_secs(15);
 
 const TRACK_ID_FOR_RECONCILE_SUBSCRIPTIONS: &str = "subscriptions_reconcile";
 

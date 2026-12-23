@@ -4,8 +4,8 @@
 // `json` tags are not here: nothing writes or reads it as JSON in Musivum). Its
 // lock, the observers of an update (`Update`, `AddUpdateObserver`), `ResolveComponentLevel`
 // and `MarshalYAML` are left out: they belong to the logger that is set up from this, which
-// `crate::protocol::logger` does not have yet. The struct is here, next to the
-// configuration that holds it, until then.
+// is the server's (`logger.rs` of musivum-server). The struct is here, next to the
+// configuration that holds it.
 
 use std::collections::HashMap;
 

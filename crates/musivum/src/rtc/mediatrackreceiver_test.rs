@@ -1,5 +1,5 @@
-// New for Musivum: upstream has no test of mediatrackreceiver.go (`mediatrack_test.go`
-// tests it through `MediaTrack`, which is not ported yet).
+// New for Musivum: upstream has no test of mediatrackreceiver.go but through `MediaTrack`
+// (`mediatrack_test.go`).
 //
 // The steps of these tests were also run against the Go original (see the top of
 // wrappedreceiver_test.rs, which also has the helpers used here), on one receiver from

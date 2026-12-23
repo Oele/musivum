@@ -2,8 +2,8 @@
 // pkg/metric/metric_timestamper.go, metrics_collector.go and metrics_reporter.go, at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust; only the configuration structs and their defaults.
-// The rest of pkg/metric is not ported yet; the structs are here, next to the configuration
-// that holds them, until then.
+// The rest of pkg/metric is left out (docs/port-map.md); the structs are here, next to the
+// configuration that holds them.
 
 use crate::go::time::{self, Duration};
 

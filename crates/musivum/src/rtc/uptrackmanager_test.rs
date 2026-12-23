@@ -5,13 +5,14 @@
 // manager's fields is behind its lock, which `has_permission_locked` is called with as well.
 // `capturedClientLogs`, a logger that counts the warnings and the bytes of their fields as
 // JSON, is the log capture of `testutils`: the warnings are the lines it captured, and the
-// bytes those of the lines.
+// bytes those of the lines. The last test is new for Musivum, and says so.
 
 use super::*;
 
 use crate::protocol::logger;
 use crate::protocol::utils;
 use crate::rtc::types::{FakeLocalParticipant, FakeMediaTrack};
+use crate::rtc::{MediaTrack, MediaTrackParams};
 
 fn default_uptrack_manager_params() -> UpTrackManagerParams {
     UpTrackManagerParams {
@@ -469,4 +470,36 @@ fn test_permission_update_diagnostics_are_bounded() {
     assert_eq!(16, capture.lines().count());
     // each warning carries its own entry, not the whole permission message
     assert!(capture.len() < 2 * 16 * 2000);
+}
+
+#[test]
+fn test_debug_info() {
+    // New for Musivum: a `MediaTrack` gives its own debug info, with its down tracks; of any
+    // other track there are the ID, the kind and the mute state.
+    let um = UpTrackManager::new(default_uptrack_manager_params());
+    let ti = livekit::TrackInfo {
+        sid: "video".to_string(),
+        r#type: livekit::TrackType::Video as i32,
+        muted: true,
+        ..Default::default()
+    };
+    {
+        let mut u = um.lock.write();
+        u.published_tracks.insert(
+            "video".into(),
+            MediaTrack::new(MediaTrackParams::default(), &ti),
+        );
+        u.published_tracks
+            .insert("audio".into(), fake_media_track("audio"));
+    }
+
+    assert_eq!(
+        serde_json::json!({
+            "PublishedTracks": {
+                "video": {"ID": "video", "Kind": "VIDEO", "PubMuted": true, "DownTracks": []},
+                "audio": {"ID": "audio", "Kind": "AUDIO", "PubMuted": false},
+            },
+        }),
+        serde_json::Value::Object(um.debug_info())
+    );
 }

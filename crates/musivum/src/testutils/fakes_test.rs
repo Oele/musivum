@@ -25,7 +25,7 @@ use crate::webrtc::{
 };
 
 // ------------------------------------------------
-// Stand-ins for what the traits below take and return and the port does not have yet
+// Stand-ins for what the traits below take and return, from before the port had them
 
 /// `sfu.Bitrates`.
 pub type Bitrates = [[i64; 4]; 3];
@@ -60,7 +60,7 @@ fn assert_send_sync<T: Send + Sync>() {}
 // `TrackSender`).
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust, for this test only: the traits of the port are written
-// with the modules that implement them. Types that are not ported yet are the stand-ins
+// with the modules that implement them. The types they use are the stand-ins
 // above, `DebugInfo` gives a map of strings, a receiver that Go may return as nil is an
 // `Option`, and Go's `(int, error)` is a `Result`.
 
@@ -161,8 +161,8 @@ use interfaces::{FakeTrackReceiver, FakeTrackSender, TrackReceiver, TrackSender}
 
 // Ported from LiveKit, pkg/sfu/downtrack_downstream_integration_test.go at v1.14.1: the
 // helper `newFakeTrackReceiver` and the lines of the tests that configure and question the
-// fake receiver. The down track they are about is not ported yet, so what stands between the
-// lines here is the least that makes the fake do something.
+// fake receiver. This is a test of the fakes, without the down track they are about: what
+// stands between the lines here is the least that makes the fake do something.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The original's line is above each line here.
 

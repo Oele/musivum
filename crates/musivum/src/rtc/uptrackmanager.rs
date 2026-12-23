@@ -12,10 +12,8 @@
 // `Arc`, which `subscription_permission` hands out; the permissions per subscriber are
 // copies of its entries where upstream keeps pointers into it, and the map that is nil
 // upstream when everybody is allowed is `None`, as is the list of
-// `get_allowed_subscribers`. `debug_info` gives the JSON object of `sfu::DebugInfo`; its
-// branch for a `*MediaTrack`, which asks the track for its own debug info, is not here
-// yet: `mediatrack.go` is not ported, so every track is described by its ID, kind and mute
-// state. `ErrSubscriptionPermissionNeedsId` is `Error::SubscriptionPermissionNeedsId` in
+// `get_allowed_subscribers`. `debug_info` gives the JSON object of `sfu::DebugInfo`.
+// `ErrSubscriptionPermissionNeedsId` is `Error::SubscriptionPermissionNeedsId` in
 // `errors.rs`.
 // Who holds whom: the manager holds its published tracks. The callback it gives a track
 // (`add_on_close`) holds the manager and the track weakly, since the track keeps the
@@ -32,6 +30,7 @@ use crate::protocol::livekit;
 use crate::protocol::logger::Logger;
 use crate::protocol::utils::{TimedVersion, TimedVersionGenerator};
 use crate::rtc::Error;
+use crate::rtc::participant::downcast_media_track;
 use crate::rtc::types;
 use crate::sfu;
 use crate::{debugw, errorw, warnw};
@@ -464,16 +463,16 @@ impl UpTrackManager {
         {
             let u = self.lock.read();
             for (track_id, track) in &u.published_tracks {
-                // Not here yet: `if mt, ok := track.(*MediaTrack); ok`, which puts
-                // `mt.DebugInfo()` here. `mediatrack.go` is not ported.
-                published_track_info.insert(
-                    track_id.to_string(),
+                let track_info = if let Some(mt) = downcast_media_track(track.clone()) {
+                    serde_json::Value::Object(mt.debug_info())
+                } else {
                     serde_json::json!({
                         "ID": track.id().as_str(),
                         "Kind": track.kind().as_str_name(),
                         "PubMuted": track.is_muted(),
-                    }),
-                );
+                    })
+                };
+                published_track_info.insert(track_id.to_string(), track_info);
             }
         }
 

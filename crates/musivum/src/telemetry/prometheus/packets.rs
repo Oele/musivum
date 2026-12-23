@@ -593,10 +593,10 @@ pub fn sub_connection(direction: Direction) {
         .sub(1.0);
 }
 
-// The original has tests of its own (`packets_test.go`) for functions that are not here yet;
-// of them, `TestFECMetricsCountNodeTraffic` is here, the others are new. The statics are
-// shared with every test of the crate that reports to them while this one runs, so it looks at
-// what only it changes.
+// The three tests of the original (`packets_test.go`) are here, `TestKeyFrameMetrics` as
+// `a_key_frame_counts_under_its_direction`; the others are new. The statics are shared with
+// every test of the crate that reports to them while this one runs, so it looks at what only
+// it changes.
 #[cfg(test)]
 mod tests {
     use super::super::HistogramSnapshot;

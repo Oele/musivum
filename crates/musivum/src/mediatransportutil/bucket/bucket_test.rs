@@ -10,8 +10,7 @@
 
 use super::*;
 
-// The original builds its packets with pion's `rtp.Packet`, which the port does not have yet
-// (`crate::webrtc::rtp`). This stands in for what the tests use of it: a packet that has a
+// The original builds its packets with pion's `rtp.Packet`. This stands in for what the tests use of it: a packet that has a
 // sequence number and a payload, written and read as pion writes and reads a header without
 // extensions and CSRCs. With the zero values everywhere else, as in the original, that is
 // twelve bytes that are zero but for the sequence number, and then the payload.
