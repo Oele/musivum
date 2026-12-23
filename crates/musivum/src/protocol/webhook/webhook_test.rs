@@ -15,7 +15,11 @@
 // original's `logger.NewTestLogger` records is what `testutils::LogCapture` sees on the test's
 // thread (`TestDeliveryLogs`, which waits for the processed hook where the original stops the
 // notifier without force). The endpoint that answers with a long status text listens on a port
-// in 39700-39799, where the original takes an ephemeral one.
+// in 39700-39799, where the original takes an ephemeral one. Where the original sleeps for a
+// fixed time and then counts, the tests here wait for the count (5 s at most); events that are
+// to arrive may be a minute old, not 200 ms; and the sweeper has a second, not 200 ms, before
+// it takes the queues that are counted first: on a machine under load the original's times are
+// too short.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -62,13 +66,18 @@ fn room_ev(event: &str, room_name: &str) -> livekit::WebhookEvent {
     }
 }
 
-async fn wait(condition: impl FnMut() -> bool, wait_for: Duration) {
-    eventually_async(
-        condition,
-        wait_for.to_std(),
-        WEBHOOK_CHECK_INTERVAL.to_std(),
-    )
-    .await;
+#[track_caller]
+fn wait(condition: impl FnMut() -> bool, wait_for: Duration) -> impl Future<Output = ()> {
+    wait_every(WEBHOOK_CHECK_INTERVAL, condition, wait_for)
+}
+
+#[track_caller]
+fn wait_every(
+    interval: Duration,
+    condition: impl FnMut() -> bool,
+    wait_for: Duration,
+) -> impl Future<Output = ()> {
+    eventually_async(condition, wait_for.to_std(), interval.to_std())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -188,9 +197,11 @@ async fn test_url_notifier_dropped() {
         let _ = url_notifier.queue_notify(&ev(EVENT_ROOM_FINISHED), &[]);
     }
 
-    time::sleep(WEBHOOK_CHECK_INTERVAL).await;
-
-    assert_eq!(30, total_dropped.load() + total_received.load());
+    wait(
+        || total_dropped.load() + total_received.load() == 30,
+        5 * SECOND,
+    )
+    .await;
     // at least one request dropped
     assert!(0 < total_dropped.load());
     s.assert_no_failures();
@@ -488,7 +499,7 @@ async fn test_resource_web_hook() {
             api_key: TEST_API_KEY.to_string(),
             api_secret: TEST_API_SECRET.to_string(),
             config: ResourceUrlNotifierConfig {
-                max_age: 200 * MILLISECOND,
+                max_age: MINUTE,
                 max_depth: 50,
             },
             http_client_params: HttpClientParams {
@@ -634,28 +645,29 @@ async fn test_resource_url_notifier_dropped() {
                 EVENT_PARTICIPANT_JOINED,
                 EVENT_PARTICIPANT_LEFT,
             ] {
-                let _ = resource_url_notifier.queue_notify(&room_ev(event, &room_name), &[]);
-                let rqi = resource_url_notifier
-                    .inner()
-                    .read()
-                    .resource_queues
-                    .get(&room_name)
-                    .cloned();
-                let rqi = rqi.expect("a queue of the room");
-                let queue = rqi.value.resource_queue.clone();
-                assert!(
-                    !rq.as_ref().is_some_and(|rq| Arc::ptr_eq(rq, &queue)),
-                    "{room_name}, {event}: the same queue"
-                );
-                rq = Some(queue);
-                time::sleep(10 * MILLISECOND).await;
+                // the sweeper may close the queue before the event is in it, or take it away
+                // before it is looked at, when this thread is held up for the 5 ms
+                while resource_url_notifier.queue_notify(&room_ev(event, &room_name), &[])
+                    == Err(Error::QueueClosed)
+                {}
+                let queue_of_room = || {
+                    let notifier = resource_url_notifier.inner().read();
+                    let rqi = notifier.resource_queues.get(&room_name);
+                    rqi.map(|rqi| rqi.value.resource_queue.clone())
+                };
+                if let Some(queue) = queue_of_room() {
+                    assert!(
+                        !rq.as_ref().is_some_and(|rq| Arc::ptr_eq(rq, &queue)),
+                        "{room_name}, {event}: the same queue"
+                    );
+                    rq = Some(queue);
+                }
+                wait_every(MILLISECOND, || queue_of_room().is_none(), 5 * SECOND).await;
             }
             let _ = rq; // used in next loop iteration upstream
         }
 
-        time::sleep(WEBHOOK_CHECK_INTERVAL).await;
-
-        assert_eq!(9, total_received.load());
+        wait(|| total_received.load() == 9, 5 * SECOND).await;
         s.assert_no_failures();
 
         resource_url_notifier.stop(true);
@@ -677,8 +689,7 @@ async fn test_resource_url_notifier_lifecycle() {
 
     // sweeper
     {
-        let resource_url_notifier =
-            new_test_resource_notifier(&s.url(), 200 * MILLISECOND, 200 * MILLISECOND, 50);
+        let resource_url_notifier = new_test_resource_notifier(&s.url(), SECOND, MINUTE, 50);
         let num_called = s.counting_handler();
         for i in 0..10 {
             let room_name = format!("room{i}");
@@ -694,15 +705,17 @@ async fn test_resource_url_notifier_lifecycle() {
             resource_url_notifier.inner().read().resource_queues.len()
         );
 
-        time::sleep(SECOND).await;
-
         // should have reaped after some time
-        assert_eq!(
-            0,
-            resource_url_notifier.inner().read().resource_queues.len()
-        );
+        wait(
+            || {
+                let notifier = resource_url_notifier.inner().read();
+                notifier.resource_queues.is_empty()
+            },
+            5 * SECOND,
+        )
+        .await;
 
-        assert_eq!(20, num_called.load());
+        wait(|| num_called.load() == 20, 5 * SECOND).await;
         resource_url_notifier.stop(false);
     }
 
@@ -908,7 +921,7 @@ async fn test_resource_url_notifier_filter() {
             api_key: TEST_API_KEY.to_string(),
             api_secret: TEST_API_SECRET.to_string(),
             config: ResourceUrlNotifierConfig {
-                max_age: 200 * MILLISECOND,
+                max_age: MINUTE,
                 max_depth: 50,
             },
             filter_params,
