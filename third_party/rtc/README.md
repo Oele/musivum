@@ -1,5 +1,5 @@
-This is the upstream README for `rtc` 0.21.4. The examples and workspace commands below
-use the [upstream checkout](https://github.com/webrtc-rs/rtc/tree/1414099b968376e7547b5cf56240e6c06df054df).
+This is the upstream README for `rtc` 0.21.5. The examples and workspace commands below
+use the [upstream checkout](https://github.com/webrtc-rs/rtc/tree/02962d805c232a65ea472dc2007af8bc595dd865).
 See [MUSIVUM.md](MUSIVUM.md) for the changes in the copy used by Musivum.
 
 <h1 align="center">
@@ -334,6 +334,7 @@ over SRTP and is subject to none of SCTP's flow control.
 - ✅ **Statistics** - `getStats` per the W3C WebRTC Statistics API
 - ✅ **Interceptors** - Composable RTP/RTCP pipeline (NACK, TWCC, reports, bandwidth estimation)
 - ✅ **Pluggable crypto** - `ring` or `aws-lc-rs` built in, or bring your own provider
+- ✅ **TURN over TLS** - `turns:` configuration and a Sans-I/O TLS session for an I/O layer, behind the `turn-tls` feature (off by default)
 
 ## What's New in 0.21
 
@@ -364,8 +365,8 @@ from 1.015 µs to 262 ns). Every per-packet benchmark is at parity with or faste
 path does not recover media from ULPFEC packets. **This changes the default offer's SDP**: payload type 116 is gone.
 Register it explicitly with `MIME_TYPE_ULP_FEC` if you need it.
 
-See the [upstream changelog](https://github.com/webrtc-rs/rtc/blob/1414099b968376e7547b5cf56240e6c06df054df/CHANGELOG.md)
-and [crypto provider migration examples](https://github.com/webrtc-rs/rtc/blob/1414099b968376e7547b5cf56240e6c06df054df/docs/crypto-provider-migration.md).
+See the [upstream changelog](https://github.com/webrtc-rs/rtc/blob/02962d805c232a65ea472dc2007af8bc595dd865/CHANGELOG.md)
+and [crypto provider migration examples](https://github.com/webrtc-rs/rtc/blob/02962d805c232a65ea472dc2007af8bc595dd865/docs/crypto-provider-migration.md).
 
 ## Examples
 
@@ -585,6 +586,8 @@ This implementation follows these specifications:
 - [WebRTC for the Curious](https://webrtcforthecurious.com/) - Comprehensive WebRTC guide
 
 ## Building and Testing
+
+See the [native tests](https://github.com/webrtc-rs/rtc/blob/02962d805c232a65ea472dc2007af8bc595dd865/tests/README.md) and [headless Chrome interoperability tests](https://github.com/webrtc-rs/rtc/blob/02962d805c232a65ea472dc2007af8bc595dd865/tests-chrome/README.md) for setup and individual test commands.
 
 ```bash
 # Build the library

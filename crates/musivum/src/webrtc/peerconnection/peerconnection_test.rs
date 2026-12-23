@@ -2311,12 +2311,18 @@ async fn test_transceiver_stop() {
         .unwrap();
     eventually_async(|| client.sink.rtp_of(video_ssrc).len() == 2, WAIT, TICK).await;
 
-    // The next negotiation tells the other side: the media section is still there, inactive.
+    // The next negotiation tells the other side: the media section is still there, inactive,
+    // as pion offers it (not rejected), and the answer keeps it so too.
     negotiate(&server.pc, &client.pc);
     let offer = server.pc.current_local_description().unwrap().sdp;
     let audio_section = offer.split("m=").find(|m| m.starts_with("audio")).unwrap();
+    assert!(audio_section.starts_with("audio 9 "), "{offer}");
     assert!(audio_section.contains("a=inactive"), "{offer}");
     assert!(audio_section.contains("a=mid:1"), "{offer}");
+    let answer = client.pc.current_local_description().unwrap().sdp;
+    let audio_section = answer.split("m=").find(|m| m.starts_with("audio")).unwrap();
+    assert!(audio_section.starts_with("audio 9 "), "{answer}");
+    assert!(audio_section.contains("a=inactive"), "{answer}");
     assert_eq!(
         client.pc.get_transceivers()[1].current_direction(),
         RtpTransceiverDirection::Inactive
@@ -2904,7 +2910,6 @@ fn configure_sender_audio(transceiver: &RtpTransceiver, offer_payload_type: Opti
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_codec_preferences_outlive_an_answer() {
     let fmtp = "minptime=10;useinbandfec=1";
-    let stereo = "minptime=10;useinbandfec=1;sprop-stereo=1";
     let server = opus_connection(&opus(
         OPUS,
         fmtp,
@@ -2955,6 +2960,9 @@ async fn test_codec_preferences_outlive_an_answer() {
 
     let reoffer = server.create_offer(None).unwrap();
     assert_eq!(audio_codec_lines(&reoffer.sdp), offered, "{}", reoffer.sdp);
+    // The sender's parameters are what was negotiated: the answer's fmtp line. pion gives the
+    // preference there (`sprop-stereo=1` too), `rtc` since 0.21.5 (webrtc-rs/rtc#430) the
+    // answer's codec. A downtrack reads the fmtp line only for RED, so it is left as it is.
     assert_eq!(
         transceiver
             .sender()
@@ -2962,7 +2970,7 @@ async fn test_codec_preferences_outlive_an_answer() {
             .get_parameters()
             .rtp_parameters
             .codecs,
-        vec![opus(OPUS, stereo, vec![feedback("transport-cc", "")])]
+        vec![opus(OPUS, fmtp, vec![feedback("transport-cc", "")])]
     );
     server.close().unwrap();
     client.close().unwrap();

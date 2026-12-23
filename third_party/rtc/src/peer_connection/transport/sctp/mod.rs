@@ -32,6 +32,10 @@ pub(crate) struct SctpTransport {
     pub(crate) sctp_transport_config: Option<::sctp::TransportConfig>,
     pub(crate) sctp_associations: HashMap<AssociationHandle, Association>,
 
+    // Whether SCTP has removed an association that closed. A closed association is removed as
+    // soon as it drains, so with none left this tells W3C "closed" apart from "connecting".
+    pub(crate) association_removed: bool,
+
     // SCTPTransportState doesn't have an enum to distinguish between New/Connecting
     // so we need a dedicated field
     pub(crate) is_started: bool,
@@ -64,6 +68,8 @@ pub(crate) struct SctpTransport {
 
     // Time-based loss detection with the undo of a needless cut (RFC 8985), off by default.
     pub(crate) rack_tlp: bool,
+    // Bounds of the retransmission timeout. None uses the sctp crate default (RFC 9260).
+    pub(crate) rto: Option<::sctp::RtoConfig>,
 
     pub(crate) internal_buffer: Vec<u8>,
 }
@@ -82,6 +88,7 @@ impl SctpTransport {
             sctp_endpoint: None,
             sctp_transport_config: None,
             sctp_associations: HashMap::new(),
+            association_removed: false,
 
             is_started: false,
             max_message_size,
@@ -93,6 +100,7 @@ impl SctpTransport {
             max_inbound_streams: None,
 
             rack_tlp: false,
+            rto: None,
             internal_buffer: vec![],
         }
     }
@@ -128,6 +136,12 @@ impl SctpTransport {
         self
     }
 
+    /// Sets the retransmission timeout bounds of the association `start()` builds.
+    pub(crate) fn with_rto(mut self, rto: Option<::sctp::RtoConfig>) -> Self {
+        self.rto = rto;
+        self
+    }
+
     pub(crate) fn calc_message_size(remote_max_message_size: u32, can_send_size: u32) -> u32 {
         if remote_max_message_size == 0 && can_send_size == 0 {
             u32::MAX
@@ -148,13 +162,27 @@ impl SctpTransport {
         self.sctp_associations.values().next()
     }
 
+    /// Whether `handle` names an association that is established and not closed, so a stream
+    /// opened on it now reaches the peer.
+    ///
+    /// The data channel handler's cached handle can name an association SCTP has since closed
+    /// or removed while DTLS stayed up (an ABORT, or retransmissions running out), and the slab
+    /// of associations reuses a removed handle for the next one, which may still be coming up.
+    pub(crate) fn is_association_connected(&self, handle: usize) -> bool {
+        self.sctp_associations
+            .get(&AssociationHandle(handle))
+            .is_some_and(|association| !association.is_handshaking() && !association.is_closed())
+    }
+
     /// W3C `SctpTransport.state`.
     ///
     /// Derived from the association rather than tracked separately: the previous `state` field was
     /// assigned once at construction and never updated or read, so any getter over it would have
-    /// reported `Connecting` for the lifetime of the connection.
+    /// reported `Connecting` for the lifetime of the connection. An association that closed is
+    /// removed once it drains, and the transport stays "closed" after it.
     pub(crate) fn state(&self) -> RTCSctpTransportState {
         match self.association() {
+            None if self.association_removed => RTCSctpTransportState::Closed,
             None => RTCSctpTransportState::Connecting,
             Some(association) if association.is_closed() => RTCSctpTransportState::Closed,
             Some(association) if association.is_handshaking() => RTCSctpTransportState::Connecting,
@@ -275,13 +303,17 @@ impl SctpTransport {
         } else {
             ::sctp::StreamScheduler::FirstComeFirstServed
         };
-        let sctp_transport_config = self
+        let mut sctp_transport_config = self
             .unnegotiated_transport_config()
             .with_max_message_size(max_message_size)
             .with_sctp_port(local_port)
             .with_remote_sctp_port(remote_port)
             .with_stream_scheduler(scheduler)
+            .with_data_channel_buffer_accounting(true)
             .with_rack_tlp(self.rack_tlp);
+        if let Some(rto) = self.rto {
+            sctp_transport_config = sctp_transport_config.with_rto(rto);
+        }
 
         let server_config = match self.snap.on_transport_start(sctp_transport_config) {
             // Neither DTLS role waits for an INIT or sends one: each side creates its
@@ -672,6 +704,49 @@ mod tests {
             .sctp_transport_config
             .expect("client transport config")
             .rack_tlp()
+    }
+
+    fn rto_after_start(transport: SctpTransport) -> ::sctp::RtoConfig {
+        let mut transport = transport;
+        transport
+            .start(
+                RTCDtlsRole::Client,
+                SCTPTransportCapabilities {
+                    max_message_size: 0,
+                },
+                5000,
+                5000,
+            )
+            .expect("start");
+        transport
+            .sctp_transport_config
+            .expect("client transport config")
+            .rto()
+    }
+
+    /// rtc#402: `start()` builds the association with the configured RTO bounds, and with the
+    /// RFC 9260 defaults when none are set.
+    #[test]
+    fn start_applies_the_rto_bounds() {
+        let new = || {
+            SctpTransport::new(
+                SctpMaxMessageSize::default(),
+                None,
+                None,
+                test_transport_id(TransportKind::Sctp),
+                test_transport_id(TransportKind::Dtls),
+            )
+        };
+        let rto = ::sctp::RtoConfig::new(
+            std::time::Duration::from_millis(500),
+            std::time::Duration::from_millis(400),
+            std::time::Duration::from_secs(3),
+        );
+        assert_eq!(rto, rto_after_start(new().with_rto(Some(rto))));
+        assert_eq!(
+            ::sctp::RtoConfig::default(),
+            rto_after_start(new().with_rto(None))
+        );
     }
 
     #[test]

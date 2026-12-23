@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "rtc"
-version = "0.21.4"
+version = "0.21.5"
 authors = ["Rain Liu <yliu@webrtc.rs>"]
 build = false
 autolib = false
@@ -56,6 +56,11 @@ crypto-ring = [
     "turn/crypto-ring",
 ]
 default = ["crypto-ring"]
+turn-tls = ["turn/tls"]
+turn-tls-test-support = [
+    "turn-tls",
+    "turn/tls-test-support",
+]
 
 [lib]
 name = "rtc"
@@ -267,8 +272,24 @@ name = "answer_to_renumbering_peer_is_well_formed"
 path = "tests/answer_to_renumbering_peer_is_well_formed.rs"
 
 [[test]]
+name = "chrome_examples"
+path = "tests-chrome/examples/main.rs"
+
+[[test]]
+name = "chrome_integration"
+path = "tests-chrome/main.rs"
+
+[[test]]
 name = "codec_negotiation"
 path = "tests/codec_negotiation.rs"
+
+[[test]]
+name = "codec_preferences"
+path = "tests/codec_preferences.rs"
+
+[[test]]
+name = "codec_preferences_rtc2rtc"
+path = "tests/codec_preferences_rtc2rtc.rs"
 
 [[test]]
 name = "congestion_control_boundary"
@@ -293,6 +314,14 @@ path = "tests/data_channel_backpressure_rtc2rtc.rs"
 [[test]]
 name = "data_channel_close_after_send_rtc2rtc"
 path = "tests/data_channel_close_after_send_rtc2rtc.rs"
+
+[[test]]
+name = "data_channel_close_before_open_rtc2rtc"
+path = "tests/data_channel_close_before_open_rtc2rtc.rs"
+
+[[test]]
+name = "data_channel_created_on_connected_rtc2rtc"
+path = "tests/data_channel_created_on_connected_rtc2rtc.rs"
 
 [[test]]
 name = "data_channel_init_defaults"
@@ -321,22 +350,6 @@ path = "tests/data_channel_send_max_message_size.rs"
 [[test]]
 name = "data_channel_stream_id_parity"
 path = "tests/data_channel_stream_id_parity.rs"
-
-[[test]]
-name = "data_channels_close_by_rtc_interop"
-path = "tests/data_channels_close_by_rtc_interop.rs"
-
-[[test]]
-name = "data_channels_close_by_webrtc_interop"
-path = "tests/data_channels_close_by_webrtc_interop.rs"
-
-[[test]]
-name = "data_channels_create_interop"
-path = "tests/data_channels_create_interop.rs"
-
-[[test]]
-name = "data_channels_interop"
-path = "tests/data_channels_interop.rs"
 
 [[test]]
 name = "data_channels_negotiated_first_message_rtc2rtc"
@@ -387,12 +400,12 @@ name = "ice_lite_answerer"
 path = "tests/ice_lite_answerer.rs"
 
 [[test]]
-name = "ice_restart_by_rtc_interop"
-path = "tests/ice_restart_by_rtc_interop.rs"
+name = "ice_nat_1to1_rtc2rtc"
+path = "tests/ice_nat_1to1_rtc2rtc.rs"
 
 [[test]]
-name = "ice_restart_by_webrtc_interop"
-path = "tests/ice_restart_by_webrtc_interop.rs"
+name = "ice_restart_credentials"
+path = "tests/ice_restart_credentials.rs"
 
 [[test]]
 name = "ice_source_filter"
@@ -407,20 +420,20 @@ name = "ice_tcp_active_passive"
 path = "tests/ice_tcp_active_passive.rs"
 
 [[test]]
-name = "interceptor_rtcp_reports_interop"
-path = "tests/interceptor_rtcp_reports_interop.rs"
-
-[[test]]
-name = "mdns_query_and_gather_interop"
-path = "tests/mdns_query_and_gather_interop.rs"
-
-[[test]]
 name = "media_only_negotiation_no_sctp"
 path = "tests/media_only_negotiation_no_sctp.rs"
 
 [[test]]
-name = "media_rejection_interop"
-path = "tests/media_rejection_interop.rs"
+name = "media_rejection"
+path = "tests/media_rejection.rs"
+
+[[test]]
+name = "msid_without_appdata"
+path = "tests/msid_without_appdata.rs"
+
+[[test]]
+name = "msid_without_appdata_rtc2rtc"
+path = "tests/msid_without_appdata_rtc2rtc.rs"
 
 [[test]]
 name = "negotiation_needed_send_without_sender"
@@ -447,24 +460,16 @@ name = "perfect_negotiation_rollback"
 path = "tests/perfect_negotiation_rollback.rs"
 
 [[test]]
-name = "play_from_disk_rtc_set_remote_before_add_track_interop"
-path = "tests/play_from_disk_rtc_set_remote_before_add_track_interop.rs"
-
-[[test]]
-name = "play_from_disk_vpx_interop"
-path = "tests/play_from_disk_vpx_interop.rs"
-
-[[test]]
-name = "reflect_rtc_to_webrtc_interop"
-path = "tests/reflect_rtc_to_webrtc_interop.rs"
-
-[[test]]
-name = "reflect_webrtc_to_rtc_interop"
-path = "tests/reflect_webrtc_to_rtc_interop.rs"
-
-[[test]]
 name = "remote_input_out_of_range"
 path = "tests/remote_input_out_of_range.rs"
+
+[[test]]
+name = "remote_offer_rtc2rtc"
+path = "tests/remote_offer_rtc2rtc.rs"
+
+[[test]]
+name = "remote_track_lifecycle_rtc2rtc"
+path = "tests/remote_track_lifecycle_rtc2rtc.rs"
 
 [[test]]
 name = "renegotiation_duplicate_mid"
@@ -475,12 +480,8 @@ name = "repair_codec_negotiation"
 path = "tests/repair_codec_negotiation.rs"
 
 [[test]]
-name = "rtcp_processing_interop"
-path = "tests/rtcp_processing_interop.rs"
-
-[[test]]
-name = "save_to_disk_vpx_interop"
-path = "tests/save_to_disk_vpx_interop.rs"
+name = "replace_track_rtc2rtc"
+path = "tests/replace_track_rtc2rtc.rs"
 
 [[test]]
 name = "sctp_receive_buffer_deadlock"
@@ -503,24 +504,24 @@ name = "simulcast_rtc_to_rtc_interop"
 path = "tests/simulcast_rtc_to_rtc_interop.rs"
 
 [[test]]
-name = "simulcast_rtc_to_webrtc_interop"
-path = "tests/simulcast_rtc_to_webrtc_interop.rs"
-
-[[test]]
-name = "simulcast_webrtc_to_rtc_interop"
-path = "tests/simulcast_webrtc_to_rtc_interop.rs"
-
-[[test]]
 name = "smpte336m_negotiation"
 path = "tests/smpte336m_negotiation.rs"
+
+[[test]]
+name = "statistics_candidate_ids_rtc2rtc"
+path = "tests/statistics_candidate_ids_rtc2rtc.rs"
+
+[[test]]
+name = "statistics_candidate_pairs_rtc2rtc"
+path = "tests/statistics_candidate_pairs_rtc2rtc.rs"
 
 [[test]]
 name = "statistics_rtc_to_rtc"
 path = "tests/statistics_rtc_to_rtc.rs"
 
 [[test]]
-name = "trickle_ice_interop"
-path = "tests/trickle_ice_interop.rs"
+name = "stopped_transceiver"
+path = "tests/stopped_transceiver.rs"
 
 [dependencies.base64]
 version = "0.22.1"
@@ -529,16 +530,16 @@ version = "0.22.1"
 version = "1.12.0"
 
 [dependencies.crypto]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-crypto"
 
 [dependencies.datachannel]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-datachannel"
 
 [dependencies.dtls]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-dtls"
 
@@ -546,27 +547,27 @@ package = "rtc-dtls"
 version = "0.4.3"
 
 [dependencies.ice]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-ice"
 
 [dependencies.interceptor]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-interceptor"
 
 [dependencies.log]
 version = "0.4.33"
 
 [dependencies.mdns]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-mdns"
 
 [dependencies.media]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-media"
 
 [dependencies.pem]
-version = "3.0.3"
+version = "4.0.1"
 
 [dependencies.rand]
 version = "0.10.1"
@@ -577,11 +578,11 @@ features = ["pem"]
 default-features = false
 
 [dependencies.rtcp]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-rtcp"
 
 [dependencies.rtp]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-rtp"
 
 [dependencies.rustc-hash]
@@ -596,11 +597,11 @@ default-features = false
 version = "1"
 
 [dependencies.sctp]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-sctp"
 
 [dependencies.sdp]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-sdp"
 
 [dependencies.serde]
@@ -608,7 +609,7 @@ version = "1.0.228"
 features = ["derive"]
 
 [dependencies.shared]
-version = "0.21.4"
+version = "0.21.5"
 features = [
     "marshal",
     "replay",
@@ -617,17 +618,17 @@ default-features = false
 package = "rtc-shared"
 
 [dependencies.srtp]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-srtp"
 
 [dependencies.stun]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-stun"
 
 [dependencies.turn]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-turn"
 
@@ -638,7 +639,7 @@ version = "2.8"
 version = "2.5.0"
 
 [dependencies.x509-parser]
-version = "0.16.0"
+version = "0.18.1"
 
 [dev-dependencies.anyhow]
 version = "1.0.80"
@@ -664,7 +665,7 @@ version = "0.14.28"
 features = ["full"]
 
 [dev-dependencies.ice]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-ice"
 
@@ -678,12 +679,12 @@ version = "1"
 version = "1.0.114"
 
 [dev-dependencies.shared]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-shared"
 
 [dev-dependencies.signal]
-version = "0.21.4"
+version = "0.21.5"
 package = "rtc-signal"
 
 [dev-dependencies.tokio]
@@ -696,9 +697,6 @@ version = "0.28.0"
 [dev-dependencies.tokio-util]
 version = "0.7.17"
 features = ["codec"]
-
-[dev-dependencies.webrtc]
-version = "0.14.0"
 
 [profile.dev]
 opt-level = 0

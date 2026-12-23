@@ -41,9 +41,9 @@ hands over RTP and RTCP as they are and leaves retransmission, feedback, bandwid
 and pacing to LiveKit's ported code. str0m, the other candidate, does those itself.
 The [WebRTC library notes](webrtc-library.md) describe the experiment, the connection layer
 (shared UDP sockets and ICE over TCP) and the four patched webrtc-rs crates in
-[`third_party/`](../third_party/). They cover RTP padding in `rtc-rtp`, codec preferences,
-DTLS configuration, transceiver reuse and stopping and data channels in `rtc`, candidate
-selection in `rtc-ice`, and handshake retransmission in `rtc-dtls`.
+[`third_party/`](../third_party/). They cover RTP padding in `rtc-rtp`, a sender's codecs,
+the `a=msid` of a replaced track, transceiver reuse and stopping in `rtc`, candidate selection
+in `rtc-ice`, and the handshake's retransmission interval in `rtc-dtls`.
 
 ## Sources used beyond the listed ones
 
@@ -75,9 +75,10 @@ was checked:
   what `EnableSped` and `EnableSctpSnap` do (the DTLS handshake in the ICE checks without a
   word in the description; the SCTP INIT in the description), to map LiveKit's `enable_warp`
   onto `rtc`'s modes in `webrtc/peerconnection/settings.rs`; nothing copied.
-- **pion/dtls** (MIT) is the source for the retransmission backoff carried by
-  [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md), and was for the two security fixes it
-  carried until `rtc` 0.21.4 had them.
+- **pion/dtls** (MIT) is the source for the retransmission interval of each new flight
+  carried by [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md) (v4.0.2, which LiveKit's pion
+  uses), and was for the backoff it carried until `rtc` 0.21.5 had one, and the two security
+  fixes it carried until `rtc` 0.21.4 had them.
 - **gopkg.in/yaml.v3 v3.0.1**: its decoder (`decode.go`, `resolve.go`, Apache-2.0, Canonical)
   is followed in `config/yaml.rs`, so that a LiveKit configuration file is read as LiveKit
   reads it (which scalars are bools and numbers, decoding onto defaults, strict mode). Its

@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "rtc-dtls"
-version = "0.21.4"
+version = "0.21.5"
 authors = ["Rain Liu <yliu@webrtc.rs>"]
 build = false
 autolib = false
@@ -86,18 +86,18 @@ version = "1.5.0"
 version = "1.12.0"
 
 [dependencies.crypto]
-version = "0.21.4"
+version = "0.21.5"
 default-features = false
 package = "rtc-crypto"
 
 [dependencies.der-parser]
-version = "9.0.0"
+version = "10.0.0"
 
 [dependencies.log]
 version = "0.4.33"
 
 [dependencies.pem]
-version = "3.0.3"
+version = "4.0.1"
 
 [dependencies.rcgen]
 version = "0.14.8"
@@ -113,13 +113,13 @@ features = ["std"]
 default-features = false
 
 [dependencies.shared]
-version = "0.21.4"
+version = "0.21.5"
 features = ["replay"]
 default-features = false
 package = "rtc-shared"
 
 [dependencies.x509-parser]
-version = "0.16.0"
+version = "0.18.1"
 
 [dev-dependencies.anyhow]
 version = "1.0.80"

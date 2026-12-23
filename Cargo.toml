@@ -13,10 +13,11 @@ authors = ["The musivum authors"]
 unsafe_code = "forbid"
 
 # rtc's RTP packet with one field more, the padding size that pion's has: see
-# docs/webrtc-library.md and third_party/rtc-rtp/MUSIVUM.md. rtc itself with a transceiver's codecs
-# as pion has them: third_party/rtc/MUSIVUM.md. rtc's ICE agent with a controlled side that follows
-# the nomination, as pion's does: third_party/rtc-ice/MUSIVUM.md. rtc's DTLS with pion's
-# retransmission backoff: third_party/rtc-dtls/MUSIVUM.md.
+# docs/webrtc-library.md and third_party/rtc-rtp/MUSIVUM.md. rtc itself with a sender's codecs, a
+# replaced track's msid, transceiver reuse and stop as pion has them: third_party/rtc/MUSIVUM.md.
+# rtc's ICE agent with a controlled side that follows the nomination, as pion's does:
+# third_party/rtc-ice/MUSIVUM.md. rtc's DTLS with pion's retransmission interval for each new
+# flight: third_party/rtc-dtls/MUSIVUM.md.
 [patch.crates-io]
 rtc-rtp = { path = "third_party/rtc-rtp" }
 rtc = { path = "third_party/rtc" }

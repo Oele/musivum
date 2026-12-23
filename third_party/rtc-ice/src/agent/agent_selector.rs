@@ -279,11 +279,23 @@ impl ControllingSelector for Agent {
             let username = remote_credentials.ufrag.clone()
                 + ":"
                 + self.ufrag_pwd.local_credentials.ufrag.as_str();
-            let mut msg = Message::new();
-            let result = msg.build(&[
+            let mut setters: Vec<Box<dyn Setter>> = vec![
                 Box::new(BINDING_REQUEST),
                 Box::new(TransactionId::new()),
                 Box::new(Username::new(ATTR_USERNAME, username)),
+            ];
+            // A lite remote follows only nominations, so the selected pair is nominated again on
+            // every check of it: a new address of ours then reaches the lite agent with its next
+            // check. See `Agent::set_remote_lite`.
+            if self.remote_lite
+                && self.selected_pair.is_some_and(|pair_index| {
+                    let pair = &self.candidate_pairs[pair_index];
+                    pair.local_index == local_index && pair.remote_index == remote_index
+                })
+            {
+                setters.push(Box::<UseCandidateAttr>::default());
+            }
+            setters.extend::<[Box<dyn Setter>; 5]>([
                 Box::new(AttrControlling(self.tie_breaker)),
                 Box::new(PriorityAttr(self.local_candidates[local_index].priority())),
                 Box::new(
@@ -296,6 +308,8 @@ impl ControllingSelector for Agent {
                 )),
                 Box::new(FINGERPRINT),
             ]);
+            let mut msg = Message::new();
+            let result = msg.build(&setters);
             (msg, result)
         };
 
@@ -602,10 +616,11 @@ impl ControlledSelector for Agent {
                 // priorities, so the latest nomination stands: it is the pair the peer
                 // is now sending on and checking, and so the one consent can be kept on.
                 self.candidate_pairs[pair_index].state = CandidatePairState::Succeeded;
+                // Selection can release a waiting SPED fallback flight.
+                self.send_binding_success(now, m, local_index, remote_index);
                 if self.get_selected_pair() != Some(pair_index) {
                     self.set_selected_pair(Some(now), Some(pair_index));
                 }
-                self.send_binding_success(now, m, local_index, remote_index);
             } else if use_candidate {
                 // https://tools.ietf.org/html/rfc8445#section-7.3.1.5
 
@@ -614,11 +629,16 @@ impl ControlledSelector for Agent {
                     // previously sent by this pair produced a successful response and
                     // generated a valid pair (Section 7.2.5.3.2).  The agent sets the
                     // nominated flag value of the valid pair to true.
+                    // The peer must select the pair before receiving a direct
+                    // ClientHello that SPED held until nomination.
                     //
                     // musivum: and moves to it when the controlling agent nominates
                     // another pair than the selected one of a higher priority (pion's
                     // controlled selector); before, the first nominated pair stayed
                     // selected, and media went on to an address the other side had left.
+                    // The pair is valid and a pair is selected after this, so it is not
+                    // checked back (`answer_and_check_back`).
+                    self.send_binding_success(now, m, local_index, remote_index);
                     if self.should_switch_selected_pair(pair_index, false)
                         || self.should_follow_nomination(now, pair_index)
                     {
@@ -644,8 +664,8 @@ impl ControlledSelector for Agent {
                     // when this agent's check of it succeeds (pion's
                     // `nominateOnBindingSuccess`); the crate dropped it.
                     self.candidate_pairs[pair_index].nominate_on_binding_success = true;
+                    self.answer_and_check_back(now, m, local_index, remote_index, pair_index);
                 }
-                self.answer_and_check_back(now, m, local_index, remote_index, pair_index);
             } else {
                 self.answer_and_check_back(now, m, local_index, remote_index, pair_index);
             }

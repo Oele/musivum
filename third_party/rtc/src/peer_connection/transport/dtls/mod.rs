@@ -15,7 +15,7 @@ use rustls::pki_types::CertificateDer;
 use shared::error::{Error, Result};
 use shared::{TransportContext, TransportProtocol};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 pub(crate) mod client_start;
 pub(crate) mod fingerprint;
@@ -62,11 +62,11 @@ pub(crate) struct DtlsTransport {
     /// Empty means "use the `dtls` crate's default set" (see
     /// [`SettingEngineBuilder::with_dtls_cipher_suites`](crate::peer_connection::configuration::setting_engine::SettingEngineBuilder::with_dtls_cipher_suites)).
     pub(crate) dtls_cipher_suites: Vec<CipherSuiteId>,
+    pub(crate) dtls_flight_interval: Option<std::time::Duration>,
+    pub(crate) dtls_maximum_retransmit_number: Option<usize>,
     pub(crate) allow_insecure_verification_algorithm: bool,
     pub(crate) disable_certificate_fingerprint_verification: bool,
     pub(crate) replay_protection: ReplayProtection,
-    // musivum: see `SettingEngineBuilder::with_dtls_retransmission_interval`
-    pub(crate) dtls_retransmission_interval: Option<Duration>,
 }
 
 pub(crate) struct RTCDtlsTransportConfig {
@@ -77,10 +77,11 @@ pub(crate) struct RTCDtlsTransportConfig {
     pub(crate) srtp_protection_profiles: Vec<SrtpProtectionProfile>,
     pub(crate) srtp_profile_selection: SrtpProfileSelection,
     pub(crate) dtls_cipher_suites: Vec<CipherSuiteId>,
+    pub(crate) dtls_flight_interval: Option<std::time::Duration>,
+    pub(crate) dtls_maximum_retransmit_number: Option<usize>,
     pub(crate) allow_insecure_verification_algorithm: bool,
     pub(crate) disable_certificate_fingerprint_verification: bool,
     pub(crate) replay_protection: ReplayProtection,
-    pub(crate) dtls_retransmission_interval: Option<Duration>,
     pub(crate) crypto_provider: Arc<dyn RTCCryptoProvider>,
 }
 
@@ -94,10 +95,11 @@ impl DtlsTransport {
             srtp_protection_profiles,
             srtp_profile_selection,
             dtls_cipher_suites,
+            dtls_flight_interval,
+            dtls_maximum_retransmit_number,
             allow_insecure_verification_algorithm,
             disable_certificate_fingerprint_verification,
             replay_protection,
-            dtls_retransmission_interval,
             crypto_provider,
         } = config;
         if !certificates.is_empty() {
@@ -132,10 +134,11 @@ impl DtlsTransport {
             srtp_protection_profiles,
             srtp_profile_selection,
             dtls_cipher_suites,
+            dtls_flight_interval,
+            dtls_maximum_retransmit_number,
             allow_insecure_verification_algorithm,
             disable_certificate_fingerprint_verification,
             replay_protection,
-            dtls_retransmission_interval,
             crypto_provider,
         })
     }
@@ -251,7 +254,6 @@ impl DtlsTransport {
         } else {
             return Err(Error::ErrNonCertificate);
         };
-        self.state_change(RTCDtlsTransportState::Connecting);
 
         let profiles = self.supported_srtp_protection_profiles()?;
 
@@ -260,25 +262,30 @@ impl DtlsTransport {
             Some(mtu) => builder.with_mtu(mtu),
             None => builder,
         };
-        // musivum: a retransmission interval of zero is the dtls crate's default (1 s)
-        let flight_interval = self.dtls_retransmission_interval.unwrap_or_default();
-        Ok(Arc::new(
-            builder
-                .with_flight_interval(flight_interval)
-                .with_crypto_provider(self.crypto_provider.clone())
-                .with_certificates(vec![certificate])
-                .with_srtp_protection_profiles(profiles)
-                .with_srtp_profile_selection(self.srtp_profile_selection)
-                // Empty leaves `dtls`'s default set in place; a non-empty list replaces it.
-                .with_cipher_suites(self.dtls_cipher_suites.clone())
-                .with_client_auth(ClientAuthType::RequireAnyClientCert)
-                .with_insecure_skip_verify(true)
-                .with_insecure_verification(self.allow_insecure_verification_algorithm)
-                .with_verify_peer_certificate(verify_peer_certificate)
-                .with_extended_master_secret(::dtls::config::ExtendedMasterSecretType::Require)
-                .with_replay_protection_window(self.replay_protection.dtls)
-                .build(self.dtls_role == RTCDtlsRole::Client, None)?,
-        ))
+        let builder = match self.dtls_flight_interval {
+            Some(interval) => builder.with_flight_interval(interval),
+            None => builder,
+        };
+        let builder = match self.dtls_maximum_retransmit_number {
+            Some(max_retransmits) => builder.with_maximum_retransmit_number(max_retransmits),
+            None => builder,
+        };
+        let config = builder
+            .with_crypto_provider(self.crypto_provider.clone())
+            .with_certificates(vec![certificate])
+            .with_srtp_protection_profiles(profiles)
+            .with_srtp_profile_selection(self.srtp_profile_selection)
+            // Empty leaves `dtls`'s default set in place; a non-empty list replaces it.
+            .with_cipher_suites(self.dtls_cipher_suites.clone())
+            .with_client_auth(ClientAuthType::RequireAnyClientCert)
+            .with_insecure_skip_verify(true)
+            .with_insecure_verification(self.allow_insecure_verification_algorithm)
+            .with_verify_peer_certificate(verify_peer_certificate)
+            .with_extended_master_secret(::dtls::config::ExtendedMasterSecretType::Require)
+            .with_replay_protection_window(self.replay_protection.dtls)
+            .build(self.dtls_role == RTCDtlsRole::Client, None)?;
+        self.state_change(RTCDtlsTransportState::Connecting);
+        Ok(Arc::new(config))
     }
 
     fn supported_srtp_protection_profiles(&self) -> Result<Vec<SrtpProtectionProfile>> {
@@ -415,10 +422,11 @@ mod tests {
             srtp_protection_profiles: vec![],
             srtp_profile_selection: SrtpProfileSelection::default(),
             dtls_cipher_suites,
+            dtls_flight_interval: None,
+            dtls_maximum_retransmit_number: None,
             allow_insecure_verification_algorithm: false,
             disable_certificate_fingerprint_verification: false,
             replay_protection: ReplayProtection::default(),
-            dtls_retransmission_interval: None,
             crypto_provider: crypto::default_provider().expect("test crypto provider"),
         })
         .expect("a self-signed ECDSA certificate is generated when none is supplied")
@@ -537,10 +545,11 @@ mod tests {
                 srtp_protection_profiles: profiles,
                 srtp_profile_selection: SrtpProfileSelection::default(),
                 dtls_cipher_suites: vec![],
+                dtls_flight_interval: None,
+                dtls_maximum_retransmit_number: None,
                 allow_insecure_verification_algorithm: false,
                 disable_certificate_fingerprint_verification: false,
                 replay_protection: ReplayProtection::default(),
-                dtls_retransmission_interval: None,
                 crypto_provider: provider.clone(),
             })
         };
@@ -566,6 +575,58 @@ mod tests {
             )
             .is_ok()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn dtls_retransmit_settings_propagate_to_handshake_config() -> Result<()> {
+        let default_cfg = transport(vec![]).prepare_transport(
+            RTCIceRole::Controlling,
+            remote_params(),
+            DtlsClientStart::OnSelectedPair,
+        )?;
+        assert_eq!(
+            default_cfg.retransmit_interval(),
+            std::time::Duration::from_secs(1)
+        );
+        assert_eq!(default_cfg.maximum_retransmit_number(), 7);
+
+        let mut custom = transport(vec![]);
+        custom.dtls_flight_interval = Some(std::time::Duration::from_millis(250));
+        custom.dtls_maximum_retransmit_number = Some(15);
+        let custom_cfg = custom.prepare_transport(
+            RTCIceRole::Controlling,
+            remote_params(),
+            DtlsClientStart::OnSelectedPair,
+        )?;
+        assert_eq!(
+            custom_cfg.retransmit_interval(),
+            std::time::Duration::from_millis(250)
+        );
+        assert_eq!(custom_cfg.maximum_retransmit_number(), 15);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_flight_interval_does_not_start_the_transport() -> Result<()> {
+        let mut dtls = transport(vec![]);
+        dtls.dtls_flight_interval = Some(std::time::Duration::MAX);
+        assert!(
+            dtls.prepare_transport(
+                RTCIceRole::Controlling,
+                remote_params(),
+                DtlsClientStart::OnSelectedPair
+            )
+            .is_err()
+        );
+        assert_eq!(dtls.state(), RTCDtlsTransportState::New);
+        dtls.dtls_flight_interval = Some(std::time::Duration::ZERO);
+        let cfg = dtls.prepare_transport(
+            RTCIceRole::Controlling,
+            remote_params(),
+            DtlsClientStart::OnSelectedPair,
+        )?;
+        assert_eq!(cfg.retransmit_interval(), std::time::Duration::from_secs(1));
         Ok(())
     }
 }

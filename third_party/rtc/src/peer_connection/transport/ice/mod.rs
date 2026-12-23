@@ -49,8 +49,16 @@ impl IceTransport {
         crypto_provider: Arc<dyn RTCCryptoProvider>,
         id: RTCTransportId,
         sped: IceSpedMode,
+        ips: &[String],
+        candidate_type: ice::candidate::CandidateType,
     ) -> Result<Self> {
-        let agent = Agent::new(now, Arc::new(agent_config), crypto_provider)?;
+        let agent = Agent::new_with_nat_1to1_ips(
+            now,
+            Arc::new(agent_config),
+            crypto_provider,
+            ips,
+            candidate_type,
+        )?;
 
         Ok(IceTransport {
             agent,
@@ -74,7 +82,7 @@ impl IceTransport {
 
     /// get_local_candidates returns the sequence of valid local candidates associated with the ICEGatherer.
     pub(crate) fn get_local_candidates(&self) -> Result<Vec<RTCIceCandidate>> {
-        Ok(IceTransport::rtc_ice_candidates_from_ice_candidates(
+        Ok(candidate::rtc_ice_candidates_from_ice_candidates(
             self.agent.get_local_candidates(),
         ))
     }
@@ -103,7 +111,7 @@ impl IceTransport {
         Some(RTCIceParameters {
             username_fragment: username_fragment.to_string(),
             password: password.to_string(),
-            ice_lite: false,
+            ice_lite: self.agent.remote_lite(),
         })
     }
 
@@ -160,23 +168,6 @@ impl IceTransport {
     pub(crate) fn have_remote_credentials_change(&self, new_ufrag: &str, new_pwd: &str) -> bool {
         let (ufrag, upwd) = self.get_remote_user_credentials();
         ufrag != new_ufrag || upwd != new_pwd
-    }
-
-    pub(crate) fn set_remote_credentials(
-        &mut self,
-        remote_ufrag: String,
-        remote_pwd: String,
-    ) -> Result<()> {
-        if remote_ufrag.is_empty() {
-            return Err(Error::ErrRemoteUfragEmpty);
-        } else if remote_pwd.is_empty() {
-            return Err(Error::ErrRemotePwdEmpty);
-        }
-
-        self.agent
-            .set_remote_credentials(remote_ufrag, remote_pwd)?;
-
-        Ok(())
     }
 
     /// Adds a new remote candidate. Returns whether the agent took it, be it to use or to resolve
@@ -253,6 +244,19 @@ impl IceTransport {
             return Err(Error::ErrICETransportNotInNew);
         }
 
+        self.start_checks(now, local_ice_role, remote_ice_parameters)
+    }
+
+    /// Install the remote parameters and initialize the selector for this ICE generation.
+    pub(crate) fn start_checks(
+        &mut self,
+        now: Instant,
+        local_ice_role: RTCIceRole,
+        remote_ice_parameters: RTCIceParameters,
+    ) -> Result<()> {
+        // A controlling agent nominates its selected pair again on each check toward a lite
+        // remote, so the lite agent follows it when its address changes.
+        self.agent.set_remote_lite(remote_ice_parameters.ice_lite);
         self.agent.start_connectivity_checks(
             now,
             local_ice_role == RTCIceRole::Controlling,
@@ -284,6 +288,8 @@ mod tests {
             crypto_provider,
             test_transport_id(TransportKind::Ice),
             IceSpedMode::Disabled,
+            &[],
+            ice::candidate::CandidateType::Unspecified,
         )
         .expect("ice transport")
     }
@@ -322,9 +328,14 @@ mod tests {
         );
 
         ice_transport
-            .set_remote_credentials(
-                "remoteUfrag".to_owned(),
-                "remotePasswordThatIsLongEnough".to_owned(),
+            .start(
+                Instant::now(),
+                RTCIceRole::Controlling,
+                RTCIceParameters {
+                    username_fragment: "remoteUfrag".to_owned(),
+                    password: "remotePasswordThatIsLongEnough".to_owned(),
+                    ice_lite: false,
+                },
             )
             .expect("set remote credentials");
 
@@ -347,5 +358,30 @@ mod tests {
         let ice_transport = transport();
         assert!(ice_transport.get_selected_candidate_pair().is_none());
         assert!(ice_transport.get_remote_candidates().is_empty());
+    }
+
+    /// rtc#410: the agent learns whether its remote is lite, which a controlling agent needs to
+    /// keep nominating its selected pair toward it.
+    #[test]
+    fn start_tells_the_agent_whether_the_remote_is_lite() {
+        for ice_lite in [true, false] {
+            let mut ice_transport = transport();
+            ice_transport
+                .start(
+                    Instant::now(),
+                    RTCIceRole::Controlling,
+                    RTCIceParameters {
+                        username_fragment: "remoteUfrag".to_owned(),
+                        password: "remotePasswordThatIsLongEnough".to_owned(),
+                        ice_lite,
+                    },
+                )
+                .expect("start");
+            assert_eq!(ice_lite, ice_transport.agent.remote_lite());
+            assert_eq!(
+                Some(ice_lite),
+                ice_transport.get_remote_parameters().map(|p| p.ice_lite)
+            );
+        }
     }
 }

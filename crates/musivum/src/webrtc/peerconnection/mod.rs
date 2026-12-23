@@ -880,8 +880,10 @@ impl PeerConnection {
     /// has; the header extensions are those of the direction that was asked (pion's gives
     /// them for both; they differ only where an extension was registered for one direction);
     /// a media section whose transceiver was stopped does not answer; and one whose
-    /// transceiver has codec preferences answers with the preferred codec (pion's with the
-    /// negotiated one, which may differ in its fmtp line and feedback).
+    /// transceiver has codec preferences answers, where this side answered the last offer,
+    /// with the preferred codec (pion's with the offered one, which may differ in its fmtp line
+    /// and feedback; since `rtc` 0.21.5 a section this side offered answers with the codec of
+    /// the other side's answer, as pion's).
     pub fn get_rtp_parameters_by_payload_type(
         &self,
         payload_type: u8,

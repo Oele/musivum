@@ -1,7 +1,7 @@
 # The WebRTC library: `rtc`
 
 Musivum uses **`rtc`**, the protocol core of webrtc-rs. The initial evaluation on
-2026-11-14 used 0.21.1. Musivum now builds on 0.21.4 with local changes to four crates
+2026-11-14 used 0.21.1. Musivum now builds on 0.21.5 with local changes to four crates
 under the upstream MIT or Apache-2.0 licence. Each crate documents its changes and tests:
 [`rtc`](../third_party/rtc/MUSIVUM.md), [`rtc-rtp`](../third_party/rtc-rtp/MUSIVUM.md),
 [`rtc-ice`](../third_party/rtc-ice/MUSIVUM.md) and [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md).
@@ -108,23 +108,24 @@ hard-coded.
    where Musivum takes them: the counterpart of pion's buffer factory.
 4. **`RTCRtpSender::write_rtp` takes only the track's own SSRC.** RTX and padding on the
    repair SSRC go through `RTCPeerConnection::handle_write`, which takes them.
-5. **A transceiver's codecs are not pion's.** `rtc` gives a sender no codecs until codec
-   preferences are set (pion: the transceiver's, the media engine's of its kind until
-   then); writes into the description, and gives a receiver, the media engine's codec that
-   matches a preference instead of the preference, so what LiveKit sets on one
+5. **A transceiver's codecs were not pion's.** Up to 0.21.4 `rtc` gave a sender no codecs
+   until codec preferences were set (pion: the transceiver's, the media engine's of its kind
+   until then); wrote into the description, and gave a receiver, the media engine's codec
+   that matched a preference instead of the preference, so what LiveKit sets on one
    (`sprop-stereo=1` in Opus's fmtp line, NACK taken away, the payload type an offer gave)
-   did not reach the description; adds the media engine's repair codecs (RTX of a kept
-   codec, FEC, RED) to preferences that leave them out (pion adds none, and drops an RTX
-   whose codec is gone); and replaces a transceiver's preferences with the other side's
-   codecs at every remote description, offer or answer (pion only for a transceiver a
-   remote offer creates), so preferences did not outlive a renegotiation. `third_party/rtc`
-   is `rtc` 0.21.4 with all of this as pion has it, in five places of about 150 changed
-   lines (`MUSIVUM.md`, `MUSIVUM.patch`), used through `[patch.crates-io]`. Incoming payload
-   types are mapped through the codecs the latest remote description gave the receiver's
-   media section, where `rtc` used the preferences it had set from it (pion uses its media
-   engine's negotiated codecs). It cannot be done above the crate: its media engine cannot
-   be read once a connection has it, and a local description has to be set as the crate
-   wrote it. [Upstream codec preferences issue](https://github.com/webrtc-rs/rtc/issues/328)
+   did not reach the description; added the media engine's repair codecs (RTX of a kept
+   codec, FEC, RED) to preferences that left them out (pion adds none, and drops an RTX
+   whose codec is gone); and replaced a transceiver's preferences with the other side's
+   codecs at every remote description, offer or answer, so preferences did not outlive a
+   renegotiation. `third_party/rtc` had all of this as pion has it, in five places. It cannot
+   be done above the crate: its media engine cannot be read once a connection has it, and a
+   local description has to be set as the crate wrote it.
+   [Upstream codec preferences issue](https://github.com/webrtc-rs/rtc/issues/328), which
+   0.21.5 closes (webrtc-rs/rtc#430): `third_party/rtc` keeps only a sender's codecs before
+   preferences, the media engine's as pion's are (`MUSIVUM.md`, `MUSIVUM.patch`, used through
+   `[patch.crates-io]`). Once negotiated, a sender's codecs are those of the answer, where
+   pion's are the preference (an fmtp line without `sprop-stereo=1`, which LiveKit's downtrack
+   does not read).
 6. **Its controlled ICE agent keeps the first nominated pair.** `rtc-ice` selects a pair at
    the first nomination on a pair its own check has proved and never moves after that; it
    drops a nomination on a pair it has not checked yet (and leaves it unanswered), and as a
@@ -135,7 +136,7 @@ hard-coded.
    check coming before its candidates; when it nominated a better pair later, Musivum went
    on sending DTLS and media to the first. On loopback that still arrived; behind a phone's
    hotspot ICE connected and the connection never did (found in production, 2026-11-14).
-   `third_party/rtc-ice` is `rtc-ice` 0.21.4 with pion's rules (`MUSIVUM.md`,
+   `third_party/rtc-ice` is `rtc-ice` 0.21.5 with pion's rules (`MUSIVUM.md`,
    `MUSIVUM.patch`), used through `[patch.crates-io]`, and with pion's replacement of a
    peer-reflexive candidate by one signalled at its address (RFC 8838, 11.4), which `rtc`
    did not do either. Since 0.21.3 `rtc-ice` itself has a lite agent follow the latest
@@ -145,19 +146,22 @@ hard-coded.
    LiveKit since livekit/livekit#5333 follows such a nomination once the selected pair has
    had no STUN for 3 s (its nomination follower, a binding request handler on pion's agent),
    and so does the copy's controlled selector, as a third change.
-7. **Its DTLS handshake waits a second before it sends a flight again.** `rtc` builds its
-   DTLS configuration with the dtls crate's default (1 s, seven times at most) and has no
-   setting for it; LiveKit sets pion's to 100 ms. With 30% loss while two browsers joined
-   (`tests/netem`, `setup-loss-30`) LiveKit connected in under a second and Musivum not
-   within the client's ten seconds after ICE. `third_party/rtc` has the setting
-   (`SettingEngineBuilder::with_dtls_retransmission_interval`), the layer's engine
-   `set_dtls_retransmission_interval`, and the transport sets LiveKit's 100 ms: set-up in
-   0.9 s under the same loss. But `rtc-dtls` kept the interval fixed, and gives a flight up
+7. **Its DTLS handshake waited a second before it sent a flight again.** Up to 0.21.4 `rtc`
+   built its DTLS configuration with the dtls crate's default (1 s, seven times at most) and
+   had no setting for it; LiveKit sets pion's to 100 ms. With 30% loss while two browsers
+   joined (`tests/netem`, `setup-loss-30`) LiveKit connected in under a second and Musivum not
+   within the client's ten seconds after ICE. `third_party/rtc` had the setting, the layer's
+   engine `set_dtls_retransmission_interval`, and the transport sets LiveKit's 100 ms: set-up
+   in 0.9 s under the same loss. But `rtc-dtls` kept the interval fixed, and gives a flight up
    after seven retransmissions, where pion doubles the wait each time: at 100 ms a handshake
    had 0.8 s in all, and an iPhone behind a TURN relay on a mobile network failed it in
-   production. `third_party/rtc-dtls` has pion's backoff (100, 200, 400 ms … to 60 s; the
-   seven cover 25.5 s). Upstream's main has a setting for the interval and a backoff of its
-   own since webrtc-rs/rtc#391 and #412, after 0.21.4.
+   production. `third_party/rtc-dtls` had pion's backoff (100, 200, 400 ms … to 60 s; the
+   seven cover 25.5 s). 0.21.5 has both (`with_dtls_flight_interval`, webrtc-rs/rtc#391, which
+   the layer's engine sets; a backoff, #412), so those changes went. Its backoff keeps the
+   interval it reached into the next flight (RFC 6347, 4.2.4.1), where pion goes back to the
+   configured one when the peer's next flight arrives: after seven retransmissions of a
+   ClientHello, the next flight would wait 12.8 s before it is sent again.
+   `third_party/rtc-dtls` goes back as pion does.
 8. **Two of pion's DTLS security fixes were not in it.** On 2026-12-03 the `rtc` crates were
    compared with the security advisories pion had published for the code they port (dtls,
    stun, rtp, interceptor, webrtc: thirteen). Eleven did not apply: fixed in 0.21.2 already,
@@ -189,15 +193,25 @@ hard-coded.
    of rejected data track channels, which makes its first channel as soon as ICE is
    connected, failed now and then for it (found on 2026-12-18). `third_party/rtc` dials only
    on an association whose handshake is complete, and leaves the others to the connected
-   procedure, as for a channel made before the association. Upstream fixed it after 0.21.4
-   (webrtc-rs/rtc#385).
+   procedure, as for a channel made before the association. 0.21.5 has the fix
+   (webrtc-rs/rtc#385), and the copy's change went.
 11. **Since 0.21.4 an inactive section no longer stops a transceiver.** To make hold and
    unhold reversible, `rtc` 0.21.4 stops a transceiver only for a rejected section (port 0)
-   of a remote offer, where pion, and `rtc` before, stop it for an inactive one too. LiveKit's
-   JavaScript SDK unpublishes a track with `removeTrack`, which offers its section inactive,
-   and the stop is what ends the track on the server: on 0.21.4 as published, the browser
-   call's subscriber never saw the camera unpublished. `third_party/rtc` stops it again, as
-   pion does.
+   of a remote offer, where pion, and `rtc` before, stop it for an inactive one too; 0.21.5
+   mutes the remote track there (webrtc-rs/rtc#382). LiveKit's JavaScript SDK unpublishes a
+   track with `removeTrack`, which offers its section inactive, and the stop is what ends the
+   track on the server: on 0.21.4 as published, the browser call's subscriber never saw the
+   camera unpublished. And since 0.21.5 (#416) a stopped transceiver's section is rejected
+   (port 0) in the next offer, where pion keeps it, inactive, for good; LiveKit stops a
+   transceiver itself when a cached one cannot take a returning subscription.
+   `third_party/rtc` stops the transceiver of an inactive section again, and stops a
+   transceiver as pion does (`stop_as_pion`): its section stays, inactive.
+12. **Since 0.21.5 a replaced track keeps the first track's `a=msid`.** As browsers do,
+   `rtc` 0.21.5 (webrtc-rs/rtc#425) names a sender's first track in every later description;
+   pion names the track the sender has. LiveKit gives senders their tracks with
+   `ReplaceTrack` (a migrating participant's, a returning subscription on a cached
+   transceiver), and the client learns from `a=msid` which track a section carries.
+   `third_party/rtc` names the current track, as pion does.
 
 None of these changes the structure of the port.
 

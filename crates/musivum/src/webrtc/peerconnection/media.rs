@@ -191,7 +191,9 @@ impl RtpTransceiver {
                 .rtc
                 .rtp_transceiver(self.index)
                 .ok_or(Error::ConnectionClosed)?;
-            transceiver.stop()?;
+            // As pion's: the section stays in the next descriptions, inactive (`rtc`'s own
+            // `stop` rejects it since 0.21.5).
+            transceiver.stop_as_pion()?;
             if let Some(sender) = self.sender() {
                 core.out.extend(sender.stop());
             }

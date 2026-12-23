@@ -30,13 +30,14 @@ pub(crate) use transport::TransportStatsAccumulator;
 
 use crate::data_channel::RTCDataChannelId;
 use crate::data_channel::RTCDataChannelState;
+use crate::peer_connection::transport::ice::candidate::RTCIceCandidate;
 use crate::rtp_transceiver::rtp_sender::{RTCRtpCodec, RtpCodecKind};
 use crate::rtp_transceiver::{PayloadType, RTCRtpTransceiverId, SSRC};
 use crate::statistics::StatsSelector;
 use crate::statistics::report::{RTCStatsReport, RTCStatsReportEntry};
-use ice::CandidatePairStats;
+use ice::{Agent, CandidatePairStats};
 use sctp::StreamId;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 /// How many closed data channels keep their statistics.
@@ -86,6 +87,10 @@ pub(crate) struct RTCStatsAccumulator {
 
     /// Remote ICE candidates keyed by candidate ID.
     pub(crate) remote_candidates: HashMap<String, IceCandidateAccumulator>,
+
+    /// The selected pair of an ICE generation that a restart replaced. W3C webrtc-stats keeps
+    /// it until the transport switches to a pair of the new generation.
+    previous_generation_pair: Option<String>,
 
     /// Certificate stats keyed by fingerprint.
     pub(crate) certificates: HashMap<String, CertificateStatsAccumulator>,
@@ -458,6 +463,15 @@ impl RTCStatsAccumulator {
         let transport_id = self.transport.transport_id.clone();
         self.inbound_rtp_streams
             .entry(ssrc)
+            .and_modify(|stream| {
+                // The stream may have been given to another track. Its counters go on.
+                stream.kind = kind;
+                stream.track_identifier = track_identifier.to_string();
+                stream.mid = mid.to_string();
+                stream.rtx_ssrc = rtx_ssrc;
+                stream.fec_ssrc = fec_ssrc;
+                stream.transceiver_id = transceiver_id;
+            })
             .or_insert_with(|| InboundRtpStreamAccumulator {
                 ssrc,
                 kind,
@@ -469,6 +483,22 @@ impl RTCStatsAccumulator {
                 transceiver_id,
                 ..Default::default()
             })
+    }
+
+    /// Names the track an inbound stream now belongs to, if the stream has an accumulator.
+    pub(crate) fn set_inbound_track_identifier(&mut self, ssrc: SSRC, track_identifier: &str) {
+        if let Some(stream) = self.inbound_rtp_streams.get_mut(&ssrc) {
+            stream.track_identifier = track_identifier.to_string();
+        }
+    }
+
+    /// Removes the accumulator of an inbound stream whose SSRC another one replaced.
+    pub(crate) fn remove_inbound_rtp_stream(&mut self, ssrc: SSRC) {
+        self.inbound_rtp_streams.remove(&ssrc);
+        self.rtx_ssrc_to_primary
+            .retain(|_, primary| *primary != ssrc);
+        self.fec_ssrc_to_primary
+            .retain(|_, primary| *primary != ssrc);
     }
 
     /// Gets or creates an outbound stream accumulator for the given SSRC.
@@ -539,7 +569,12 @@ impl RTCStatsAccumulator {
             })
     }
 
-    /// Records that a data channel closed, keeping its final statistics for
+    /// Records that a data channel closed, and counts it in the peer connection's
+    /// `dataChannelsClosed` if it was open: W3C webrtc-stats counts only the channels that left
+    /// the "open" state, so `dataChannelsOpened - dataChannelsClosed` is the number still open.
+    /// A channel closed before it opened, or whose DCEP handshake timed out, is not counted.
+    ///
+    /// Keeps the channel's final statistics for
     /// [`MAX_CLOSED_DATA_CHANNEL_STATS`] channels at most: a peer can open and close channels
     /// without end, each with a label and protocol of up to 64 KiB. Label and protocol are cut to
     /// [`MAX_CLOSED_DATA_CHANNEL_LABEL`] bytes.
@@ -553,9 +588,13 @@ impl RTCStatsAccumulator {
         if dc.state == RTCDataChannelState::Closed {
             return;
         }
+        let was_open = dc.state == RTCDataChannelState::Open;
         dc.on_state_changed(RTCDataChannelState::Closed);
         dc.label = truncated(label, MAX_CLOSED_DATA_CHANNEL_LABEL);
         dc.protocol = truncated(protocol, MAX_CLOSED_DATA_CHANNEL_LABEL);
+        if was_open {
+            self.peer_connection.on_data_channel_closed();
+        }
         self.closed_data_channels.push_back(id);
         while self.closed_data_channels.len() > MAX_CLOSED_DATA_CHANNEL_STATS {
             if let Some(oldest) = self.closed_data_channels.pop_front() {
@@ -586,28 +625,171 @@ impl RTCStatsAccumulator {
             .entry(format!("RTCIceCandidatePair_{}_{}", local_id, remote_id))
             .or_insert_with(|| IceCandidatePairAccumulator {
                 transport_id: self.transport.transport_id.clone(),
-                local_candidate_id: local_id.to_string(),
-                remote_candidate_id: remote_id.to_string(),
+                local_candidate_id: IceCandidateAccumulator::generate_local_id(local_id),
+                remote_candidate_id: IceCandidateAccumulator::generate_remote_id(remote_id),
                 ..Default::default()
             })
     }
 
-    /// Registers a local ICE candidate.
+    /// Registers a local ICE candidate, gathered from `url` if it came from a STUN or TURN server.
     pub(crate) fn register_local_candidate(
         &mut self,
-        id: String,
-        candidate: IceCandidateAccumulator,
+        candidate: &RTCIceCandidate,
+        username_fragment: &str,
+        url: Option<&str>,
     ) {
-        self.local_candidates.insert(id, candidate);
+        let accumulator = IceCandidateAccumulator::new(
+            self.transport.transport_id.clone(),
+            candidate,
+            username_fragment,
+            url,
+        );
+        self.local_candidates.insert(
+            IceCandidateAccumulator::generate_local_id(&candidate.id),
+            accumulator,
+        );
     }
 
-    /// Registers a remote ICE candidate.
+    /// Registers a remote ICE candidate the application supplied, in a remote description or
+    /// with `add_remote_candidate`, unless it is already registered.
+    ///
+    /// The application now knows the candidate's address, so remote candidates learned from the
+    /// network with the same address report it from here on (W3C webrtc-stats, `address`).
     pub(crate) fn register_remote_candidate(
         &mut self,
-        id: String,
-        candidate: IceCandidateAccumulator,
+        candidate: &RTCIceCandidate,
+        username_fragment: &str,
     ) {
-        self.remote_candidates.insert(id, candidate);
+        if !candidate.address.is_empty() {
+            for learned in self.remote_candidates.values_mut() {
+                if learned.learned_address.as_deref() == Some(candidate.address.as_str()) {
+                    learned.address = learned.learned_address.take();
+                }
+            }
+        }
+        self.insert_remote_candidate(candidate, username_fragment, false);
+    }
+
+    /// Registers a remote ICE candidate the ICE agent learned from the network, such as a
+    /// peer-reflexive candidate, unless it is already registered.
+    ///
+    /// Its address stays out of stats until the application supplies a candidate with that
+    /// address: by default a remote candidate's address MUST be null (W3C webrtc-stats,
+    /// `address`), which matters most for peer-reflexive candidates.
+    pub(crate) fn register_learned_remote_candidate(
+        &mut self,
+        candidate: &RTCIceCandidate,
+        username_fragment: &str,
+    ) {
+        let supplied = self
+            .remote_candidates
+            .values()
+            .any(|known| known.address.as_deref() == Some(candidate.address.as_str()));
+        self.insert_remote_candidate(candidate, username_fragment, !supplied);
+    }
+
+    fn insert_remote_candidate(
+        &mut self,
+        candidate: &RTCIceCandidate,
+        username_fragment: &str,
+        hide_address: bool,
+    ) {
+        let transport_id = &self.transport.transport_id;
+        self.remote_candidates
+            .entry(IceCandidateAccumulator::generate_remote_id(&candidate.id))
+            .or_insert_with(|| {
+                let mut accumulator = IceCandidateAccumulator::new(
+                    transport_id.clone(),
+                    candidate,
+                    username_fragment,
+                    None,
+                );
+                if hide_address {
+                    accumulator.learned_address = accumulator.address.take();
+                }
+                accumulator
+            });
+    }
+
+    /// Applies an ICE restart to the candidate and pair stats (W3C webrtc-stats, lifetimes of
+    /// `candidate-pair`, `local-candidate` and `remote-candidate`).
+    ///
+    /// Every pair but `current_pair` is deleted now; `current_pair` is deleted once a pair of
+    /// the new generation is selected. A candidate is deleted once it is no longer one of the
+    /// agent's candidates (`live_local` and `live_remote`, by stats id) nor in a remaining pair.
+    /// Local candidates the restart keeps take the new `local_username_fragment`.
+    pub(crate) fn on_ice_restart(
+        &mut self,
+        current_pair: Option<&str>,
+        live_local: &HashSet<String>,
+        live_remote: &HashSet<String>,
+        local_username_fragment: &str,
+    ) {
+        self.ice_candidate_pairs
+            .retain(|key, _| Some(key.as_str()) == current_pair);
+        self.previous_generation_pair = current_pair
+            .filter(|key| self.ice_candidate_pairs.contains_key(*key))
+            .map(str::to_owned);
+        self.delete_unused_candidates(live_local, live_remote);
+        for (id, candidate) in &mut self.local_candidates {
+            if live_local.contains(id) {
+                candidate.username_fragment = local_username_fragment.to_owned();
+            }
+        }
+    }
+
+    /// Deletes the previous generation's selected pair, if any, now that `selected_pair` of the
+    /// new generation carries the transport, and the candidates that only it still used.
+    pub(crate) fn on_new_generation_pair_selected(
+        &mut self,
+        selected_pair: &str,
+        live_local: &HashSet<String>,
+        live_remote: &HashSet<String>,
+    ) {
+        let Some(previous) = self.previous_generation_pair.take() else {
+            return;
+        };
+        if previous != selected_pair {
+            self.ice_candidate_pairs.remove(&previous);
+            self.delete_unused_candidates(live_local, live_remote);
+        }
+    }
+
+    /// The stats ids of `agent`'s current local and remote candidates.
+    pub(crate) fn live_candidate_ids(agent: &Agent) -> (HashSet<String>, HashSet<String>) {
+        (
+            agent
+                .get_local_candidates()
+                .iter()
+                .map(|c| IceCandidateAccumulator::generate_local_id(c.id()))
+                .collect(),
+            agent
+                .get_remote_candidates()
+                .iter()
+                .map(|c| IceCandidateAccumulator::generate_remote_id(c.id()))
+                .collect(),
+        )
+    }
+
+    fn delete_unused_candidates(
+        &mut self,
+        live_local: &HashSet<String>,
+        live_remote: &HashSet<String>,
+    ) {
+        let (used_local, used_remote): (HashSet<String>, HashSet<String>) = self
+            .ice_candidate_pairs
+            .values()
+            .map(|pair| {
+                (
+                    pair.local_candidate_id.clone(),
+                    pair.remote_candidate_id.clone(),
+                )
+            })
+            .unzip();
+        self.local_candidates
+            .retain(|id, _| live_local.contains(id) || used_local.contains(id));
+        self.remote_candidates
+            .retain(|id, _| live_remote.contains(id) || used_remote.contains(id));
     }
 
     /// Registers a certificate.
@@ -791,6 +973,9 @@ impl RTCStatsAccumulator {
         cp_stats: &CandidatePairStats,
     ) {
         let pair = self.get_or_create_candidate_pair(local_id, remote_id);
+        pair.state = cp_stats.state.into();
+        // The selected pair is marked nominated when it is selected; keep that.
+        pair.nominated |= cp_stats.nominated;
         pair.requests_sent = cp_stats.requests_sent;
         pair.requests_received = cp_stats.requests_received;
         pair.responses_sent = cp_stats.responses_sent;

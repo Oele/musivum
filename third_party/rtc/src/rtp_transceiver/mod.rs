@@ -102,12 +102,14 @@
 
 use crate::media_stream::MediaStreamId;
 use crate::peer_connection::RTCPeerConnection;
+use crate::peer_connection::state::RTCSignalingState;
 use crate::rtp_transceiver::rtp_sender::RTCRtpCodecParameters;
 use crate::rtp_transceiver::rtp_sender::rtp_encoding_parameters::RTCRtpEncodingParameters;
 pub use direction::RTCRtpTransceiverDirection;
 use log::trace;
 use shared::error::Result;
 
+pub(crate) mod codec_preferences;
 pub(crate) mod direction;
 pub(crate) mod fmtp;
 pub(crate) mod internal;
@@ -305,7 +307,7 @@ impl RTCRtpTransceiver<'_> {
             trace!(
                 "Changing direction of transceiver from {previous_direction} to {current_direction}"
             );
-            self.peer_connection.on_transceiver_direction_changed();
+            self.peer_connection.on_transceiver_changed();
         }
     }
 
@@ -327,7 +329,9 @@ impl RTCRtpTransceiver<'_> {
     /// Irreversibly stops the transceiver.
     ///
     /// After calling this method, the transceiver will no longer send or receive media.
-    /// This operation cannot be undone.
+    /// The next offer rejects its negotiated media section. A concurrent answer
+    /// keeps the previous preference until the peer rejects the section. Once
+    /// rejection is negotiated, the handle leaves the peer connection's set.
     ///
     /// # Errors
     ///
@@ -339,10 +343,42 @@ impl RTCRtpTransceiver<'_> {
     pub fn stop(&mut self) -> Result<()> {
         // peer_connection is mutable borrow, its rtp_transceivers won't be resized,
         // so, [self.id] here is safe.
-        self.peer_connection.rtp_transceivers[self.id].stop(
+        let transceiver = &mut self.peer_connection.rtp_transceivers[self.id];
+        if transceiver.stopped() {
+            return Ok(());
+        }
+        transceiver.begin_stop(
             &self.peer_connection.media_engine,
             &mut self.peer_connection.interceptor,
-        )
+        )?;
+        let now = self.peer_connection.pipeline_context.now;
+        self.peer_connection.end_remote_track(now, self.id);
+        self.peer_connection.on_transceiver_changed();
+        Ok(())
+    }
+
+    /// musivum: stops the transceiver as pion's `RTPTransceiver.Stop` does: the sender and the
+    /// receiver stop, and the transceiver is inactive for good, as with [`Self::stop`]; but its
+    /// media section is not rejected in the next offer or answer. It stays there, inactive.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sender's interceptor bindings cannot be torn down.
+    pub fn stop_as_pion(&mut self) -> Result<()> {
+        // peer_connection is mutable borrow, its rtp_transceivers won't be resized,
+        // so, [self.id] here is safe.
+        let transceiver = &mut self.peer_connection.rtp_transceivers[self.id];
+        if transceiver.stopped() {
+            return Ok(());
+        }
+        transceiver.stop_as_pion(
+            &self.peer_connection.media_engine,
+            &mut self.peer_connection.interceptor,
+        )?;
+        let now = self.peer_connection.pipeline_context.now;
+        self.peer_connection.end_remote_track(now, self.id);
+        self.peer_connection.on_transceiver_changed();
+        Ok(())
     }
 
     /// Returns `true` if this transceiver has been stopped.
@@ -365,9 +401,23 @@ impl RTCRtpTransceiver<'_> {
     /// This overrides the default codec preferences from the media engine. If an empty list is
     /// provided, the transceiver resets to use the default codecs from the media engine.
     ///
+    /// The preferences are used as given: their order, format parameters, payload types and, as
+    /// far as the media engine supports it, RTCP feedback. A codec with payload type 0 gets the
+    /// media engine's, or a free one if another preference has that. An offer also moves a codec to
+    /// a free payload type if another media section describes that one differently. A codec left out is not
+    /// offered or accepted, which includes RTX, RED and FEC: list the RTX codec too to keep
+    /// retransmission. An RTX codec without its primary codec is ignored. An answer has those of
+    /// the codecs that were offered, with the offer's payload types.
+    ///
+    /// They stay in effect for every later offer and answer, whatever the remote side describes,
+    /// until this method is called again: an offer has all of them, also those that an earlier
+    /// answer left out. Codecs that were negotiated keep the payload types they have. They do not change what is sent and received until then.
+    ///
     /// # Errors
     ///
-    /// Returns an error if any codec in the list is not supported by the media engine.
+    /// Returns an error if any codec in the list is not supported by the media engine, or if the
+    /// list has only RTX, RED and FEC codecs, different codecs with the same payload type, or a
+    /// payload type that is not 0 to 63 or 96 to 127: 64 to 95 are RTCP's (RFC 5761 section 4).
     ///
     /// # Specification
     ///
@@ -375,8 +425,15 @@ impl RTCRtpTransceiver<'_> {
     pub fn set_codec_preferences(&mut self, codecs: Vec<RTCRtpCodecParameters>) -> Result<()> {
         // peer_connection is mutable borrow, its rtp_transceivers won't be resized,
         // so, [self.id] here is safe.
-        self.peer_connection.rtp_transceivers[self.id]
-            .set_codec_preferences(codecs, &self.peer_connection.media_engine)
+        let answering = matches!(
+            self.peer_connection.signaling_state,
+            RTCSignalingState::HaveRemoteOffer | RTCSignalingState::HaveLocalPranswer
+        );
+        self.peer_connection.rtp_transceivers[self.id].set_codec_preferences(
+            codecs,
+            &mut self.peer_connection.media_engine,
+            answering,
+        )
     }
 }
 

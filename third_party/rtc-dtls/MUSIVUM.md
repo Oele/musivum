@@ -1,35 +1,40 @@
-# rtc-dtls, with pion's retransmission backoff
+# rtc-dtls, with pion's retransmission interval for each new flight
 
-This directory is the crate `rtc-dtls` 0.21.4 of webrtc-rs (https://github.com/webrtc-rs/rtc,
+This directory is the crate `rtc-dtls` 0.21.5 of webrtc-rs (https://github.com/webrtc-rs/rtc,
 MIT or Apache-2.0: the two licence files here are that repository's) as published on
 crates.io, with one change, `MUSIVUM.patch`. Of the published crate `src`, `examples` and
 `benches` (which its unchanged `Cargo.toml` names), the licences and the README are here.
 
-The change: the handshake waits for an answer to a flight the configured interval the first
-time and twice as long at every retransmission, to 60 seconds at most, and the configured
-interval again with the next flight, as pion's handshaker does (`handshaker.go`, pion/dtls
-v3.1.5): `DTLSConn::retransmit_interval` in `src/handshaker.rs`, used where `send` arms the
-retransmit timer. The crate waited the configured interval every time. Since 0.21.4 the crate
-also sends a flight again at once when the peer repeats its own (`trigger_retransmit`,
-webrtc-rs/rtc#363), and counts that as a retransmission, so the wait doubles after it too.
+The change: the handshake waits the configured interval again for an answer to each new
+flight, as pion's handshaker does (pion/dtls v4.0.2, which LiveKit's pion uses:
+`internal/handshake/fsm12.go` goes back to the initial interval when the peer's next flight
+arrives). `DTLSConn::prepare` in `src/handshaker.rs` sets the interval back every time. The
+crate keeps the interval it backed off to into the next flight when the last one had to be
+sent again, as RFC 6347 Section 4.2.4.1 suggests, until a flight goes through without a
+retransmission.
 
-Why: the crate gives up a flight after seven retransmissions (`maximum_retransmit_number`),
-so with a fixed interval the interval is also the handshake's whole budget divided by eight.
-LiveKit sets pion's interval to 100 ms, which pion's backoff makes safe; Musivum set the same
-through `rtc` (`third_party/rtc`, `with_dtls_retransmission_interval`) to recover from a
-lost packet quickly, and without the backoff a handshake had 0.8 s in all. An iPhone behind
-a TURN relay on a mobile network did not answer in time, and the handshake failed with
-`ErrInvalidFsmTransition` ("connect timeout after ICE connected"). With the backoff the
-seven retransmissions cover 25.5 s, and a lost packet is still sent again after 100 ms.
+Why: LiveKit sets pion's interval to 100 ms, so that a lost packet is sent again quickly; so
+does Musivum (`rtc`'s `with_dtls_flight_interval`). With the crate's rule, a ClientHello that
+had to be sent seven times leaves the next flight to wait 12.8 s before its first
+retransmission, where pion's waits 100 ms. Test:
+`the_next_flight_waits_the_configured_interval_again` in `src/endpoint.rs` (a client at 100 ms
+whose ClientHello is lost twice waits 100 ms for an answer to its ClientHello with the cookie;
+the published crate waits 400 ms). It fails on the published crate. The change breaks one
+assertion of upstream's `configured_maximum_retransmit_number_controls_handshake_retry_budget`
+(`tests/retransmission_timer.rs`, not in this copy), "the cookie-bearing ClientHello retains
+the backed-off interval"; the crate's other tests pass. pion/dtls v4.0.2 does not set the
+interval back for a new HelloVerifyRequest answering a ClientHello with a cookie (a new cookie
+waits for the timer and doubles the interval); this change does, as the copy did up to 0.21.4.
 
-Test: `a_short_retransmission_interval_backs_off_until_a_slow_server_answers` in
-`src/endpoint.rs` (a client at 100 ms whose server answers only after two seconds; the waits
-are 100, 200, 400, 800, 1600 ms and the handshake completes). It fails on the published
-crate with `ErrInvalidFsmTransition`.
-
-Upstream's main has a backoff of its own since webrtc-rs/rtc#412, after 0.21.4 (with the
-interval and the number of retransmissions configurable, #391). When a release has it, run the
-test against that release: if it passes, the change goes.
+Up to 0.21.4 the copy had the backoff itself: the wait doubled with every retransmission, to
+60 s at most (`DTLSConn::retransmit_interval`), where the crate waited the configured interval
+every time and so gave a handshake 0.8 s in all at 100 ms (an iPhone behind a TURN relay on a
+mobile network failed with `ErrInvalidFsmTransition`, "connect timeout after ICE connected").
+0.21.5 has a backoff of its own (webrtc-rs/rtc#412, with the interval and the number of
+retransmissions configurable, #391): the copy's test of it,
+`a_short_retransmission_interval_backs_off_until_a_slow_server_answers` (waits of 100, 200, 400,
+800, 1600 ms, then the handshake completes), passes on the published crate, so the backoff and
+its test went, and this change is what is left of the difference to pion.
 
 Up to 0.21.3 the copy had two more changes, from a comparison with pion/dtls's published
 security advisories (2026-12-03), both reported to webrtc-rs privately that day: the explicit

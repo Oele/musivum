@@ -1,141 +1,98 @@
-diff -ruN a/src/peer_connection/configuration/setting_engine.rs b/src/peer_connection/configuration/setting_engine.rs
---- a/src/peer_connection/configuration/setting_engine.rs
-+++ b/src/peer_connection/configuration/setting_engine.rs
-@@ -406,6 +406,8 @@
-     pub(crate) replay_protection: ReplayProtection,
-     pub(crate) sdp_media_level_fingerprints: bool,
-     pub(crate) answering_dtls_role: RTCDtlsRole,
-+    // musivum: pion's `SetDTLSRetransmissionInterval`; `None` keeps the dtls crate's (1 s)
-+    pub(crate) dtls_retransmission_interval: Option<Duration>,
-     pub(crate) disable_certificate_fingerprint_verification: bool,
-     pub(crate) allow_insecure_verification_algorithm: bool,
-     pub(crate) disable_media_engine_copy: bool,
-@@ -678,6 +680,14 @@
-         self
-     }
- 
-+    /// musivum: how long the DTLS handshake waits for an answer to a flight before it sends
-+    /// the flight again (pion's `SetDTLSRetransmissionInterval`). `None` keeps the dtls
-+    /// crate's default, one second.
-+    pub fn with_dtls_retransmission_interval(mut self, interval: Option<Duration>) -> Self {
-+        self.0.dtls_retransmission_interval = interval;
-+        self
-+    }
-+
-     /// Configures ICE connection attempt behavior, including number of connection attempts
-     /// per candidate, and the amount of time between connection attempts.
-     ///
-diff -ruN a/src/peer_connection/handler/dtls.rs b/src/peer_connection/handler/dtls.rs
---- a/src/peer_connection/handler/dtls.rs
-+++ b/src/peer_connection/handler/dtls.rs
-@@ -556,6 +556,8 @@
-                 disable_certificate_fingerprint_verification: false,
-                 replay_protection: Default::default(),
-                 crypto_provider: provider,
-+                // musivum: the field the patch adds (see MUSIVUM.md)
-+                dtls_retransmission_interval: None,
-             },
-         )
-         .expect("transport");
-@@ -586,6 +588,8 @@
-                 disable_certificate_fingerprint_verification: false,
-                 replay_protection: Default::default(),
-                 crypto_provider: provider,
-+                // musivum: the field the patch adds (see MUSIVUM.md)
-+                dtls_retransmission_interval: None,
-             },
-         )
-         .expect("transport");
 diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
 --- a/src/peer_connection/internal.rs
 +++ b/src/peer_connection/internal.rs
-@@ -143,6 +143,7 @@
-             disable_certificate_fingerprint_verification: setting_engine
-                 .disable_certificate_fingerprint_verification,
-             replay_protection: setting_engine.replay_protection,
-+            dtls_retransmission_interval: setting_engine.dtls_retransmission_interval,
-             crypto_provider,
-         })?;
+@@ -246,7 +246,8 @@
+         let mut media_sections = vec![];
  
+         for (i, t) in self.rtp_transceivers.iter_mut().enumerate() {
+-            if t.stopped() {
++            // musivum: not one stopped as pion's (`stop_as_pion`), whose section stays inactive.
++            if t.stopped() && !t.stopped_as_pion() {
+                 // A previous create_offer can have allocated a MID without the
+                 // offer ever being applied. Only an applied slot needs rejecting.
+                 if let Some(mid) = t.mid()
+@@ -384,7 +385,10 @@
+                         || unacceptable
+                         || index.is_some_and(|i| {
+                             let t = &self.rtp_transceivers[i];
+-                            t.stopped() && (role == DescriptionRole::Offer || !t.stopping())
++                            // musivum: not one stopped as pion's (`stop_as_pion`).
++                            t.stopped()
++                                && !t.stopped_as_pion()
++                                && (role == DescriptionRole::Offer || !t.stopping())
+                         })
+                     {
+                         // Only a previously rejected slot can be recycled. A new
+@@ -428,7 +432,8 @@
+ 
+             for (i, t) in self.rtp_transceivers.iter_mut().enumerate() {
+                 if let Some(mid) = t.mid().clone() {
+-                    if t.stopped() || already_matched.contains(&mid) {
++                    // musivum: not one stopped as pion's (`stop_as_pion`).
++                    if (t.stopped() && !t.stopped_as_pion()) || already_matched.contains(&mid) {
+                         continue;
+                     }
+ 
+@@ -1049,7 +1054,8 @@
+                         .and_then(|mid| Self::find_by_mid(mid, &transceivers))
+                         .map(|i| &transceivers[i])
+                         .is_some_and(|t| {
+-                            !t.stopped()
++                            // musivum: as one stopped as pion's (`stop_as_pion`) is accepted.
++                            (!t.stopped() || t.stopped_as_pion())
+                                 && !t
+                                     .get_codecs(&media_engine, DescriptionRole::Answer, &[], &[])
+                                     .is_empty()
+@@ -1100,6 +1106,8 @@
+                 None => Self::satisfy_type_and_direction(kind, direction, transceivers),
+             };
+             if let Some(transceiver) = transceiver {
++                // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
++                transceiver.set_current_remote_direction(direction);
+                 transceiver.set_codecs_from_remote_description(
+                     media,
+                     media_engine,
+@@ -1135,6 +1143,9 @@
+             // back, the transceiver is stopped and removed (RFC 9429, Section 5.7) - unless a track
+             // is attached via add_track.
+             transceiver.set_created_by_remote_description(true);
++            // musivum: pion's `setCurrentRemoteDirection`, for `add_track` (the offered
++            // direction: `direction` is this side's by now).
++            transceiver.set_current_remote_direction(get_peer_direction(offer, media));
+             transceivers.push(transceiver);
+         }
+         Ok(())
 diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
 --- a/src/peer_connection/mod.rs
 +++ b/src/peer_connection/mod.rs
-@@ -1477,6 +1477,15 @@
-                         let transceiver = if let Some(i) =
-                             RTCPeerConnection::find_by_mid(mid_value, &self.rtp_transceivers)
-                         {
-+                            // musivum: an inactive section stops its transceiver, as pion's
-+                            // `SetRemoteDescription` does (and the crate did before 0.21.4), not
-+                            // only a rejected one: a client that unpublishes a track (removeTrack
-+                            // on a sendonly transceiver) offers it inactive, and the stop is what
-+                            // unbinds its streams and ends the track.
-+                            if direction == RTCRtpTransceiverDirection::Inactive {
-+                                self.rtp_transceivers[i]
-+                                    .stop(&self.media_engine, &mut self.interceptor)?;
-+                            }
-                             Some(&mut self.rtp_transceivers[i])
-                         } else {
-                             RTCPeerConnection::satisfy_type_and_direction(
-@@ -1487,7 +1496,11 @@
-                         };
- 
-                         if let Some(transceiver) = transceiver {
--                            transceiver.set_codec_preferences_from_remote_description(
-+                            // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
-+                            transceiver.set_current_remote_direction(direction);
-+
-+                            // Musivum's patch: the preferences stay, as pion's do.
-+                            transceiver.set_remote_codecs_from_remote_description(
-                                 media,
-                                 &self.media_engine,
-                             )?;
-@@ -1526,6 +1539,8 @@
-                             // is later rolled back, the transceiver is stopped and removed
-                             // (RFC 9429, Section 5.7) — unless a track is attached via add_track.
-                             transceiver.set_created_by_remote_description(true);
-+                            // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
-+                            transceiver.set_current_remote_direction(direction);
- 
-                             self.add_rtp_transceiver(transceiver);
-                         }
-@@ -1570,10 +1585,9 @@
- 
-                         transceiver.set_current_direction(direction);
- 
--                        transceiver.set_codec_preferences_from_remote_description(
--                            media,
--                            &self.media_engine,
--                        )?;
-+                        // Musivum's patch: the preferences stay, as pion's do.
-+                        transceiver
-+                            .set_remote_codecs_from_remote_description(media, &self.media_engine)?;
-                     }
-                 }
+@@ -1486,6 +1486,26 @@
              }
-@@ -2039,13 +2053,19 @@
-         // role — but if it somehow is not resolved, there is no correct parity to pick, and
-         // "wait for the connected procedure" is the right answer rather than an error. That is
-         // the ordinary path for every channel created before negotiation.
-+        //
-+        // Musivum: only an association whose handshake is complete. One that is still
-+        // handshaking (on either side, from the INIT until the COOKIE ECHO or ACK) is in the
-+        // map already, and a channel dialed on it could stay connecting: its DATA_CHANNEL_OPEN
-+        // did not reach the peer, and the connected procedure passes it over as dialed. Such a
-+        // channel waits for that procedure, as one made before the association is.
-         let dtls_role = self.dtls_transport().role();
-         if let Some(handle) = self
-             .sctp_transport()
-             .sctp_associations
--            .keys()
--            .next()
--            .copied()
-+            .iter()
-+            .find(|(_, association)| !association.is_handshaking())
-+            .map(|(handle, _)| *handle)
-             && matches!(dtls_role, RTCDtlsRole::Client | RTCDtlsRole::Server)
-         {
-             let max_channels = self.sctp_transport().max_channels();
-@@ -2145,10 +2165,9 @@
+ 
+             if !we_offer {
++                // musivum: a section that a remote offer makes inactive stops its transceiver,
++                // as pion's `SetRemoteDescription` does (pion/webrtc as LiveKit builds it:
++                // livekit/webrtc-pion v4.2.25-warp.5) and as the crate did up to 0.21.3. 0.21.4
++                // (webrtc-rs/rtc#377) stops one only for a rejected section, and 0.21.5 (#382)
++                // mutes the remote track of an inactive one. A client that unpublishes a track (removeTrack on a sendonly transceiver) offers
++                // its section inactive, and the stop is what unbinds the receiver's streams and
++                // so ends the track. Stopped as pion's, the answer keeps the section, inactive.
++                for media in &parsed_remote_description.media_descriptions {
++                    if !media.is_rejected()
++                        && get_peer_direction(parsed_remote_description, media)
++                            == RTCRtpTransceiverDirection::Inactive
++                        && let Some(i) = get_mid_value(media)
++                            .and_then(|mid| Self::find_by_mid(mid, &self.rtp_transceivers))
++                        && !self.rtp_transceivers[i].stopped()
++                    {
++                        self.rtp_transceivers[i]
++                            .stop_as_pion(&self.media_engine, &mut self.interceptor)?;
++                        self.end_remote_track(now, i);
++                    }
++                }
+                 let count = self.rtp_transceivers.len();
+                 Self::apply_offered_sections(
+                     parsed_remote_description,
+@@ -2122,10 +2142,9 @@
          let (track, send_encodings, codec_preferences) =
              self.normalize_sender_track(track, send_encodings)?;
          for (id, transceiver) in self.rtp_transceivers.iter_mut().enumerate() {
@@ -149,141 +106,20 @@ diff -ruN a/src/peer_connection/mod.rs b/src/peer_connection/mod.rs
                  let mut sender =
                      RTCRtpSenderInternal::new(track.kind(), track, vec![], send_encodings);
  
-@@ -2827,6 +2846,34 @@
-         assert_ne!(a_ice, b_ice);
-     }
- 
-+    /// musivum: an established association, as SCTP-over-SDP (SNAP) sets one up: both INITs
-+    /// are known up front, so it is established without a handshake on the wire (upstream's
-+    /// helper of webrtc-rs/rtc#385, after 0.21.4).
-+    fn established_association() -> (AssociationHandle, sctp::Association) {
-+        use sctp::{
-+            ClientConfig, Endpoint, EndpointConfig, LocalInit, RemoteInit, TransportConfig,
-+        };
-+        let config = TransportConfig::default();
-+        let peer = LocalInit::generate(&config);
-+        let remote = RemoteInit::parse(&peer.chunk_bytes()).unwrap();
-+        let mut endpoint = Endpoint::new(
-+            "127.0.0.1:5000".parse().unwrap(),
-+            shared::TransportProtocol::UDP,
-+            std::sync::Arc::new(EndpointConfig::new()),
-+            None,
-+        );
-+        let (handle, association) = endpoint
-+            .connect_with_snap(
-+                ClientConfig::default(),
-+                "127.0.0.1:5001".parse().unwrap(),
-+                LocalInit::generate(&config),
-+                &remote,
-+            )
-+            .unwrap();
-+        assert!(!association.is_handshaking() && !association.is_closed());
-+        (handle, association)
-+    }
-+
-     #[test]
-     fn create_data_channel_dials_immediately_when_sctp_association_present() {
-         let mut pc = RTCPeerConnectionBuilder::new()
-@@ -2839,9 +2886,12 @@
-         // after `prepare_transport` has settled the role. Without it there is no correct
-         // stream-id parity to pick and the channel would rightly defer (RFC 8832 §6).
-         pc.dtls_transport_mut().dtls_role = RTCDtlsRole::Client;
-+        // musivum: an established association, as `create_data_channel` dials only on one whose
-+        // handshake is complete (see MUSIVUM.md); `Association::default()` is still handshaking.
-+        let (handle, association) = established_association();
-         pc.sctp_transport_mut()
-             .sctp_associations
--            .insert(AssociationHandle(0), sctp::Association::default());
-+            .insert(handle, association);
- 
-         let _dc = pc.create_data_channel("test", None).unwrap();
- 
-diff -ruN a/src/peer_connection/transport/dtls/mod.rs b/src/peer_connection/transport/dtls/mod.rs
---- a/src/peer_connection/transport/dtls/mod.rs
-+++ b/src/peer_connection/transport/dtls/mod.rs
-@@ -15,7 +15,7 @@
- use shared::error::{Error, Result};
- use shared::{TransportContext, TransportProtocol};
- use std::sync::Arc;
--use std::time::SystemTime;
-+use std::time::{Duration, SystemTime};
- 
- pub(crate) mod client_start;
- pub(crate) mod fingerprint;
-@@ -65,6 +65,8 @@
-     pub(crate) allow_insecure_verification_algorithm: bool,
-     pub(crate) disable_certificate_fingerprint_verification: bool,
-     pub(crate) replay_protection: ReplayProtection,
-+    // musivum: see `SettingEngineBuilder::with_dtls_retransmission_interval`
-+    pub(crate) dtls_retransmission_interval: Option<Duration>,
- }
- 
- pub(crate) struct RTCDtlsTransportConfig {
-@@ -78,6 +80,7 @@
-     pub(crate) allow_insecure_verification_algorithm: bool,
-     pub(crate) disable_certificate_fingerprint_verification: bool,
-     pub(crate) replay_protection: ReplayProtection,
-+    pub(crate) dtls_retransmission_interval: Option<Duration>,
-     pub(crate) crypto_provider: Arc<dyn RTCCryptoProvider>,
- }
- 
-@@ -94,6 +97,7 @@
-             allow_insecure_verification_algorithm,
-             disable_certificate_fingerprint_verification,
-             replay_protection,
-+            dtls_retransmission_interval,
-             crypto_provider,
-         } = config;
-         if !certificates.is_empty() {
-@@ -131,6 +135,7 @@
-             allow_insecure_verification_algorithm,
-             disable_certificate_fingerprint_verification,
-             replay_protection,
-+            dtls_retransmission_interval,
-             crypto_provider,
-         })
-     }
-@@ -255,8 +260,11 @@
-             Some(mtu) => builder.with_mtu(mtu),
-             None => builder,
-         };
-+        // musivum: a retransmission interval of zero is the dtls crate's default (1 s)
-+        let flight_interval = self.dtls_retransmission_interval.unwrap_or_default();
-         Ok(Arc::new(
-             builder
-+                .with_flight_interval(flight_interval)
-                 .with_crypto_provider(self.crypto_provider.clone())
-                 .with_certificates(vec![certificate])
-                 .with_srtp_protection_profiles(profiles)
-@@ -410,6 +418,7 @@
-             allow_insecure_verification_algorithm: false,
-             disable_certificate_fingerprint_verification: false,
-             replay_protection: ReplayProtection::default(),
-+            dtls_retransmission_interval: None,
-             crypto_provider: crypto::default_provider().expect("test crypto provider"),
-         })
-         .expect("a self-signed ECDSA certificate is generated when none is supplied")
-@@ -531,6 +540,7 @@
-                 allow_insecure_verification_algorithm: false,
-                 disable_certificate_fingerprint_verification: false,
-                 replay_protection: ReplayProtection::default(),
-+                dtls_retransmission_interval: None,
-                 crypto_provider: provider.clone(),
-             })
-         };
 diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 --- a/src/rtp_transceiver/internal.rs
 +++ b/src/rtp_transceiver/internal.rs
-@@ -4,7 +4,7 @@
- use crate::rtp_transceiver::rtp_receiver::internal::RTCRtpReceiverInternal;
- use crate::rtp_transceiver::rtp_sender::internal::RTCRtpSenderInternal;
- use crate::rtp_transceiver::rtp_sender::rtp_codec::{
--    CodecMatch, codec_parameters_fuzzy_search, find_rtx_payload_type,
-+    CodecMatch, codec_parameters_fuzzy_search, filter_unattached_rtx, find_rtx_payload_type,
- };
- use crate::rtp_transceiver::rtp_sender::{RTCRtpCodecParameters, RtpCodecKind};
- use crate::rtp_transceiver::{
-@@ -33,6 +33,10 @@
+@@ -25,6 +25,9 @@
+     Stopped,
+     // The final answer committed rejection. Keep the slot to preserve other handle IDs.
+     Retired,
++    // musivum: stopped as pion's `RTPTransceiver.Stop` stops one (`stop_as_pion`): the section
++    // stays in this side's descriptions, inactive, and is not rejected.
++    StoppedAsPion,
+ }
+ 
+ /// Represents a permanent pairing of an RTP sender and RTP receiver that share a common mid.
+@@ -41,6 +44,10 @@
      receiver: Option<RTCRtpReceiverInternal>,
      direction: RTCRtpTransceiverDirection,
      current_direction: RTCRtpTransceiverDirection,
@@ -291,44 +127,68 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 +    // (pion's `currentRemoteDirection`), which `add_track` checks before it reuses the
 +    // transceiver (`is_send_allowed`).
 +    current_remote_direction: RTCRtpTransceiverDirection,
-     preferred_codecs: Vec<RTCRtpCodecParameters>,
-     stopped: bool,
-     /// Whether this transceiver was implicitly created while applying a remote offer
-@@ -52,6 +56,7 @@
+     /// Whether the last answer lets this side send. `None` before the first one.
+     may_send: Option<bool>,
+     /// The codecs descriptions are written from: the application's preferences, or else ones
+@@ -88,6 +95,7 @@
              //.field("receiver", &self.receiver)
              .field("direction", &self.direction)
              .field("current_direction", &self.current_direction)
 +            .field("current_remote_direction", &self.current_remote_direction)
              .field("preferred_codecs", &self.preferred_codecs)
-             .field("stopped", &self.stopped)
+             .field("stop_state", &self.stop_state)
              .finish()
-@@ -84,6 +89,7 @@
+@@ -120,6 +128,7 @@
              },
              direction: init.direction,
              current_direction: RTCRtpTransceiverDirection::Unspecified,
 +            current_remote_direction: RTCRtpTransceiverDirection::Unspecified,
+             may_send: None,
              preferred_codecs: vec![],
-             stopped: false,
-             created_by_remote_description: false,
-@@ -225,6 +231,8 @@
-                 return Err(Error::ErrRTPTransceiverCodecUnsupported);
-             }
-         }
-+        // Musivum's patch: as pion's `RTPTransceiver.SetCodecPreferences` keeps them.
-+        let codecs = filter_unattached_rtx(codecs);
+             preferred_by_application: false,
+@@ -293,6 +302,32 @@
+         Ok(())
+     }
  
-         if let Some(sender) = self.sender_mut() {
-             sender.set_codec_preferences(codecs.clone());
-@@ -279,6 +287,8 @@
++    /// musivum: pion's `RTPTransceiver.Stop` (pion/webrtc as LiveKit builds it:
++    /// livekit/webrtc-pion v4.2.25-warp.5): the sender and the receiver stop, and the
++    /// transceiver is inactive for good. Unlike `stop` and `begin_stop` (webrtc-rs/rtc#416, in
++    /// 0.21.5), its section is not rejected (port 0) in this side's next offer or answer: it
++    /// stays there, inactive, as pion's does and as this crate's did up to 0.21.4. It is
++    /// stopped for everything else.
++    pub(crate) fn stop_as_pion(
++        &mut self,
++        media_engine: &MediaEngine,
++        interceptor: &mut dyn Interceptor,
++    ) -> Result<()> {
++        if self.stopped() {
++            return Ok(());
++        }
++        self.begin_stop(media_engine, interceptor)?;
++        self.direction = RTCRtpTransceiverDirection::Inactive;
++        self.stop_state = StopState::StoppedAsPion;
++        Ok(())
++    }
++
++    /// musivum: whether the transceiver was stopped with `stop_as_pion`, and so keeps its
++    /// section, inactive, until the other side rejects it.
++    pub(crate) fn stopped_as_pion(&self) -> bool {
++        self.stop_state == StopState::StoppedAsPion
++    }
++
+     /// Sets the application's preferred codec list for this transceiver.
+     ///
+     /// This overrides the default codec preferences from the media engine. If an empty list is
+@@ -567,6 +602,8 @@
      pub(crate) fn disassociate(&mut self) {
          self.mid = None;
          self.current_direction = RTCRtpTransceiverDirection::Unspecified;
 +        // musivum: and what the remote offer said of the section.
 +        self.current_remote_direction = RTCRtpTransceiverDirection::Unspecified;
-     }
- 
-     pub(crate) fn set_current_direction(&mut self, d: RTCRtpTransceiverDirection) {
-@@ -290,6 +300,45 @@
+         self.may_send = None;
+         self.remote_codecs = None;
+         self.offered_codecs.clear();
+@@ -589,6 +626,45 @@
          }
      }
  
@@ -338,7 +198,7 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 +    }
 +
 +    /// musivum: pion's `RTPTransceiver.isSendAllowed` (pion/webrtc v4, as LiveKit builds it:
-+    /// livekit/webrtc-pion v4.2.18-warp.7), whether `add_track` may give this transceiver a
++    /// livekit/webrtc-pion v4.2.25-warp.5), whether `add_track` may give this transceiver a
 +    /// track of `kind` to send: one of that kind, not stopped, without a sender, whose current
 +    /// direction is not one it sends in, and whose section the other side's latest offer did
 +    /// not mark sendonly or inactive (that side would not receive what is sent there; a
@@ -346,7 +206,7 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 +    /// transceiver of the kind without a sender, the one that received the other side's own
 +    /// track too, and made it sendrecv.
 +    pub(crate) fn is_send_allowed(&self, kind: RtpCodecKind) -> bool {
-+        if self.stopped || self.kind != kind || self.sender.is_some() {
++        if self.stopped() || self.kind != kind || self.sender.is_some() {
 +            return false;
 +        }
 +
@@ -373,169 +233,41 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
 +
      // match codecs from remote description, used when remote is offerer and creating a transceiver
      // from remote description with the aim of keeping order of codecs in remote description.
-     pub(crate) fn set_codec_preferences_from_remote_description(
-@@ -297,6 +346,19 @@
-         media: &MediaDescription,
-         media_engine: &MediaEngine,
-     ) -> Result<()> {
-+        let codecs = self.set_remote_codecs_from_remote_description(media, media_engine)?;
-+        self.set_codec_preferences(codecs, media_engine)
+     // The application's preferences, if it set any, stay as they are.
+diff -ruN a/src/rtp_transceiver/mod.rs b/src/rtp_transceiver/mod.rs
+--- a/src/rtp_transceiver/mod.rs
++++ b/src/rtp_transceiver/mod.rs
+@@ -357,6 +357,30 @@
+         Ok(())
+     }
+ 
++    /// musivum: stops the transceiver as pion's `RTPTransceiver.Stop` does: the sender and the
++    /// receiver stop, and the transceiver is inactive for good, as with [`Self::stop`]; but its
++    /// media section is not rejected in the next offer or answer. It stays there, inactive.
++    ///
++    /// # Errors
++    ///
++    /// Returns an error if the sender's interceptor bindings cannot be torn down.
++    pub fn stop_as_pion(&mut self) -> Result<()> {
++        // peer_connection is mutable borrow, its rtp_transceivers won't be resized,
++        // so, [self.id] here is safe.
++        let transceiver = &mut self.peer_connection.rtp_transceivers[self.id];
++        if transceiver.stopped() {
++            return Ok(());
++        }
++        transceiver.stop_as_pion(
++            &self.peer_connection.media_engine,
++            &mut self.peer_connection.interceptor,
++        )?;
++        let now = self.peer_connection.pipeline_context.now;
++        self.peer_connection.end_remote_track(now, self.id);
++        self.peer_connection.on_transceiver_changed();
++        Ok(())
 +    }
 +
-+    // Musivum's patch: a remote description for a transceiver that was there before it keeps
-+    // the codec preferences, as pion's does (it sets them only for a transceiver a remote offer
-+    // creates, above), where this crate replaced them each time. What the description gives is
-+    // what the receiver maps incoming payload types through, and is returned.
-+    pub(crate) fn set_remote_codecs_from_remote_description(
-+        &mut self,
-+        media: &MediaDescription,
-+        media_engine: &MediaEngine,
-+    ) -> Result<Vec<RTCRtpCodecParameters>> {
-         let mut remote_codecs = codecs_from_media_description(media)?;
- 
-         // make a copy as this slice is modified
-@@ -387,6 +449,15 @@
-             }
-         }
- 
--        self.set_codec_preferences(filtered_codecs, media_engine)
-+        // The sender's parameters are made anew with its codecs as they are, as at every remote
-+        // description before (what the media engine negotiated may have changed).
-+        if let Some(sender) = self.sender_mut() {
-+            let send_codecs = sender.get_send_codecs().to_vec();
-+            sender.set_codec_preferences(send_codecs);
-+        }
-+        if let Some(receiver) = self.receiver_mut() {
-+            receiver.set_remote_codecs(filtered_codecs.clone());
-+        }
-+        Ok(filtered_codecs)
-     }
- }
-diff -ruN a/src/rtp_transceiver/rtp_receiver/internal.rs b/src/rtp_transceiver/rtp_receiver/internal.rs
---- a/src/rtp_transceiver/rtp_receiver/internal.rs
-+++ b/src/rtp_transceiver/rtp_receiver/internal.rs
-@@ -7,8 +7,8 @@
- };
- use crate::rtp_transceiver::rtp_sender::rtp_capabilities::RTCRtpCapabilities;
- use crate::rtp_transceiver::rtp_sender::rtp_codec::{
--    CodecMatch, RtpCodecKind, codec_parameters_fuzzy_search, find_fec_payload_type,
--    find_rtx_payload_type, is_repair_codec, parse_rtx_apt,
-+    CodecMatch, RtpCodecKind, codec_parameters_fuzzy_search, filter_unattached_rtx,
-+    find_fec_payload_type, find_rtx_payload_type,
- };
- use crate::rtp_transceiver::rtp_sender::rtp_codec_parameters::RTCRtpCodecParameters;
- use crate::rtp_transceiver::rtp_sender::rtp_coding_parameters::RTCRtpCodingParameters;
-@@ -39,6 +39,9 @@
- 
-     receive_codings: Vec<RTCRtpCodingParameters>,
-     receive_codecs: Vec<RTCRtpCodecParameters>,
-+    // Musivum's patch: the codecs the latest remote description gave this receiver's media
-+    // section, see `get_codec_preferences`.
-+    remote_codecs: Option<Vec<RTCRtpCodecParameters>>,
- 
-     last_returned_parameters: Option<RTCRtpReceiveParameters>,
- }
-@@ -54,6 +57,7 @@
-             receive_codings,
- 
-             receive_codecs: vec![],
-+            remote_codecs: None,
-             last_returned_parameters: None,
-         }
-     }
-@@ -138,45 +142,32 @@
-     ) -> Vec<RTCRtpCodecParameters> {
-         let media_engine_codecs = media_engine.get_codecs_by_kind(kind);
-         if codecs.is_empty() {
--            return media_engine_codecs;
-+            return filter_unattached_rtx(media_engine_codecs);
-         }
-         let mut filtered_codecs = vec![];
-         for codec in codecs {
-             let (c, match_type) =
-                 codec_parameters_fuzzy_search(&codec.rtp_codec, &media_engine_codecs);
-             if match_type != CodecMatch::None {
--                filtered_codecs.push(c);
-+                // Musivum's patch: the preferred codec, as pion's `RTPTransceiver.getCodecs`
-+                // keeps it (its fmtp line, its payload type, of its feedback what the media
-+                // engine has for the codec), where this crate took the media engine's.
-+                let mut codec = codec.clone();
-+                if codec.payload_type == 0 {
-+                    codec.payload_type = c.payload_type;
-+                }
-+                codec
-+                    .rtp_codec
-+                    .rtcp_feedback
-+                    .retain(|feedback| c.rtp_codec.rtcp_feedback.contains(feedback));
-+                filtered_codecs.push(codec);
-             }
-         }
- 
--        // Repair codecs survive the filter. They are not alternative media formats to choose
--        // between — they accompany whichever primary was chosen — so W3C `setCodecPreferences`
--        // leaves them in place, and dropping them here would produce an offer no peer can act on:
--        // an `a=ssrc-group:FEC-FR` naming a repair SSRC with no `a=rtpmap:<pt> flexfec-03/90000`
--        // to give it a format, and likewise `a=ssrc-group:FID` with no `rtx` codec.
--        for codec in &media_engine_codecs {
--            if !is_repair_codec(&codec.rtp_codec)
--                || filtered_codecs
--                    .iter()
--                    .any(|filtered| filtered.payload_type == codec.payload_type)
--            {
--                continue;
--            }
--
--            // An RTX codec repairs one specific primary (RFC 4588 `apt`), so it belongs here only
--            // when that primary survived. FEC and RED are not bound to a payload type and always do.
--            if let Some(apt) = parse_rtx_apt(&codec.rtp_codec.sdp_fmtp_line)
--                && !filtered_codecs
--                    .iter()
--                    .any(|filtered| filtered.payload_type == apt)
--            {
--                continue;
--            }
--
--            filtered_codecs.push(codec.clone());
--        }
--
--        filtered_codecs
-+        // Musivum's patch: what the preferences leave out stays out, and an RTX whose codec is
-+        // not there goes, as pion's `RTPTransceiver.getCodecs` has it; this crate added the
-+        // media engine's repair codecs (RTX of a kept codec, FEC, RED) back.
-+        filter_unattached_rtx(filtered_codecs)
-     }
- 
-     pub(crate) fn get_coding_parameters(&self) -> &[RTCRtpCodingParameters] {
-@@ -198,8 +189,14 @@
-         // self.last_returned_parameters = None;
-     }
- 
-+    // Musivum's patch: every caller of this function maps incoming payload types through what
-+    // it gives. That is the codecs the latest remote description gave this media section (pion
-+    // maps them through its media engine, which has what was negotiated), and the preferences
-+    // only until there is one, since the preferences no longer follow remote descriptions.
-     pub(crate) fn get_codec_preferences(&self) -> &[RTCRtpCodecParameters] {
--        &self.receive_codecs
-+        self.remote_codecs
-+            .as_deref()
-+            .unwrap_or(&self.receive_codecs)
-     }
- 
-     pub(crate) fn set_codec_preferences(&mut self, codecs: Vec<RTCRtpCodecParameters>) {
-@@ -207,6 +204,13 @@
-         self.last_returned_parameters = None;
-     }
- 
-+    // Musivum's patch: see `get_codec_preferences`. The parameters are made anew, as at every
-+    // remote description before: what the media engine negotiated may have changed.
-+    pub(crate) fn set_remote_codecs(&mut self, codecs: Vec<RTCRtpCodecParameters>) {
-+        self.remote_codecs = Some(codecs);
-+        self.last_returned_parameters = None;
-+    }
-+
-     pub(crate) fn set_track(&mut self, track: MediaStreamTrack) {
-         self.track = track;
-     }
+     /// Returns `true` if this transceiver has been stopped.
+     ///
+     /// Stopping is irreversible: a stopped transceiver no longer sends or
 diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp_sender/internal.rs
 --- a/src/rtp_transceiver/rtp_sender/internal.rs
 +++ b/src/rtp_transceiver/rtp_sender/internal.rs
@@ -547,58 +279,49 @@ diff -ruN a/src/rtp_transceiver/rtp_sender/internal.rs b/src/rtp_transceiver/rtp
  use crate::rtp_transceiver::rtp_sender::rtp_capabilities::RTCRtpCapabilities;
  use crate::rtp_transceiver::rtp_sender::rtp_codec::{
      CodecMatch, RtpCodecKind, codec_parameters_fuzzy_search, find_fec_payload_type,
-@@ -229,7 +230,11 @@
+@@ -40,6 +41,8 @@
+     /// The stream id and track id the sender announces in `a=msid`: its first track's. They stay
+     /// the same when the track is replaced, as in browsers, so that a later renegotiation does
+     /// not present the remote with a different track on the same RTP streams.
++    ///
++    /// musivum: they are the current track's, as in pion: `replace_track` sets them.
+     msid_stream_id: MediaStreamId,
+     msid_track_id: MediaStreamTrackId,
+     /// Encoding parameters for each simulcast/layered encoding
+@@ -244,7 +247,15 @@
              let mut rtp_parameters = media_engine
                  .get_rtp_parameters_by_kind(self.kind(), RTCRtpTransceiverDirection::Sendonly);
  
 -            rtp_parameters.codecs = self.send_codecs.clone();
 +            // Musivum's patch: the transceiver's codecs, as pion's `RTPSender.GetParameters`
-+            // gives them (the media engine's of this kind until preferences are set), where
-+            // this crate gave the preferences only.
-+            rtp_parameters.codecs =
-+                RTCRtpReceiverInternal::get_codecs(&self.send_codecs, self.kind(), media_engine);
++            // gives them: the media engine's of this kind until the sender has codecs of its
++            // own (from codec preferences, a track's encodings or a negotiation), where this
++            // crate gave none until then.
++            rtp_parameters.codecs = if self.send_codecs.is_empty() {
++                RTCRtpReceiverInternal::get_codecs(&[], self.kind(), media_engine)
++            } else {
++                self.send_codecs.clone()
++            };
  
              self.last_returned_parameters = Some(RTCRtpSendParameters {
                  rtp_parameters,
-diff -ruN a/src/rtp_transceiver/rtp_sender/rtp_codec.rs b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
---- a/src/rtp_transceiver/rtp_sender/rtp_codec.rs
-+++ b/src/rtp_transceiver/rtp_sender/rtp_codec.rs
-@@ -254,21 +254,23 @@
-         .find_map(|value| value.trim().parse::<PayloadType>().ok())
- }
+@@ -261,7 +272,7 @@
+     /// The new track is sent on the RTP streams already set up for this sender, so it must be
+     /// of the sender's kind and carry the same SSRCs, RTX and FEC SSRCs and RIDs: those are
+     /// what the sender announces in SDP and binds to the interceptors. The sender's associated
+-    /// media streams and its `a=msid` do not change.
++    /// media streams do not change. musivum: its `a=msid` names the new track, as pion's does.
+     ///
+     /// # Parameters
+     ///
+@@ -282,6 +293,10 @@
+             return Err(Error::ErrRTPSenderNewTrackHasIncorrectKind);
+         }
+         self.sender_track = self.on_send_encodings(track)?;
++        // musivum: the next description names the new track in `a=msid`, as pion's does (it
++        // writes the sender's current track there) and this crate did before 0.21.5.
++        self.msid_stream_id = self.sender_track.stream_id().clone();
++        self.msid_track_id = self.sender_track.track_id().clone();
  
--/// Whether `codec` repairs another stream rather than carrying media of its own.
--///
--/// Covers retransmission (RTX, RFC 4588) and forward error correction (FlexFEC, ULPFEC, RED).
--/// These are not alternative media formats a peer chooses between — they accompany whichever
--/// primary codec was chosen — which is why codec preferences leave them in place. See
--/// [setCodecPreferences](https://www.w3.org/TR/webrtc/#dom-rtcrtptransceiver-setcodecpreferences):
--///
--/// > Codecs of type RTX, RED and FEC are always supported […] and are not affected by this method.
--pub(crate) fn is_repair_codec(codec: &RTCRtpCodec) -> bool {
--    let mime_type = codec.mime_type.to_lowercase();
--    let subtype = mime_type
--        .split_once('/')
--        .map_or(mime_type.as_str(), |(_, subtype)| subtype);
--
--    matches!(subtype, "rtx" | "ulpfec" | "red") || subtype.starts_with("flexfec")
-+/// Musivum's patch: pion's `filterUnattachedRTX`, which takes the RTX codecs whose primary
-+/// codec (their `apt`) is not among `codecs` away. It takes the place of `is_repair_codec`,
-+/// with which the transceiver's codecs added the media engine's repair codecs (RTX, FEC, RED)
-+/// to codec preferences that left them out; pion adds nothing.
-+pub(crate) fn filter_unattached_rtx(
-+    mut codecs: Vec<RTCRtpCodecParameters>,
-+) -> Vec<RTCRtpCodecParameters> {
-+    let payload_types: Vec<PayloadType> = codecs.iter().map(|c| c.payload_type).collect();
-+    codecs.retain(|codec| {
-+        !codec
-+            .rtp_codec
-+            .mime_type
-+            .eq_ignore_ascii_case(MIME_TYPE_RTX)
-+            || parse_rtx_apt(&codec.rtp_codec.sdp_fmtp_line)
-+                .is_some_and(|apt| payload_types.contains(&apt))
-+    });
-+    codecs
- }
- 
- // For now, only FlexFEC is supported.
+         Ok(())
+     }

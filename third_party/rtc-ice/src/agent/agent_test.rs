@@ -4334,3 +4334,349 @@ fn test_full_controlled_agent_keeps_the_first_nomination() -> Result<()> {
     agent.close()?;
     Ok(())
 }
+
+/// rtc#410: a full controlling agent against a lite controlled one, over an in-memory link
+/// whose NAT can rebind the controlling agent to a new address.
+mod nomination_toward_a_lite_agent {
+    use super::*;
+    use stun::attributes::ATTR_USE_CANDIDATE;
+
+    const CONTROLLING: &str = "10.0.0.1:1000";
+    const LITE: &str = "10.0.0.2:2000";
+    /// Where the controlling agent appears to the lite one before the rebinding (A) and after it
+    /// (B).
+    const A: &str = "198.51.100.1:40000";
+    const B: &str = "198.51.100.1:40001";
+
+    struct Link {
+        now: Instant,
+        controlling: Agent,
+        lite: Agent,
+        /// The controlling agent's address as the lite agent sees it.
+        mapped: SocketAddr,
+        /// For each request the controlling agent sent: whether it carried USE-CANDIDATE, and
+        /// whether the agent had selected a pair when it sent it.
+        controlling_requests: Vec<(bool, bool)>,
+    }
+
+    impl Link {
+        fn new(remote_lite: bool) -> Result<Self> {
+            let now = Instant::now();
+            let config = |lite| {
+                Arc::new(AgentConfig {
+                    lite,
+                    candidate_types: vec![CandidateType::Host],
+                    multicast_dns_mode: crate::mdns::MulticastDnsMode::Disabled,
+                    ..Default::default()
+                })
+            };
+            let mut controlling = Agent::new(now, config(false), test_crypto_provider())?;
+            let mut lite = Agent::new(now, config(true), test_crypto_provider())?;
+            let host = |addr: &str| -> Result<Candidate> {
+                let addr: SocketAddr = addr.parse()?;
+                host_candidate(&addr.ip().to_string(), addr.port())
+            };
+            controlling.add_local_candidate(host(CONTROLLING)?)?;
+            controlling.add_remote_candidate(host(LITE)?)?;
+            lite.add_local_candidate(host(LITE)?)?;
+
+            let (c, l) = (
+                controlling.get_local_credentials().clone(),
+                lite.get_local_credentials().clone(),
+            );
+            controlling.set_remote_lite(remote_lite);
+            controlling.start_connectivity_checks(now, true, l.ufrag, l.pwd)?;
+            lite.start_connectivity_checks(now, false, c.ufrag, c.pwd)?;
+
+            Ok(Self {
+                now,
+                controlling,
+                lite,
+                mapped: A.parse()?,
+                controlling_requests: vec![],
+            })
+        }
+
+        fn step(&mut self) -> Result<()> {
+            let now = self.now;
+            let selected = self.controlling.get_selected_candidate_pair().is_some();
+            while let Some(out) = self.controlling.poll_write() {
+                let mut m = Message::new();
+                m.unmarshal_binary(&out.message)?;
+                if m.typ.class == CLASS_REQUEST {
+                    self.controlling_requests
+                        .push((m.contains(ATTR_USE_CANDIDATE), selected));
+                }
+                let _ = self.lite.handle_read(TaggedBytesMut {
+                    now,
+                    transport: TransportContext {
+                        local_addr: LITE.parse()?,
+                        peer_addr: self.mapped,
+                        ecn: None,
+                        transport_protocol: TransportProtocol::UDP,
+                    },
+                    message: out.message,
+                });
+            }
+            while let Some(out) = self.lite.poll_write() {
+                // The NAT forwards only to the current mapping.
+                if out.transport.peer_addr != self.mapped {
+                    continue;
+                }
+                let _ = self.controlling.handle_read(TaggedBytesMut {
+                    now,
+                    transport: TransportContext {
+                        local_addr: CONTROLLING.parse()?,
+                        peer_addr: LITE.parse()?,
+                        ecn: None,
+                        transport_protocol: TransportProtocol::UDP,
+                    },
+                    message: out.message,
+                });
+            }
+
+            let next = [self.controlling.poll_timeout(), self.lite.poll_timeout()]
+                .into_iter()
+                .flatten()
+                .min()
+                .unwrap_or(now + Duration::from_millis(50));
+            self.now = next.max(now + Duration::from_millis(1));
+            self.controlling.handle_timeout(self.now)?;
+            self.lite.handle_timeout(self.now)?;
+            Ok(())
+        }
+
+        /// Runs for up to `limit` of virtual time, until `done` holds.
+        fn run_until(&mut self, limit: Duration, done: impl Fn(&Self) -> bool) -> Result<bool> {
+            let deadline = self.now + limit;
+            while self.now < deadline {
+                if done(self) {
+                    return Ok(true);
+                }
+                self.step()?;
+            }
+            Ok(done(self))
+        }
+
+        fn connect(&mut self) -> Result<()> {
+            let connected = self.run_until(Duration::from_secs(5), |link| {
+                link.controlling.get_selected_candidate_pair().is_some()
+                    && link.lite.get_selected_candidate_pair().is_some()
+            })?;
+            assert!(connected, "both agents select a pair");
+            assert_eq!(Some(A.parse()?), selected_remote(&self.lite));
+            selection_changes(&mut self.lite);
+            Ok(())
+        }
+
+        /// Rebinds the controlling agent to B and runs for long enough to send keepalives.
+        fn rebind(&mut self) -> Result<bool> {
+            self.mapped = B.parse()?;
+            let b: SocketAddr = B.parse()?;
+            self.run_until(Duration::from_secs(6), |link| {
+                selected_remote(&link.lite) == Some(b)
+            })
+        }
+
+        fn requests_after_selection(&self) -> Vec<bool> {
+            self.controlling_requests
+                .iter()
+                .filter(|(_, selected)| *selected)
+                .map(|(use_candidate, _)| *use_candidate)
+                .collect()
+        }
+    }
+
+    /// A controlling agent told its remote is lite nominates its selected pair on every check of
+    /// it, so the lite agent follows it to its new address at the next keepalive, and the
+    /// selection change is reported.
+    #[test]
+    fn the_lite_agent_follows_a_rebinding() -> Result<()> {
+        let mut link = Link::new(true)?;
+        link.connect()?;
+
+        assert!(link.rebind()?, "the lite agent moved to the new address");
+        assert_eq!(
+            vec![B.parse::<SocketAddr>()?],
+            selection_changes(&mut link.lite)
+        );
+
+        let after = link.requests_after_selection();
+        assert!(!after.is_empty(), "keepalives were sent");
+        assert!(
+            after.iter().all(|&use_candidate| use_candidate),
+            "every check of the selected pair nominates it: {after:?}"
+        );
+        // The controlling agent itself stays on its pair.
+        assert_eq!(Some(LITE.parse()?), selected_remote(&link.controlling));
+
+        link.controlling.close()?;
+        link.lite.close()?;
+        Ok(())
+    }
+
+    /// Unless told its remote is lite, the controlling agent behaves as before: keepalives carry
+    /// no USE-CANDIDATE (a full controlled agent keeps its first nomination anyway, RFC 8445
+    /// Section 8.1.1), so a lite agent does not follow the rebinding.
+    #[test]
+    fn keepalives_do_not_nominate_unless_the_remote_is_lite() -> Result<()> {
+        let mut link = Link::new(false)?;
+        link.connect()?;
+
+        assert!(!link.rebind()?, "without a nomination the lite agent stays");
+        assert_eq!(Some(A.parse()?), selected_remote(&link.lite));
+        let after = link.requests_after_selection();
+        assert!(!after.is_empty(), "keepalives were sent");
+        assert!(
+            after.iter().all(|&use_candidate| !use_candidate),
+            "{after:?}"
+        );
+
+        link.controlling.close()?;
+        link.lite.close()?;
+        Ok(())
+    }
+}
+
+#[test]
+fn mapped_srflx_preserves_hidden_base_for_routing() -> Result<()> {
+    let base: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+    let mut a = Agent::new_with_nat_1to1_ips(
+        Instant::now(),
+        Arc::new(AgentConfig {
+            multicast_dns_mode: MulticastDnsMode::QueryAndGather,
+            multicast_dns_local_ip: Some(base.ip()),
+            ..Default::default()
+        }),
+        test_crypto_provider(),
+        &["203.0.113.1".into()],
+        CandidateType::ServerReflexive,
+    )?;
+    a.add_local_candidate(host_candidate("10.0.0.1", 5000)?)?;
+    let mapped = &a.get_local_candidates()[1];
+    assert_eq!(mapped.base_addr(), base);
+    assert!(mapped.marshal().contains("raddr 0.0.0.0 rport 9"));
+    Ok(())
+}
+
+#[test]
+fn shared_external_address_keeps_both_local_bases() -> Result<()> {
+    let mut a = Agent::new_with_nat_1to1_ips(
+        Instant::now(),
+        Arc::new(AgentConfig::default()),
+        test_crypto_provider(),
+        &["203.0.113.1".into()],
+        CandidateType::Host,
+    )?;
+    a.add_remote_candidate(host_candidate("198.51.100.2", 6000)?)?;
+    for ip in ["10.0.0.1", "10.0.0.2"] {
+        assert!(a.add_local_candidate(host_candidate(ip, 5000)?)?);
+        assert!(!a.add_local_candidate(host_candidate(ip, 5000)?)?);
+        let base = SocketAddr::new(ip.parse().unwrap(), 5000);
+        let index = a
+            .find_local_candidate(base, TransportProtocol::UDP)
+            .unwrap();
+        assert_eq!(a.local_candidates[index].base_addr(), base);
+        assert!(a.find_pair(index, 0).is_some());
+    }
+    assert_eq!(a.candidate_pairs.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn mapped_host_and_srflx_send_one_check_per_base() -> Result<()> {
+    for remote_first in [true, false] {
+        let now = Instant::now();
+        let mut a = Agent::new_with_nat_1to1_ips(
+            now,
+            Arc::new(AgentConfig::default()),
+            test_crypto_provider(),
+            &["203.0.113.1".into()],
+            CandidateType::ServerReflexive,
+        )?;
+        let remote = || host_candidate("198.51.100.2", 6000);
+        if remote_first {
+            a.add_remote_candidate(remote()?)?;
+        }
+        a.add_local_candidate(host_candidate("10.0.0.1", 5000)?)?;
+        if !remote_first {
+            a.add_remote_candidate(remote()?)?;
+        }
+        a.set_remote_credentials("peer".into(), "somepassword".into())?;
+        a.ping_all_candidates(now);
+        assert_eq!(a.get_local_candidates().len(), 2);
+        assert_eq!(a.candidate_pairs.len(), 1);
+        assert_eq!(a.candidate_pairs[0].local_index, 0);
+        assert_eq!(a.pending_binding_requests.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn host_arriving_after_srflx_preserves_the_checklist() -> Result<()> {
+    let now = Instant::now();
+    let mut a = Agent::new(
+        now,
+        Arc::new(AgentConfig::default()),
+        test_crypto_provider(),
+    )?;
+    a.add_remote_candidate(host_candidate("198.51.100.2", 6000)?)?;
+    let srflx = CandidateServerReflexiveConfig {
+        base_config: CandidateConfig {
+            network: "udp".into(),
+            address: "203.0.113.1".into(),
+            port: 5000,
+            component: 1,
+            ..Default::default()
+        },
+        rel_addr: "10.0.0.1".into(),
+        rel_port: 5000,
+        url: None,
+    }
+    .new_candidate_server_reflexive()?;
+    a.add_local_candidate(srflx)?;
+    a.candidate_pairs[0].binding_request_count = 2;
+    a.add_local_candidate(host_candidate("10.0.0.1", 5000)?)?;
+    assert_eq!(a.candidate_pairs.len(), 1);
+    assert_eq!(a.candidate_pairs[0].binding_request_count, 2);
+    assert_eq!(a.candidate_pairs[0].local_index, 1);
+    assert_eq!(
+        a.find_local_candidate("10.0.0.1:5000".parse().unwrap(), TransportProtocol::UDP),
+        Some(1)
+    );
+    Ok(())
+}
+
+#[test]
+fn srflx_only_mapping_uses_the_host_without_advertising_it() -> Result<()> {
+    let now = Instant::now();
+    let mut a = Agent::new_with_nat_1to1_ips(
+        now,
+        Arc::new(AgentConfig {
+            candidate_types: vec![CandidateType::ServerReflexive],
+            ..Default::default()
+        }),
+        test_crypto_provider(),
+        &["203.0.113.1/10.0.0.1".into()],
+        CandidateType::ServerReflexive,
+    )?;
+    assert!(!a.add_local_candidate(host_candidate("10.0.0.2", 5000)?)?);
+    assert!(a.add_local_candidate(host_candidate("10.0.0.1", 5000)?)?);
+    assert!(!a.add_local_candidate(host_candidate("10.0.0.1", 5000)?)?);
+    let candidates = a.get_local_candidates();
+    assert_eq!(candidates.len(), 1);
+    let srflx = &candidates[0];
+    assert_eq!(srflx.candidate_type(), CandidateType::ServerReflexive);
+    assert_eq!(srflx.address(), "203.0.113.1");
+    let base: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+    assert_eq!(srflx.base_addr(), base);
+    assert_eq!(
+        a.find_local_candidate(base, TransportProtocol::UDP),
+        Some(0)
+    );
+    a.add_remote_candidate(host_candidate("198.51.100.2", 6000)?)?;
+    a.set_remote_credentials("peer".into(), "somepassword".into())?;
+    a.ping_all_candidates(now);
+    assert_eq!(a.pending_binding_requests.len(), 1);
+    Ok(())
+}

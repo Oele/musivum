@@ -78,8 +78,8 @@ pub struct SettingEngine {
     /// `SetIgnoreRidPauseForRecv`.
     pub ignore_rid_pause_for_recv: bool,
     /// `SetDTLSRetransmissionInterval`: how long the DTLS handshake waits for an answer to a
-    /// flight before it sends the flight again. `None`: the library's (1 s). `rtc` has the
-    /// setting through Musivum's patch (`third_party/rtc/MUSIVUM.md`).
+    /// flight before it sends the flight again the first time (the wait doubles with each
+    /// time, as pion's). `None`: the library's (1 s). `rtc`'s `with_dtls_flight_interval`.
     pub dtls_retransmission_interval: Option<Duration>,
     /// pion's `DisableActiveTCP`, the other way round and off unless set: whether the
     /// connection has active TCP candidates (one for each address it advertises, with port
@@ -160,10 +160,12 @@ impl SettingEngine {
             .with_srflx_acceptance_min_wait(std(self.srflx_acceptance_min_wait))
             .with_prflx_acceptance_min_wait(std(self.prflx_acceptance_min_wait))
             .with_relay_acceptance_min_wait(std(self.relay_acceptance_min_wait))
-            .with_dtls_retransmission_interval(std(self.dtls_retransmission_interval))
             .with_multicast_dns_mode(self.ice_multicast_dns_mode)
             .with_network_types(self.network_types.clone())
             .with_ignore_rid_pause_for_recv(self.ignore_rid_pause_for_recv);
+        if let Some(interval) = self.dtls_retransmission_interval {
+            builder = builder.with_dtls_flight_interval(interval.to_std());
+        }
         if self.sped {
             builder = builder.with_ice_sped(rtc_engine::IceSpedMode::InBand);
         }
