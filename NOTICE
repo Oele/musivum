@@ -189,8 +189,11 @@ of the crates `rtc`, `rtc-dtls`, `rtc-ice` and `rtc-rtp` of webrtc-rs
 (https://github.com/webrtc-rs/rtc), under the MIT License or the Apache License, Version 2.0,
 with changes documented in each directory's MUSIVUM.md and MUSIVUM.patch. Each directory
 includes LICENSE-MIT and LICENSE-APACHE. The rtc-ice patches follow pion/ice's nomination
-and peer-reflexive candidate handling. The rtc-dtls patches follow pion/dtls's retransmission
-backoff, record nonce construction and handling of repeated client handshake messages.
+and peer-reflexive candidate handling. The rtc-dtls patch follows pion/dtls's retransmission
+interval for each new flight; up to rtc 0.21.4 the rtc-dtls patches also followed pion/dtls's
+retransmission backoff, record nonce construction and handling of repeated client handshake
+messages. The rtc patch follows pion/webrtc's sender codecs, msid of a replaced track,
+transceiver reuse and stop.
 
 crates/musivum/src/sfu/flexfec/fec_rate_table.rs holds libwebrtc's kFecRateTable
 (modules/video_coding/fec_rate_table.h, https://webrtc.googlesource.com/src), as LiveKit

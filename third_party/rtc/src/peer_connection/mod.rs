@@ -1490,9 +1490,10 @@ impl RTCPeerConnection {
                 // as pion's `SetRemoteDescription` does (pion/webrtc as LiveKit builds it:
                 // livekit/webrtc-pion v4.2.25-warp.5) and as the crate did up to 0.21.3. 0.21.4
                 // (webrtc-rs/rtc#377) stops one only for a rejected section, and 0.21.5 (#382)
-                // mutes the remote track of an inactive one. A client that unpublishes a track (removeTrack on a sendonly transceiver) offers
-                // its section inactive, and the stop is what unbinds the receiver's streams and
-                // so ends the track. Stopped as pion's, the answer keeps the section, inactive.
+                // mutes the remote track of an inactive one. A client that unpublishes a track
+                // (removeTrack on a sendonly transceiver) offers its section inactive, and the
+                // stop is what unbinds the receiver's streams and so ends the track. Stopped as
+                // pion's, the answer keeps the section, inactive.
                 for media in &parsed_remote_description.media_descriptions {
                     if !media.is_rejected()
                         && get_peer_direction(parsed_remote_description, media)
