@@ -2,7 +2,7 @@
 // Copyright (c) The Pion community <https://pion.ly>. Licensed under the MIT License.
 // Changes: translated from Go to Rust. `NonceManager` is a trait. The key comes from `rand`'s
 // generator for keys (the thread's, cryptographically secure), where Go's `crypto/rand` cannot
-// fail either.
+// fail either. `Validate` refuses a nonce that is longer than any it makes before decoding it.
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -80,11 +80,17 @@ impl NonceManager for ShortNonceHash {
 
     // Validate checks that nonce is signed and is not expired.
     fn validate(&self, nonce: &str) -> Result<(), Error> {
+        let expected_len = SHORT_NONCE_TIMESTAMP_LEN + self.hmac_len;
+        // Musivum: a byte takes less than two characters in base36. Decoding takes time that
+        // grows with the square of the length, and anybody can send a nonce.
+        if nonce.len() > 2 * expected_len {
+            return Err(Error::InvalidNonce);
+        }
+
         let Some(mut nonce_bytes) = decode_base36(nonce) else {
             return Err(Error::InvalidNonce);
         };
 
-        let expected_len = SHORT_NONCE_TIMESTAMP_LEN + self.hmac_len;
         if nonce_bytes.len() != expected_len {
             // Pad with leadnign zeros if leading zeros were stripped during encoding/decoding.
             if nonce_bytes.len() < expected_len {
