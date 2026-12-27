@@ -5,7 +5,9 @@
 // negroni. Go's `r.BasicAuth()` is `basic_auth` below, written new after RFC 7617 and what
 // Go's net/http takes: the first `Authorization` header, its scheme `Basic ` in any case,
 // the credentials in standard base64 with padding (carriage returns and newlines passed
-// over, as Go's decoder does), cut at the first colon.
+// over, as Go's decoder does), cut at the first colon. The user name and the password are
+// both compared, in a time that does not depend on what they are; the original compares them
+// with `!=` and stops at a wrong user name.
 
 use axum::extract::Request;
 use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
@@ -38,18 +40,24 @@ pub fn gen_basic_auth_middleware(
             return Box::pin(async move { res });
         };
 
-        if given_username != username.as_bytes() {
-            let res = unauthorized();
-            return Box::pin(async move { res });
-        }
-
-        if given_password != password.as_bytes() {
+        let username_matches = constant_time_compare(&given_username, username.as_bytes());
+        let password_matches = constant_time_compare(&given_password, password.as_bytes());
+        if !(username_matches & password_matches) {
             let res = unauthorized();
             return Box::pin(async move { res });
         }
 
         Box::pin(next.run(r))
     }
+}
+
+// `subtle.ConstantTimeCompare(x, y) == 1`: slices of different lengths differ at once, the
+// contents are compared in a time that does not depend on them.
+fn constant_time_compare(x: &[u8], y: &[u8]) -> bool {
+    if x.len() != y.len() {
+        return false;
+    }
+    x.iter().zip(y).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
 /// Go's `r.BasicAuth()`: the user name and password of the request's basic authentication,
