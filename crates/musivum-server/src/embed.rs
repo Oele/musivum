@@ -233,6 +233,12 @@
 //! process has. The `logging` section of the configuration is not applied (that is
 //! `musivum-server`'s `logger`).
 //!
+//! Media is forwarded on threads that log. A subscriber that writes to standard output or
+//! standard error itself makes them wait when whatever reads that is held up (a log daemon on
+//! a disk that stalls, say), and calls stall with them. Give the subscriber a writer that
+//! hands the lines to a thread of its own and does not wait for it, such as
+//! `tracing_appender::non_blocking`.
+//!
 //! # Panics
 //!
 //! Where LiveKit's code would end the process, Musivum panics. With panics that unwind, that
