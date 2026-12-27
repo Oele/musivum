@@ -12,6 +12,15 @@ authors = ["The musivum authors"]
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# A development build keeps the line numbers of a backtrace, for the crates of this workspace
+# only: with full debug information `target` is twice as large, and building the tests again
+# after a change takes more than twice as long.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # rtc's RTP packet with one field more, the padding size that pion's has: see
 # docs/webrtc-library.md and third_party/rtc-rtp/MUSIVUM.md. rtc itself with a sender's codecs, a
 # replaced track's msid, transceiver reuse and stop as pion has them: third_party/rtc/MUSIVUM.md.
