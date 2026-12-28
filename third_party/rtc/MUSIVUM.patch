@@ -43,16 +43,18 @@ diff -ruN a/src/peer_connection/internal.rs b/src/peer_connection/internal.rs
                                  && !t
                                      .get_codecs(&media_engine, DescriptionRole::Answer, &[], &[])
                                      .is_empty()
-@@ -1100,6 +1106,8 @@
+@@ -1100,6 +1106,10 @@
                  None => Self::satisfy_type_and_direction(kind, direction, transceivers),
              };
              if let Some(transceiver) = transceiver {
-+                // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
++                // musivum: pion's `setCurrentRemoteDirection`, for `add_track`, and its wider
++                // direction where the other side sends.
 +                transceiver.set_current_remote_direction(direction);
++                transceiver.receive_as_pion(direction);
                  transceiver.set_codecs_from_remote_description(
                      media,
                      media_engine,
-@@ -1135,6 +1143,9 @@
+@@ -1135,6 +1145,9 @@
              // back, the transceiver is stopped and removed (RFC 9429, Section 5.7) - unless a track
              // is attached via add_track.
              transceiver.set_created_by_remote_description(true);
@@ -189,13 +191,37 @@ diff -ruN a/src/rtp_transceiver/internal.rs b/src/rtp_transceiver/internal.rs
          self.may_send = None;
          self.remote_codecs = None;
          self.offered_codecs.clear();
-@@ -589,6 +626,45 @@
+@@ -589,6 +626,69 @@
          }
      }
  
 +    // musivum: pion's `setCurrentRemoteDirection`, set at every remote offer.
 +    pub(crate) fn set_current_remote_direction(&mut self, d: RTCRtpTransceiverDirection) {
 +        self.current_remote_direction = d;
++    }
++
++    /// musivum: the other side offers to send in a section this side did not receive on: receive
++    /// there from now on, as pion's `SetRemoteDescription` has it. A transceiver that an offer to
++    /// receive made is sendonly, and an answer only takes away from a transceiver's direction, so
++    /// what the other side sends there later was never received.
++    pub(crate) fn receive_as_pion(&mut self, offered: RTCRtpTransceiverDirection) {
++        let direction = match (offered, self.direction()) {
++            (RTCRtpTransceiverDirection::Sendrecv, RTCRtpTransceiverDirection::Sendonly) => {
++                RTCRtpTransceiverDirection::Sendrecv
++            }
++            (
++                RTCRtpTransceiverDirection::Sendrecv | RTCRtpTransceiverDirection::Sendonly,
++                RTCRtpTransceiverDirection::Inactive,
++            ) => RTCRtpTransceiverDirection::Recvonly,
++            _ => return,
++        };
++        if self.stopped() {
++            return;
++        }
++        self.set_direction(direction);
++        if self.receiver.is_none() {
++            self.receiver = Some(RTCRtpReceiverInternal::new(self.kind, vec![]));
++        }
 +    }
 +
 +    /// musivum: pion's `RTPTransceiver.isSendAllowed` (pion/webrtc v4, as LiveKit builds it:

@@ -215,6 +215,14 @@ hard-coded.
    `ReplaceTrack` (a migrating participant's, a returning subscription on a cached
    transceiver), and the client learns from `a=msid` which track a section carries.
    `third_party/rtc` names the current track, as pion does.
+13. **A section first offered to receive on is never received on.** `rtc` makes a sendonly
+   transceiver without a receiver for it, and answers with the directions both sides have. A
+   client that later sends in the same section (a browser's `addTrack` takes a transceiver
+   without a sender) was still answered sendonly, and its media never arrived; pion widens the
+   transceiver's direction at such an offer. LiveKit's own clients publish in a section of
+   their own (`addTransceiver`) and did not meet it. Found on 2026-12-27 by reading upstream's
+   webrtc-rs/rtc#496, which solves it another way after 0.21.5. `third_party/rtc` has pion's
+   rule (`receive_as_pion`).
 
 None of these changes the structure of the port.
 

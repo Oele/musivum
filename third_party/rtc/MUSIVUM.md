@@ -1,8 +1,8 @@
-# rtc, with pion's sender codecs, pion's msid for a replaced track, pion's rule for reusing a transceiver, and pion's stop of a transceiver
+# rtc, with pion's sender codecs, pion's msid for a replaced track, pion's rule for reusing a transceiver, pion's stop of a transceiver, and pion's widening of a direction at an offer
 
 This directory is the crate `rtc` 0.21.5 of webrtc-rs (https://github.com/webrtc-rs/rtc, MIT
 or Apache-2.0: the two licence files here are that repository's) as published on crates.io,
-with four source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
+with five source changes recorded in `MUSIVUM.patch`. Of the published crate only `src`, `Cargo.toml` (unchanged),
 the licences and the README are here: its examples, tests, documents and scripts are not
 needed to build it as a dependency. The README links to the upstream checkout for those files.
 
@@ -108,10 +108,29 @@ unbound). The change breaks one of upstream's tests, `test_answer_direction_foll
 (`tests/answer_direction_hold_unhold.rs`, not in this copy), which expects an inactive offer to
 leave the transceiver as it was: Musivum follows pion there, which takes `a=inactive` for a stop.
 
-The answer to a remote offer is still the crate's intersection of directions, not pion's, which
-changes the transceiver's own direction instead (a sendrecv transceiver becomes sendonly for a
-recvonly section, an inactive one recvonly for a sendrecv or sendonly section); no test and no
-browser check has needed that.
+The fifth change: when a remote offer sends in a section this side did not receive on, the
+section's transceiver receives there from then on, as pion's `SetRemoteDescription` has it
+(livekit/webrtc-pion v4.2.25-warp.5). `RTCRtpTransceiverInternal::receive_as_pion`
+(`src/rtp_transceiver/internal.rs`), called in `apply_offered_sections`
+(`src/peer_connection/internal.rs`), makes a sendonly transceiver sendrecv for a sendrecv
+section, and an inactive one recvonly for a sendrecv or sendonly section, and gives the
+transceiver a receiver if it has none (the crate makes one only for a transceiver made to
+receive; pion always does). A stopped transceiver stays as it is.
+
+Why: a client can offer a section to receive on first and send on it later: a browser's
+`addTrack` takes a transceiver that has no sender yet. The crate makes a sendonly transceiver for
+such an offer, and answers every later one with the directions both sides have, so the answer
+stayed sendonly and what the client sent was never received. LiveKit's own clients publish with
+`addTransceiver`, which makes a new section, so they did not meet it. Upstream's main branch
+makes the transceiver of a recvonly offer recvonly instead (webrtc-rs/rtc#496, after 0.21.5); see
+whether this change can go when the copy moves to a version with it. Test:
+`test_a_section_first_offered_to_receive_on_is_received_on_later`, with media, its directions
+printed by a Go test against pion. It fails on the published crate.
+
+Otherwise the answer to a remote offer is still the crate's intersection of directions, not
+pion's, which also narrows the transceiver's own direction (a sendrecv transceiver becomes
+sendonly for a recvonly section); the answers are the same, as pion widens it again when the
+other side sends.
 
 What went with the move from 0.21.4 to 0.21.5, besides the codecs:
 
@@ -135,4 +154,4 @@ nobody was subscribed to the camera published again in a recycled m-line).
 It is used through `[patch.crates-io]`. To move to a newer rtc: replace the sources with the
 new version's and apply `MUSIVUM.patch` (made with `diff -ruN a/src b/src` against the
 published crate). If the changes are accepted upstream, this directory goes away; the sender's
-codecs, the msid, the transceiver reuse and the stop have not been proposed there.
+codecs, the msid, the transceiver reuse, the stop and the widening have not been proposed there.

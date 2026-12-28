@@ -631,6 +631,30 @@ impl RTCRtpTransceiverInternal {
         self.current_remote_direction = d;
     }
 
+    /// musivum: the other side offers to send in a section this side did not receive on: receive
+    /// there from now on, as pion's `SetRemoteDescription` has it. A transceiver that an offer to
+    /// receive made is sendonly, and an answer only takes away from a transceiver's direction, so
+    /// what the other side sends there later was never received.
+    pub(crate) fn receive_as_pion(&mut self, offered: RTCRtpTransceiverDirection) {
+        let direction = match (offered, self.direction()) {
+            (RTCRtpTransceiverDirection::Sendrecv, RTCRtpTransceiverDirection::Sendonly) => {
+                RTCRtpTransceiverDirection::Sendrecv
+            }
+            (
+                RTCRtpTransceiverDirection::Sendrecv | RTCRtpTransceiverDirection::Sendonly,
+                RTCRtpTransceiverDirection::Inactive,
+            ) => RTCRtpTransceiverDirection::Recvonly,
+            _ => return,
+        };
+        if self.stopped() {
+            return;
+        }
+        self.set_direction(direction);
+        if self.receiver.is_none() {
+            self.receiver = Some(RTCRtpReceiverInternal::new(self.kind, vec![]));
+        }
+    }
+
     /// musivum: pion's `RTPTransceiver.isSendAllowed` (pion/webrtc v4, as LiveKit builds it:
     /// livekit/webrtc-pion v4.2.25-warp.5), whether `add_track` may give this transceiver a
     /// track of `kind` to send: one of that kind, not stopped, without a sender, whose current

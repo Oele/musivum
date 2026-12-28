@@ -193,7 +193,7 @@ and peer-reflexive candidate handling. The rtc-dtls patch follows pion/dtls's re
 interval for each new flight; up to rtc 0.21.4 the rtc-dtls patches also followed pion/dtls's
 retransmission backoff, record nonce construction and handling of repeated client handshake
 messages. The rtc patch follows pion/webrtc's sender codecs, msid of a replaced track,
-transceiver reuse and stop.
+transceiver reuse and stop, and the direction it gives a transceiver at an offer.
 
 crates/musivum/src/sfu/flexfec/fec_rate_table.rs holds libwebrtc's kFecRateTable
 (modules/video_coding/fec_rate_table.h, https://webrtc.googlesource.com/src), as LiveKit

@@ -1106,8 +1106,10 @@ impl RTCPeerConnection {
                 None => Self::satisfy_type_and_direction(kind, direction, transceivers),
             };
             if let Some(transceiver) = transceiver {
-                // musivum: pion's `setCurrentRemoteDirection`, for `add_track`.
+                // musivum: pion's `setCurrentRemoteDirection`, for `add_track`, and its wider
+                // direction where the other side sends.
                 transceiver.set_current_remote_direction(direction);
+                transceiver.receive_as_pion(direction);
                 transceiver.set_codecs_from_remote_description(
                     media,
                     media_engine,

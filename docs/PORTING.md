@@ -42,8 +42,8 @@ and pacing to LiveKit's ported code. str0m, the other candidate, does those itse
 The [WebRTC library notes](webrtc-library.md) describe the experiment, the connection layer
 (shared UDP sockets and ICE over TCP) and the four patched webrtc-rs crates in
 [`third_party/`](../third_party/). They cover RTP padding in `rtc-rtp`, a sender's codecs,
-the `a=msid` of a replaced track, transceiver reuse and stopping in `rtc`, candidate selection
-in `rtc-ice`, and the handshake's retransmission interval in `rtc-dtls`.
+the `a=msid` of a replaced track, transceiver reuse, stopping and direction in `rtc`, candidate
+selection in `rtc-ice`, and the handshake's retransmission interval in `rtc-dtls`.
 
 ## Sources used beyond the listed ones
 

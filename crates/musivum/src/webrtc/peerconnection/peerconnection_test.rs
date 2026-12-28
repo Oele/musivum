@@ -3565,3 +3565,107 @@ async fn test_add_track_takes_only_a_section_the_other_side_receives_on() {
     server.close().unwrap();
     client.close().unwrap();
 }
+
+/// New for Musivum. A client first offers a section to receive on, and later sends on it too,
+/// as a browser's `addTrack` does with a transceiver that has no sender yet. The server
+/// receives there from then on: pion widens the transceiver's direction at the offer
+/// (`SetRemoteDescription`), where `rtc` answered with what the transceiver was made for, and
+/// what the client sent was never received. Three ways: the server has nothing to send there,
+/// it sends a subscribed track, and it sent one that was removed before the client sends. The
+/// directions are what a Go test against LiveKit's pion (livekit/webrtc-pion v4.2.25-warp.5)
+/// printed for the same steps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_a_section_first_offered_to_receive_on_is_received_on_later() {
+    let answered = |server: &Peer| {
+        let answer = server.pc.local_description().unwrap().sdp;
+        assert_eq!(answer.matches("m=audio").count(), 1, "{answer}");
+        audio_codec_lines(&answer).last().cloned().unwrap()
+    };
+    for (subscribes, unsubscribes, expected) in [
+        (false, false, "a=sendrecv"),
+        (true, false, "a=sendrecv"),
+        (true, true, "a=recvonly"),
+    ] {
+        let case = format!("subscribes {subscribes}, unsubscribes {unsubscribes}");
+        let server = Peer::server();
+        let client = Peer::client();
+        client
+            .pc
+            .add_transceiver_from_kind(
+                RtpCodecType::Audio,
+                Some(RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::Recvonly,
+                }),
+            )
+            .unwrap();
+        let subscribed = TestTrack::new("subscribed", RtpCodecType::Audio);
+        let sender = subscribes.then(|| server.pc.add_track(subscribed.clone()).unwrap());
+        negotiate(&client.pc, &server.pc);
+        assert_eq!(answered(&server), "a=sendonly", "{case}");
+        connected(&server, &client).await;
+        let mut sequence_number = 0;
+        if subscribes {
+            eventually_async(|| subscribed.is_bound(), WAIT, TICK).await;
+            send_until_arrived(&mut sequence_number, &[(&subscribed, &client)]).await;
+        }
+        if unsubscribes {
+            server.pc.remove_track(&sender.unwrap()).unwrap();
+            negotiate(&client.pc, &server.pc);
+            assert_eq!(answered(&server), "a=inactive", "{case}");
+        }
+
+        let microphone = TestTrack::new("microphone", RtpCodecType::Audio);
+        client.pc.add_track(microphone.clone()).unwrap();
+        assert_eq!(client.pc.get_transceivers().len(), 1, "{case}");
+        negotiate(&client.pc, &server.pc);
+        assert_eq!(answered(&server), expected, "{case}");
+        eventually_async(|| microphone.is_bound(), WAIT, TICK).await;
+        let mut streams = vec![(&*microphone, &server)];
+        if subscribes && !unsubscribes {
+            streams.push((&*subscribed, &client));
+        }
+        send_until_arrived(&mut sequence_number, &streams).await;
+        assert!(
+            server.track_of(microphone.context().ssrc()).is_some(),
+            "{case}"
+        );
+        client.pc.close().unwrap();
+        server.pc.close().unwrap();
+    }
+}
+
+/// Writes packets on each track until ten more of each have reached the sink of
+/// the other end.
+async fn send_until_arrived(sequence_number: &mut u16, streams: &[(&TestTrack, &Peer)]) {
+    let arrived = || -> Vec<usize> {
+        let count = |(track, to): &(&TestTrack, &Peer)| {
+            let ssrc = track.context().ssrc();
+            let calls = to.sink.calls.lock();
+            calls
+                .iter()
+                .filter(|c| matches!(c, SinkCall::Rtp(s) if *s == ssrc))
+                .count()
+        };
+        streams.iter().map(count).collect()
+    };
+    let before = arrived();
+    for _ in 0..250 {
+        *sequence_number = sequence_number.wrapping_add(1);
+        for (track, _) in streams {
+            let header = header(
+                track.context().ssrc(),
+                track.payload_type(),
+                *sequence_number,
+            );
+            track.writer().write_rtp(&header, &[1; 20]).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if arrived().iter().zip(&before).all(|(now, b)| *now >= b + 10) {
+            return;
+        }
+    }
+    panic!(
+        "not ten more packets of each stream arrived: {before:?}, then {:?}",
+        arrived()
+    );
+}
