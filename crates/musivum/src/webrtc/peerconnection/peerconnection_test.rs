@@ -1864,15 +1864,12 @@ async fn test_data_channel_send_errors_and_listeners() {
     server.pc.close().unwrap();
 }
 
-/// Two connections of one node with settings of their own: one as the node is set up (ICE
-/// lite, the node's addresses), and one that is a full ICE agent, advertises an address of
-/// its own and was given ICE servers, as LiveKit changes its copy of the setting engine for
-/// some clients.
 /// WARP (`enable_warp`: pion's `EnableSped` and `EnableSctpSnap`, as LiveKit builds pion) on the
 /// server. With a client that does it too, the DTLS handshake rides in the ICE checks and the
 /// SCTP handshake is skipped; with one that does not, as no browser does, the connection comes
 /// up as it would without. Either way, whichever side offers, a data channel carries messages
-/// both ways.
+/// both ways. The handshake takes the direct path (`Direct`) when ICE has selected a pair before
+/// a check could carry a flight, which happens now and then: such a connection is made again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_warp() {
     let warp = |setting_engine: SettingEngine| SettingEngine {
@@ -1889,9 +1886,12 @@ async fn test_warp() {
         })
     };
 
-    for server_offers in [false, true] {
-        for client_warp in [true, false] {
-            let what = format!("server offers: {server_offers}, client warp: {client_warp}");
+    for (server_offers, client_warp) in [(false, true), (false, false), (true, true), (true, false)]
+    {
+        let what = format!("server offers: {server_offers}, client warp: {client_warp}");
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
             let server = Peer::new(
                 &Node::new(NodeConfig::default()).unwrap(),
                 warp(SettingEngine {
@@ -1930,9 +1930,18 @@ async fn test_warp() {
 
             let (server_sped, server_snap) = outcomes(&server);
             if client_warp {
-                assert_eq!(server_sped, RTCIceSpedOutcome::Embedded, "{what}");
+                let (client_sped, client_snap) = outcomes(&client);
                 assert_eq!(server_snap, RTCSctpSnapOutcome::Negotiated, "{what}");
-                assert_eq!(outcomes(&client), (server_sped, server_snap), "{what}");
+                assert_eq!(client_snap, RTCSctpSnapOutcome::Negotiated, "{what}");
+                if [server_sped, client_sped] == [RTCIceSpedOutcome::Embedded; 2] {
+                    break;
+                }
+                for sped in [server_sped, client_sped] {
+                    let embedded_or_direct =
+                        [RTCIceSpedOutcome::Embedded, RTCIceSpedOutcome::Direct];
+                    assert!(embedded_or_direct.contains(&sped), "{what}: {sped:?}");
+                }
+                assert!(attempts < 10, "{what}: never embedded");
             } else {
                 let unused = RTCIceSpedOutcome::NotUsed(RTCIceSpedUnusedReason::PeerDidNotRespond);
                 assert_eq!(server_sped, unused, "{what}");
@@ -1942,11 +1951,16 @@ async fn test_warp() {
                     RTCSctpSnapOutcome::NotNegotiated(unsaid),
                     "{what}"
                 );
+                break;
             }
         }
     }
 }
 
+/// Two connections of one node with settings of their own: one as the node is set up (ICE
+/// lite, the node's addresses), and one that is a full ICE agent, advertises an address of
+/// its own and was given ICE servers, as LiveKit changes its copy of the setting engine for
+/// some clients.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_settings_per_connection() {
     // pion's setters that do more than set a field.
