@@ -49,7 +49,9 @@
 //   thread (`block_on`, which tells a multi-threaded runtime so); the channels of `PerformRpc`
 //   are tokio's (see the header of `rtc/participant.rs`). When the participant drops both
 //   without an answer, the wait does not end, as Go's `select` on the two channels does not.
-// - `rtc.Recover` in `rtcSessionWorker` is `rtc::recover_async` around the worker's loop.
+// - `rtc.Recover` in `rtcSessionWorker` is `rtc::recover_async` around the worker's loop. New:
+//   where a panic there does not end the process (`rtc::exit_on_worker_panic`), it ends the
+//   participant's session (`end_session_after_panic`).
 // - `participantReq` is the trait `ParticipantReq`, implemented for the four requests the
 //   original passes as one.
 // - New, a deliberate difference: `set_advertised_turn_tls_port`. The `turns:` URL of the ICE
@@ -310,7 +312,11 @@ impl RoomManager {
         let rooms: Vec<Arc<Room>> = self.lock.read().values().cloned().collect();
 
         for room in rooms {
-            room.close_if_empty();
+            // New: a panic there, which ends the process upstream, must not end the server's
+            // worker that calls this every second, nor keep the other rooms open
+            if rtc::recover(Some(&room.logger()), || room.close_if_empty()).is_err() {
+                rtc::worker_panicked();
+            }
         }
     }
 
@@ -1027,11 +1033,27 @@ impl RoomManager {
         .await;
         // the deferred `rtc.Recover`, which runs first
         if r.is_err() {
-            std::process::exit(1);
+            rtc::worker_panicked();
+            Self::end_session_after_panic(&room, &participant, &p_logger);
         }
 
         debugw!(p_logger, "RTC session finishing", "connID" => request_source.connection_id());
         request_source.close();
+    }
+
+    // New: the participant's worker is gone, so nobody handles its requests any more. The client
+    // is asked to come back with a new session, and the participant leaves the room. Either may
+    // panic too, on the state the first panic left.
+    fn end_session_after_panic(
+        room: &Room,
+        participant: &Arc<dyn types::LocalParticipant>,
+        p_logger: &logger::Logger,
+    ) {
+        let reason = types::ParticipantCloseReason::WorkerPanicked;
+        let _ = rtc::recover(Some(p_logger), || participant.issue_full_reconnect(reason));
+        let _ = rtc::recover(Some(p_logger), || {
+            room.remove_participant(&participant.identity(), &participant.id(), reason);
+        });
     }
 
     // The body of `rtcSessionWorker` after its deferred functions.

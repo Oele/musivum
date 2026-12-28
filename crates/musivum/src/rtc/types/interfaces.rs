@@ -197,6 +197,8 @@ pub enum ParticipantCloseReason {
     AgentError,
     SipTrunkFailure,
     MigrationSyncStateTimeout,
+    // New for Musivum: a worker of the participant panicked, see `rtc::exit_on_worker_panic`.
+    WorkerPanicked,
 }
 
 impl fmt::Display for ParticipantCloseReason {
@@ -235,6 +237,7 @@ impl fmt::Display for ParticipantCloseReason {
             ParticipantCloseReason::AgentError => "AGENT_ERROR",
             ParticipantCloseReason::SipTrunkFailure => "SIP_TRUNK_FAILURE",
             ParticipantCloseReason::MigrationSyncStateTimeout => "MIGRATION_SYNC_STATE_TIMEOUT",
+            ParticipantCloseReason::WorkerPanicked => "WORKER_PANICKED",
         })
     }
 }
@@ -279,9 +282,8 @@ impl ParticipantCloseReason {
             | ParticipantCloseReason::DataChannelError
             | ParticipantCloseReason::MigrateCodecMismatch
             | ParticipantCloseReason::MoveFailed
-            | ParticipantCloseReason::MigrationSyncStateTimeout => {
-                livekit::DisconnectReason::StateMismatch
-            }
+            | ParticipantCloseReason::MigrationSyncStateTimeout
+            | ParticipantCloseReason::WorkerPanicked => livekit::DisconnectReason::StateMismatch,
             ParticipantCloseReason::SignalSourceClose => livekit::DisconnectReason::SignalClose,
             ParticipantCloseReason::RoomClosed => livekit::DisconnectReason::RoomClosed,
             ParticipantCloseReason::UserUnavailable => livekit::DisconnectReason::UserUnavailable,

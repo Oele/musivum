@@ -43,6 +43,8 @@
 //   migration timer runs on a thread of its own (`go_blocking`), since `TransportManager::close`
 //   blocks until the transports' events workers have stopped. `Close` itself never blocks on
 //   them, so it may be called from any callback (the transports' event workers included).
+//   New: a panic of `subscriberRTCPWorker` that does not end the process
+//   (`exit_on_worker_panic` in utils.rs) ends the session with a full reconnect.
 // - The connection layer. A remote track and its receiver come as the layer's seams
 //   (`Arc<dyn webrtc::TrackRemote>`, `Arc<dyn webrtc::RtpReceiver>`); the transport manager
 //   takes the layer's own receiver for `GetPublisherMid`, got back from the seam by downcasting
@@ -121,8 +123,8 @@ use super::{
     SubscribePacer, SubscriptionManager, SubscriptionManagerParams, TransportManager,
     TransportManagerParams, UpDataTrackManager, UpDataTrackManagerParams, UpTrackManager,
     UpTrackManagerParams, WebRtcConfig, bytes_track_id_for_participant_id, codec_priority,
-    is_codec_enabled, logger_with_track, recover_async, select_alternative_audio_codec,
-    select_alternative_video_codec, stream_from_track_source, to_proto_track_kind,
+    is_codec_enabled, logger_with_track, recover, recover_async, select_alternative_audio_codec,
+    select_alternative_video_codec, stream_from_track_source, to_proto_track_kind, worker_panicked,
 };
 use crate::config;
 use crate::go::atomic;
@@ -3903,6 +3905,7 @@ impl ParticipantImpl {
     // subscriberRTCPWorker sends SenderReports periodically when the participant is subscribed to
     // other publishedTracks in the room.
     async fn subscriber_rtcp_worker(p: Weak<ParticipantImpl>, logger: Logger) {
+        let participant = p.clone();
         let worker = async move {
             loop {
                 {
@@ -3977,7 +3980,14 @@ impl ParticipantImpl {
             }
         };
         if recover_async(Some(&logger), worker).await.is_err() {
-            std::process::exit(1);
+            worker_panicked();
+            // New, where the process goes on: without its sender reports the participant cannot
+            // stay as it is, so the client is asked to come back with a new session.
+            if let Some(p) = participant.upgrade() {
+                let _ = recover(Some(&logger), || {
+                    p.issue_full_reconnect(types::ParticipantCloseReason::WorkerPanicked);
+                });
+            }
         }
     }
 

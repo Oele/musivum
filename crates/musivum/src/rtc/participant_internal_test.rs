@@ -67,6 +67,7 @@ use crate::routing::{self, FakeMessageSink};
 use crate::rtc::types::{
     FakeLocalMediaTrack, FakeLocalParticipant, FakeLocalParticipantHelper,
     FakeLocalParticipantListener, FakeMediaTrack, FakeParticipantTelemetryListener, FakeRoom,
+    FakeSubscribedTrack,
 };
 use crate::rtc::{
     DirectionConfig, broadcast_data_message_for_room_from, create_media_engine,
@@ -4987,4 +4988,56 @@ fn has_pending_track(p: &ParticipantImpl, cid: &str) -> bool {
 // `len(p.pendingTracks)`
 fn num_pending_tracks(p: &ParticipantImpl) -> usize {
     p.pending_tracks_lock.read().pending_tracks.len()
+}
+
+// New for Musivum: when the worker of the sender reports panics, the process goes on, and the
+// client is asked to come back with a new session. The panic is that of a subscribed track
+// without a down track, which the original dereferences.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_panic_of_the_sender_report_worker_ends_the_session() {
+    let p = new_participant_for_test_with_opts(
+        "alice",
+        Some(ParticipantOpts {
+            protocol_version: types::ProtocolVersion(16),
+            ..Default::default()
+        }),
+    );
+    let helper = fakes::downcast::<FakeLocalParticipantHelper>(p.helper());
+    helper.resolve_media_track_calls(|_, track_id| {
+        let st = Arc::new(FakeSubscribedTrack::default());
+        st.id_returns(track_id.clone());
+        let track = Arc::new(FakeMediaTrack::default());
+        track.add_subscriber_returns(Ok(Some(st)));
+        types::MediaResolverResult {
+            track: Some(track),
+            has_permission: true,
+            publisher_id: "PA_bob".into(),
+            publisher_identity: "bob".into(),
+            ..Default::default()
+        }
+    });
+    p.subscription_manager
+        .subscribe_to_track(&"TR_bob".into(), true);
+    assert_eq!(1, p.subscription_manager.get_subscribed_tracks().len());
+    let sink = fakes::downcast::<FakeMessageSink>(p.get_response_sink().unwrap());
+
+    ParticipantImpl::subscriber_rtcp_worker(Arc::downgrade(&p), p.get_logger()).await;
+
+    assert!(p.is_closed());
+    assert!(p.is_disconnected());
+    assert_eq!(
+        types::ParticipantCloseReason::WorkerPanicked,
+        p.close_reason()
+    );
+    let leave = (0..sink.write_message_call_count())
+        .find_map(|i| match sink.write_message_args_for_call(i) {
+            routing::Message::SignalResponse(res) => match res.message {
+                Some(livekit::signal_response::Message::Leave(leave)) => Some(leave),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the client is told to leave");
+    assert_eq!(livekit::leave_request::Action::Reconnect, leave.action());
+    assert_eq!(livekit::DisconnectReason::StateMismatch, leave.reason());
 }

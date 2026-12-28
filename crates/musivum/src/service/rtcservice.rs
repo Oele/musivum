@@ -32,6 +32,8 @@
 //   runs without waiting when an upgrade is dropped without being run or `run` is dropped.
 // - `connections` is keyed by a number of the socket's; `DrainConnections` is async.
 //   `drainMessageSource` takes a `write` that returns a future.
+// - New: a panic of the response pump closes the connection where it does not end the process
+//   (`rtc::exit_on_worker_panic`).
 // - `ParticipantInit.reconnect_reason` is the protocol's enum: a reason the protocol does not
 //   know is `RR_UNKNOWN`, where upstream keeps the number.
 // - `livekit.AttrRTCJoinRequestTime` (the protocol's livekit/attrs.go, not ported) is the
@@ -806,7 +808,9 @@ impl RtcUpgrade {
                 let pump_sig_conn = sig_conn.clone();
                 time::spawn(async move {
                     if rtc::recover_async(Some(&pump_logger), pump).await.is_err() {
-                        std::process::exit(1);
+                        // where this returns, closing the connection below ends the session,
+                        // and the client can resume with a new connection
+                        rtc::worker_panicked();
                     }
                     response_pump_done.cancel();
 

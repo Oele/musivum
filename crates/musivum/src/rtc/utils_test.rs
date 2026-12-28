@@ -317,6 +317,32 @@ async fn recover_async_gives_the_result_or_the_panic_and_logs_the_panic() {
     );
 }
 
+// A panic of a worker ends the process only where that was asked for. What it does there is
+// seen in a process of its own: this test, run again with the variable set.
+#[test]
+fn a_worker_that_panicked_ends_the_process_only_where_that_is_asked() {
+    const IN_CHILD: &str = "MUSIVUM_TEST_EXIT_ON_WORKER_PANIC";
+    const NAME: &str = "a_worker_that_panicked_ends_the_process_only_where_that_is_asked";
+
+    worker_panicked();
+    if std::env::var_os(IN_CHILD).is_some() {
+        exit_on_worker_panic();
+        worker_panicked();
+        // not reached: the test would pass, and the process end with 0
+        return;
+    }
+
+    let path = format!("{}::{NAME}", module_path!().split_once("::").unwrap().1);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([path.as_str(), "--exact", "--nocapture"])
+        .env(IN_CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(Some(1), child.status.code(), "{child:?}");
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(out.contains("running 1 test"), "{out}");
+}
+
 #[test]
 fn loggers_get_the_values_of_the_original() {
     let l = logger::get_logger();

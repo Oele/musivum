@@ -24,8 +24,10 @@
 // queue or its ticker, for the test that upstream gives a bare struct. The goroutine of
 // `Stop` is a thread and its channels are `mpsc` channels; a barrier that a stopped queue
 // drops (a second `Stop`) ends that thread and the warning comes at once, where upstream's
-// goroutine blocks for ever and the warning comes after `stopTimeout`. The tests at the end
-// are new: the original has none of the interface.
+// goroutine blocks for ever and the warning comes after `stopTimeout`. A job that panics, or a
+// flush of the statistics, ends the process as in Go only where that is asked for
+// (`rtc::exit_on_worker_panic`); the jobs after it run otherwise. The tests at the end are new:
+// the original has none of the interface.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak, mpsc};
@@ -40,6 +42,7 @@ use crate::protocol::codecs::mime::MimeType;
 use crate::protocol::livekit;
 use crate::protocol::logger;
 use crate::protocol::webhook::QueuedNotifier;
+use crate::rtc::{recover, worker_panicked};
 use crate::utils::{OpsQueue, OpsQueueParams};
 use crate::{infow, warnw};
 
@@ -570,7 +573,9 @@ impl TelemetryServiceImpl {
             let Some(t) = t.upgrade() else {
                 return;
             };
-            t.flush_stats();
+            if recover(None, || t.flush_stats()).is_err() {
+                worker_panicked();
+            }
         }
     }
 
@@ -612,7 +617,11 @@ impl TelemetryServiceImpl {
         let Some(t) = self.weak_self.upgrade() else {
             return;
         };
-        self.jobs_queue.enqueue(move || op(t));
+        self.jobs_queue.enqueue(move || {
+            if recover(None, || op(t)).is_err() {
+                worker_panicked();
+            }
+        });
     }
 
     pub(super) fn get_worker(

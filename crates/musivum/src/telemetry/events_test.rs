@@ -418,6 +418,29 @@ async fn test_stop_sends_webhook_events_of_drained_webhooks() {
     assert_eq!("room_finished", event.webhook.unwrap().event);
 }
 
+// New for Musivum: a job that panics is that job's alone, the events after it are sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_over_an_event_does_not_end_the_queue() {
+    let fixture = create_fixture();
+    fixture.analytics.send_event_stub(|event| {
+        assert_ne!(livekit::AnalyticsEventType::RoomCreated, event.r#type());
+    });
+
+    fixture.sut.room_started(&room());
+    fixture
+        .sut
+        .room_ended(&room(), livekit::RoomEndReason::RoomEndIdleTimeout);
+
+    eventually_async(
+        || fixture.analytics.send_event_call_count() == 2,
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(5),
+    )
+    .await;
+    let event = fixture.analytics.send_event_args_for_call(1);
+    assert_eq!(livekit::AnalyticsEventType::RoomEnded, event.r#type());
+}
+
 // The room, participant and track of the next test, the same as `MusivumWebhookRoom` of
 // `testdata/webhooks_test.go`.
 fn webhook_room() -> (livekit::Room, livekit::ParticipantInfo, livekit::TrackInfo) {

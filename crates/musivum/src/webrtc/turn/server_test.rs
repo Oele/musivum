@@ -774,6 +774,46 @@ async fn test_stun_only() {
     let _ = server.close();
 }
 
+// New for Musivum: a panic while one client's datagram is handled leaves the socket's loop
+// running, for that client and for the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_over_a_datagram_does_not_end_the_loop() {
+    let (server_conn, addr) = udp_listener();
+    let panicked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server = Server::new(ServerConfig {
+        auth_handler: Some(Arc::new({
+            let panicked = panicked.clone();
+            move |ra: &RequestAttributes| {
+                if !panicked.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    panic!("boom");
+                }
+                let key = generate_auth_key(&ra.username, "pion.ly", "pass");
+                (ra.username.to_string(), key, true)
+            }
+        })),
+        realm: "pion.ly".to_string(),
+        packet_conn_configs: vec![PacketConnConfig {
+            packet_conn: Some(server_conn),
+            relay_address_generator: Some(static_generator("0.0.0.0")),
+            ..Default::default()
+        }],
+        logger_factory: Some(Logger::default()),
+        ..Default::default()
+    })
+    .unwrap();
+
+    // the client repeats a request that is not answered
+    let mut client1 = TestClient::udp(addr, "alice", "pass").await;
+    let _ = client1.allocate().await;
+    assert!(panicked.load(std::sync::atomic::Ordering::SeqCst));
+
+    let mut client2 = TestClient::udp(addr, "bob", "pass").await;
+    let relayed = client2.allocate().await;
+    assert!(relayed.is_ok(), "{relayed:?}");
+
+    let _ = server.close();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_quota_reached() {
     let (server_conn, addr) = udp_listener();

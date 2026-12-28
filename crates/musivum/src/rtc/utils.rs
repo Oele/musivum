@@ -4,6 +4,8 @@
 // and recovers its panic, cannot be that in Rust: `recover` runs a function and
 // `recover_async` a future, both catch its panic, log it as the original does and return the
 // result, or as the error what was panicked with (where the original returns that, or nil).
+// What the goroutines do with it, `os.Exit(1)`, is `worker_panicked`: new for Musivum, it ends
+// the process only where `exit_on_worker_panic` asked for that, as musivum-server does.
 // `IsEOF` compares the kind of a `std::io::Error` with the two kinds that stand for the two
 // errors of Go's `io` the original compares with. `ChunkProtoBatch` is generic over prost's
 // messages. `LoggerWithPCTarget` logs the target by its name in the protocol, which is what
@@ -17,6 +19,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 
 use musivum_protocol::Message;
@@ -111,7 +114,8 @@ pub fn is_eof(err: &io::Error) -> bool {
 /// Runs `f` and, if it panics, logs the panic and returns what it panicked with as the error.
 ///
 /// Upstream a goroutine defers `if r := Recover(l); r != nil { os.Exit(1) }`. Here the body
-/// of the worker is the function: `if recover(l, || ...).is_err() { std::process::exit(1) }`.
+/// of the worker is the function: `if recover(l, || ...).is_err() { worker_panicked(); ... }`,
+/// with what ends the worker's session after it.
 pub fn recover<R>(l: Option<&Logger>, f: impl FnOnce() -> R) -> Result<R, Box<dyn Any + Send>> {
     let r = panic::catch_unwind(AssertUnwindSafe(f));
     if let Err(r) = &r {
@@ -140,6 +144,25 @@ pub async fn recover_async<F: Future>(
         log_recovered_panic(l, r.as_ref());
     }
     r
+}
+
+// Whether a worker that panicked ends the process.
+static EXIT_ON_WORKER_PANIC: AtomicBool = AtomicBool::new(false);
+
+/// New for Musivum: makes a panic of a participant's worker end the process, as it does
+/// upstream. That is for a server of its own, which is started again without the state that the
+/// panic may have left broken. Without it only the worker's session ends, as Musivum may be
+/// built into a server that does more than calls.
+pub fn exit_on_worker_panic() {
+    EXIT_ON_WORKER_PANIC.store(true, Ordering::Relaxed);
+}
+
+/// The `os.Exit(1)` of a goroutine that recovered a panic, where the process is to end
+/// ([`exit_on_worker_panic`]). When this returns, the caller ends the worker's session.
+pub(crate) fn worker_panicked() {
+    if EXIT_ON_WORKER_PANIC.load(Ordering::Relaxed) {
+        std::process::exit(1);
+    }
 }
 
 // What `Recover` does with what it recovered. A panic of Rust carries a text (a `&str` or a

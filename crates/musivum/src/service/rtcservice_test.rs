@@ -528,6 +528,8 @@ struct MemSocket {
     from_client: tokio::sync::Mutex<mpsc::UnboundedReceiver<WsFrame>>,
     to_client: mpsc::UnboundedSender<ToClient>,
     closed: CancellationToken,
+    // sending the next frame panics once it is set
+    panic_on_send: Arc<atomic::Bool>,
 }
 
 fn closed_error() -> io::Error {
@@ -553,6 +555,7 @@ impl SignalWebSocket for MemSocket {
             if self.closed.is_cancelled() {
                 return Err(closed_error());
             }
+            assert!(!self.panic_on_send.swap(false), "boom");
             self.to_client
                 .send(ToClient::Frame(frame))
                 .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
@@ -573,6 +576,7 @@ impl SignalWebSocket for MemSocket {
 struct Client {
     tx: mpsc::UnboundedSender<WsFrame>,
     rx: mpsc::UnboundedReceiver<ToClient>,
+    panic_on_send: Arc<atomic::Bool>,
 }
 
 impl Client {
@@ -607,12 +611,21 @@ impl Client {
 fn pair() -> (Arc<dyn SignalWebSocket>, Client) {
     let (tx, from_client) = mpsc::unbounded_channel();
     let (to_client, rx) = mpsc::unbounded_channel();
+    let panic_on_send = Arc::new(atomic::Bool::default());
     let socket = MemSocket {
         from_client: tokio::sync::Mutex::new(from_client),
         to_client,
         closed: CancellationToken::new(),
+        panic_on_send: panic_on_send.clone(),
     };
-    (Arc::new(socket), Client { tx, rx })
+    (
+        Arc::new(socket),
+        Client {
+            tx,
+            rx,
+            panic_on_send,
+        },
+    )
 }
 
 async fn read(source: &Arc<dyn MessageSource>) -> Option<Message> {
@@ -764,6 +777,37 @@ async fn a_session_ends_when_the_participant_closes() {
         .unwrap();
     assert_eq!(None, read(&session.source).await);
     assert_eq!(0, svc.connections.mu.lock().len());
+}
+
+// New for Musivum: a panic while a response is written closes the socket and ends that
+// session's signalling; the process and the service go on, and the client can connect again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_of_the_response_pump_closes_the_connection() {
+    let (svc, server) = setup();
+    let (mut client, run) = connect(&svc, "/rtc").await;
+    let session = server.last();
+    client.recv_response().await;
+
+    client.panic_on_send.store(true);
+    session
+        .sink
+        .write_message(leave_response(livekit::leave_request::Action::Reconnect))
+        .unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), run)
+        .await
+        .expect("the session ends")
+        .unwrap();
+    assert!(matches!(
+        client.recv().await,
+        ToClient::Frame(WsFrame::Close(_))
+    ));
+    assert_eq!(ToClient::Closed, client.recv().await);
+    assert_eq!(None, read(&session.source).await);
+    assert_eq!(0, svc.connections.mu.lock().len());
+
+    let (mut client, _run) = connect(&svc, "/rtc").await;
+    client.recv_response().await;
 }
 
 // New for Musivum: a reconnect (`reconnect=1` with the participant's `sid`) starts a

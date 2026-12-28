@@ -244,6 +244,9 @@ fn get_config(c: &Flags, init_logger: impl FnOnce(&LoggingConfig)) -> Result<Con
 }
 
 fn start_server(c: &Flags) -> Result<(), Error> {
+    // this process is the server alone: a panic of a participant's worker ends it, as upstream
+    musivum::rtc::exit_on_worker_panic();
+
     let mut conf = get_config(c, musivum_server::logger::init_logger_from_config)?;
 
     // validate API key length

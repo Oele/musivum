@@ -39,9 +39,10 @@ use crate::protocol::signalling::{
 };
 use crate::protocol::utils::new_default_timed_version_generator;
 use crate::routing::{
-    LocalNodeImpl, Message, NodeStatsConfig, ParticipantInit, create_router, new_local_message_bus,
-    new_room_manager_client, new_signal_client,
+    LocalNodeImpl, Message, MessageChannel, NodeStatsConfig, ParticipantInit, create_router,
+    new_local_message_bus, new_room_manager_client, new_signal_client,
 };
+use crate::rtc::testutils::new_mock_participant;
 use crate::rtc::transport::FakeHandler;
 use crate::rtc::{LOSSY_DATA_CHANNEL, PcTransport, RELIABLE_DATA_CHANNEL, TransportParams};
 use crate::service::{LocalStore, OssServiceStore, ServiceStore, SignalServer, new_room_allocator};
@@ -1132,6 +1133,86 @@ async fn test_room_side_operations() {
         node.rm
             .list_participants(&livekit::ListParticipantsRequest { room })
     );
+}
+
+// A panic while a request is handled ends the session of the participant that sent it: the
+// client is asked to come back with a new session, also when asking that panics the participant
+// leaves the room, and the process, the room and who else is there go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_panic_of_the_session_worker_ends_the_session() {
+    for reconnect_panics in [false, true] {
+        let node = new_test_node(|_| {});
+        let bob = Client::start(&node, participant_init("a-room", "bob", 16));
+        bob.join_response().await;
+        let room = node.rm.get_room(&"a-room".into()).unwrap();
+
+        let alice = new_mock_participant(
+            "alice".into(),
+            types::ProtocolVersion(16),
+            false,
+            true,
+            Arc::new(types::FakeLocalParticipantListener::default()),
+        );
+        alice.disconnected_returns(tokio_util::sync::CancellationToken::new());
+        alice.handle_signal_message_stub(|_| panic!("boom"));
+        if reconnect_panics {
+            alice.issue_full_reconnect_stub(|_| panic!("boom again"));
+        }
+        let requests = MessageChannel::new_default("CO_alice".into());
+        room.join(alice.clone(), Some(requests.clone()), None, &[])
+            .unwrap();
+        assert_eq!(2, room.get_participants().len());
+
+        requests
+            .write_message(livekit::SignalRequest::default().into())
+            .unwrap();
+        tokio::time::timeout(
+            WAIT,
+            node.rm
+                .clone()
+                .rtc_session_worker(room.clone(), alice.clone(), requests.clone()),
+        )
+        .await
+        .expect("the worker ends");
+
+        let reason = types::ParticipantCloseReason::WorkerPanicked;
+        assert_eq!(1, alice.issue_full_reconnect_call_count());
+        assert_eq!(reason, alice.issue_full_reconnect_args_for_call(0));
+        assert_eq!(1, alice.close_call_count());
+        assert_eq!((true, reason, false), alice.close_args_for_call(0));
+        assert!(requests.is_closed());
+        assert!(room.get_participant(&"alice".into()).is_none());
+        assert!(room.get_participant(&"bob".into()).is_some());
+        assert!(!room.is_closed());
+    }
+}
+
+// A panic while an idle room is closed leaves the server's worker running, and the other idle
+// rooms are closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_panic_over_an_idle_room_leaves_the_others_to_close() {
+    let node = new_test_node(|conf| conf.room.empty_timeout = 0);
+    let rooms = ["a-room", "b-room", "c-room"].map(|name| {
+        node.rm
+            .create_room(&livekit::CreateRoomRequest {
+                name: name.to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        node.rm.get_room(&name.into()).unwrap()
+    });
+    node.telemetry.room_ended_stub(|room, _| {
+        assert_ne!("b-room", room.name, "boom");
+    });
+
+    node.rm.close_idle_rooms();
+
+    assert_eq!(3, node.telemetry.room_ended_call_count());
+    for room in &rooms {
+        assert!(room.is_closed());
+    }
+    assert!(node.rm.get_room(&"a-room".into()).is_none());
+    assert!(node.rm.get_room(&"c-room".into()).is_none());
 }
 
 // `VERSION` is the original's `version.Version`, of a package that is not ported, so the

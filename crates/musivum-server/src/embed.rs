@@ -242,7 +242,13 @@
 //! # Panics
 //!
 //! Where LiveKit's code would end the process, Musivum panics. With panics that unwind, that
-//! ends the task or thread it happens in, not the process.
+//! ends the task or thread it happens in, not the process. LiveKit also ends the process when
+//! the worker of a participant's session, of its sender reports or of its signal responses
+//! panics; built in, Musivum logs the panic ("recovered panic") and ends that session or closes
+//! that signal connection, and the client connects again. What the calls share goes on after a
+//! panic: the TURN server, the queue of events and the worker that closes idle rooms. A process
+//! that is to end instead calls [`musivum::rtc::exit_on_worker_panic`], as `musivum-server`
+//! does.
 
 use std::convert::Infallible;
 use std::sync::Arc;

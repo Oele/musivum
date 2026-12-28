@@ -16,6 +16,9 @@
 //   away, spoke no TLS or another one, misbehaved or did not finish within the ten seconds
 //   (internet scanners, all day long); warn for a peer that refused the server's
 //   certificate; error for a failure of the server's own TLS.
+// - Musivum: a panic while a datagram is handled, which ends the process in Go, does that only
+//   where it is asked for (`rtc::exit_on_worker_panic`). It is logged otherwise, and the loop,
+//   which is that of every client of a UDP socket, reads on.
 
 use std::sync::Arc;
 
@@ -34,6 +37,7 @@ use super::{
 };
 use crate::go::time::{self, Duration};
 use crate::protocol::logger::Logger;
+use crate::rtc::{recover_async, worker_panicked};
 
 const DEFAULT_INBOUND_MTU: usize = 1600;
 
@@ -311,7 +315,7 @@ impl Server {
                 Ok(r) => r,
             };
 
-            if let Err(err) = server::handle_request(&Request {
+            let r = Request {
                 conn: conn.clone(),
                 src_addr: addr,
                 buff: &buf[..n],
@@ -326,9 +330,14 @@ impl Server {
                 allocation_lifetime: self.allocation_lifetime,
                 strict_address_family: self.strict_address_family,
                 nonce_hash: self.nonce_hash.clone(),
-            })
-            .await
-            {
+            };
+            // Musivum: a panic is that datagram's alone (see the header)
+            let Ok(handled) = recover_async(Some(&self.log), server::handle_request(&r)).await
+            else {
+                worker_panicked();
+                continue;
+            };
+            if let Err(err) = handled {
                 if let Some(on_allocation_error) = &self.event_handler.on_allocation_error {
                     on_allocation_error(
                         Some(addr),
