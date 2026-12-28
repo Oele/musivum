@@ -106,3 +106,34 @@ async fn test_pool_overflow() {
 
     p.drain();
 }
+
+// New for Musivum: a job that panics is that job's alone. The jobs of its worker after it run,
+// and `drain` does not wait for ever, also when a job panics while it drains.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_panics_does_not_end_its_worker() {
+    let p = new_queue_pool(1, QueueWorkerParams::default());
+    let ran = Arc::new(AtomicU32::new(0));
+    let submit = |panics: bool| {
+        let ran = ran.clone();
+        assert!(p.submit("key", async move {
+            time::sleep(20 * MILLISECOND).await;
+            ran.fetch_add(1, Ordering::SeqCst);
+            assert!(!panics, "boom");
+        }));
+    };
+
+    submit(true);
+    submit(false);
+    crate::testutils::eventually_async(
+        || ran.load(Ordering::SeqCst) == 2,
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(1),
+    )
+    .await;
+
+    for panics in [false, true, false] {
+        submit(panics);
+    }
+    p.drain();
+    assert_eq!(5, ran.load(Ordering::SeqCst));
+}

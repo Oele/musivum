@@ -20,6 +20,7 @@ use super::Error;
 use super::resource_url_notifier::{Poster, ResourceUrlNotifierParams};
 use crate::go::time::{self, Time};
 use crate::protocol::livekit;
+use crate::rtc::{recover_async, worker_panicked};
 
 struct Item {
     queued_at: Time,
@@ -144,10 +145,14 @@ impl ResourceQueue {
                 notified.await;
             };
 
-            self.params
-                .poster
-                .process(item.queued_at, item.event, item.params, q_len)
-                .await;
+            let process =
+                self.params
+                    .poster
+                    .process(item.queued_at, item.event, item.params, q_len);
+            // New: a panic there, which ends the process upstream, must not end this worker
+            if recover_async(None, process).await.is_err() {
+                worker_panicked();
+            }
         }
     }
 }

@@ -23,6 +23,7 @@ use crate::go::atomic;
 use crate::go::time;
 use crate::protocol::livekit;
 use crate::protocol::logger;
+use crate::rtc::{recover, worker_panicked};
 
 // a router of messages on the same node, basic implementation for local testing
 pub struct LocalRouter {
@@ -116,7 +117,10 @@ impl LocalRouter {
                     let Some(r) = weak_self.upgrade() else {
                         return;
                     };
-                    r.current_node.update_node_stats();
+                    // New: a panic there, which ends the process upstream, must not end this worker
+                    if recover(None, || r.current_node.update_node_stats()).is_err() {
+                        worker_panicked();
+                    }
                 }
             }
         }

@@ -373,3 +373,32 @@ async fn test_local_router_stop_ends_stats_updates() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
+
+// New for Musivum: a panic while the statistics are updated leaves the worker running, so that
+// the node does not look dead from then on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_does_not_end_the_stats_updates() {
+    let node = Arc::new(FakeLocalNode::default());
+    let updates = atomic::Int32::default();
+    node.update_node_stats_stub(move || {
+        assert!(updates.add(1) > 1, "boom");
+        true
+    });
+    let r = LocalRouter::new(
+        node.clone(),
+        Arc::new(FakeSignalClient::default()),
+        Arc::new(FakeRoomManagerClient::default()),
+        NodeStatsConfig {
+            stats_update_interval: time::MILLISECOND,
+            ..Default::default()
+        },
+    );
+    assert_eq!(Ok(()), r.start());
+    crate::testutils::eventually_async(
+        || node.update_node_stats_call_count() > 2,
+        Duration::from_secs(5),
+        Duration::from_millis(1),
+    )
+    .await;
+    r.stop();
+}

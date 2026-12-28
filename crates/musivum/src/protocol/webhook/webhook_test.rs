@@ -32,7 +32,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
-use super::resource_url_notifier::redact_url;
+use super::resource_queue::{ResourceQueueParams, new_resource_queue};
+use super::resource_url_notifier::{Poster, redact_url};
 use super::*;
 use crate::go::atomic;
 use crate::go::time::{self, Duration, MILLISECOND, MINUTE, SECOND};
@@ -1395,4 +1396,54 @@ fn test_delivery_logs() {
             endpoint.cancel();
         });
     }
+}
+
+// Panics over the first event, and records the others.
+#[derive(Default)]
+struct PanickingPoster {
+    events: Mutex<Vec<String>>,
+    panicked: atomic::Bool,
+}
+
+impl Poster for PanickingPoster {
+    fn process(
+        &self,
+        _queued_at: time::Time,
+        event: livekit::WebhookEvent,
+        _params: Arc<ResourceUrlNotifierParams>,
+        _q_len: usize,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            assert!(self.panicked.swap(true), "boom");
+            self.events.lock().push(event.id);
+        })
+    }
+}
+
+// New for Musivum: a panic over one event of a resource leaves the worker of its queue running:
+// the events after it are sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_over_an_event_does_not_end_the_queue_of_its_resource() {
+    let poster = Arc::new(PanickingPoster::default());
+    let queue = new_resource_queue(ResourceQueueParams {
+        max_depth: 10,
+        poster: poster.clone(),
+    });
+    let params = Arc::new(ResourceUrlNotifierParams::default());
+    for id in ["EV_1", "EV_2", "EV_3"] {
+        let event = livekit::WebhookEvent {
+            id: id.to_string(),
+            ..Default::default()
+        };
+        queue.enqueue(&event, &params).unwrap();
+    }
+
+    eventually_async(
+        || poster.events.lock().len() == 2,
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(1),
+    )
+    .await;
+    assert_eq!(["EV_2", "EV_3"], poster.events.lock()[..]);
+    queue.stop(true);
 }

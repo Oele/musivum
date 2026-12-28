@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::go::time;
+use crate::rtc::{recover_async, worker_panicked};
 
 pub const DEFAULT_QUEUE_SIZE: i64 = 100;
 pub const DEFAULT_CAPACITY: i64 = 10;
@@ -122,6 +123,14 @@ impl QueuePool {
     }
 }
 
+// New: a job that panics, which ends the process in Go, does that only where it is asked for
+// (`rtc::exit_on_worker_panic`); the jobs after it run otherwise.
+async fn run_job(job: Job) {
+    if recover_async(None, job).await.is_err() {
+        worker_panicked();
+    }
+}
+
 struct QueueWorker {
     inner: Mutex<QueueWorkerInner>,
     queue_worker_params: QueueWorkerParams,
@@ -174,7 +183,7 @@ impl QueueWorker {
                 }
                 job = next.recv() => {
                     if let Some(job) = job {
-                        job.await;
+                        run_job(job).await;
                     }
 
                     let mut w = self.inner.lock();
@@ -222,7 +231,7 @@ impl QueueWorker {
             (job, w.deque.len())
         };
         if let Some(job) = job {
-            job.await;
+            run_job(job).await;
         }
         let jobs: Vec<Job> = {
             let mut w = self.inner.lock();
@@ -230,7 +239,7 @@ impl QueueWorker {
             w.deque.drain(..count).collect()
         };
         for job in jobs {
-            job.await;
+            run_job(job).await;
         }
 
         self.done.break_fuse();
