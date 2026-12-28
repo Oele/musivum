@@ -1,5 +1,6 @@
 // Ported from LiveKit, pkg/rtc/room.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Has upstream's fixes after v1.14.1: fb1bd9096 (livekit/livekit#5356).
 // Changes: translated from Go to Rust.
 // - Left out, because Musivum has no agents, no egress and not LiveKit's observability:
 //   `AgentStore`, `agentDispatch`, `agentJob`, `ErrJobShutdownTimeout`, the methods
@@ -57,6 +58,12 @@
 //   references (`&dyn Trait`, `Option<&dyn Trait>` where nil is passed).
 // - The workers end at the first chance once the room is closed or gone. New: a room that
 //   is dropped without having been closed cancels `closed` too, so its workers end.
+// - `cleaned`, a channel that is closed, with `cleanupErr`, is the result of the teardown behind a
+//   lock with a condition variable. `wait_cleaned` waits for it, where the original gives the
+//   channel (`Cleaned`) and the error (`CleanupError`), as the room manager does not run on tasks.
+// - New: when closing a participant panics, `Close` closes the others and calls `OnClose`
+//   before the panic goes on. It ends the process upstream; here it may end a task only, and a
+//   closed room that is never torn down would keep every later room of its name from being made.
 // - `ResumeParticipant`'s `resolveICE` gives the ICE configuration by value: the original's
 //   never gives nil.
 // Who holds whom: the room manager holds the room. The room holds its participants (until
@@ -75,14 +82,14 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use bytes::Bytes;
 use musivum_protocol::Message;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Condvar, Mutex, RwLock};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
 use super::config::WebRtcConfig;
 use super::roomtrackmanager::RoomTrackManager;
 use super::user_packet_deduper::UserPacketDeduper;
-use super::utils::{chunk_proto_batch, logger_with_room, maybe_truncate_ip};
+use super::utils::{chunk_proto_batch, logger_with_room, maybe_truncate_ip, recover};
 use crate::config;
 use crate::go::atomic;
 use crate::go::time::{self, Duration, Time};
@@ -139,6 +146,8 @@ struct DisconnectSignalOnResumeNoMessages {
 type ParticipantChangedCallback = Arc<dyn Fn(Arc<dyn types::Participant>) + Send + Sync>;
 type RoomUpdatedCallback = Arc<dyn Fn() + Send + Sync>;
 type CloseCallback = Arc<dyn Fn(types::RoomCloseReason) + Send + Sync>;
+/// What the teardown of a room gave, whose errors are those of the room manager's package.
+pub type CleanupResult = Result<(), Arc<dyn std::error::Error + Send + Sync>>;
 
 pub struct Room {
     // New: the room as its tasks, timers and listeners hold it.
@@ -178,6 +187,9 @@ pub struct Room {
     batched_updates_mu: Mutex<BatchedUpdates>,
 
     closed: CancellationToken,
+    // cleaned is set once the room's state (store, routing, manager entry) has been torn down.
+    cleaned: Mutex<Option<CleanupResult>>,
+    cleaned_cond: Condvar,
 
     on_participant_changed: RwLock<Option<ParticipantChangedCallback>>,
     on_room_updated: RwLock<Option<RoomUpdatedCallback>>,
@@ -302,6 +314,8 @@ impl Room {
             telemetry,
             batched_updates_mu: Mutex::new(BatchedUpdates::default()),
             closed: CancellationToken::new(),
+            cleaned: Mutex::new(None),
+            cleaned_cond: Condvar::new(),
             on_participant_changed: RwLock::new(None),
             on_room_updated: RwLock::new(None),
             on_close: RwLock::new(None),
@@ -940,8 +954,14 @@ impl Room {
 
         infow!(self.logger, "closing room", "reason" => reason);
         let participant_close_reason = reason.to_participant_close_reason();
+        // New: a panic, which ends the process upstream, waits until the room is torn down (see the
+        // header)
+        let mut panicked = None;
         for p in self.get_participants() {
-            let _ = p.close(true, participant_close_reason, false);
+            let close = || p.close(true, participant_close_reason, false);
+            if let Err(panic) = recover(Some(&self.logger), close) {
+                panicked.get_or_insert(panic);
+            }
         }
 
         self.proto_proxy().stop();
@@ -950,10 +970,35 @@ impl Room {
         if let Some(on_close) = on_close {
             on_close(reason);
         }
+
+        if let Some(panic) = panicked {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// `Cleaned` and `CleanupError`: waits until the room's shared state has been torn down after
+    /// Close and gives the result of the teardown, or `None` if that takes until the deadline.
+    pub fn wait_cleaned(&self, deadline: std::time::Instant) -> Option<CleanupResult> {
+        let mut cleaned = self.cleaned.lock();
+        self.cleaned_cond
+            .wait_while_until(&mut cleaned, |cleaned| cleaned.is_none(), deadline);
+        cleaned.clone()
+    }
+
+    // MarkCleaned is called by the room manager once teardown has finished, with its result.
+    pub fn mark_cleaned(&self, res: CleanupResult) {
+        self.cleaned.lock().get_or_insert(res);
+        self.cleaned_cond.notify_all();
     }
 
     pub fn on_close(&self, f: impl Fn(types::RoomCloseReason) + Send + Sync + 'static) {
         *self.on_close.write() = Some(Arc::new(f));
+    }
+
+    /// The callback of [`Self::on_close`], for a test that puts itself in front of it.
+    #[cfg(test)]
+    pub(crate) fn on_close_callback(&self) -> Option<CloseCallback> {
+        self.on_close.read().clone()
     }
 
     pub fn on_participant_changed(

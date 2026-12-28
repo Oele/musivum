@@ -1,5 +1,6 @@
 // Ported from LiveKit, pkg/service/roomservice.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Has upstream's fixes after v1.14.1: fb1bd9096 (livekit/livekit#5356).
 // Changes: translated from Go to Rust, for one node.
 // - The `context.Context` of a call is the request's extensions (`http::Extensions`), where
 //   the auth middleware puts the grants and the Twirp server its state (twirp.rs); a call made
@@ -204,9 +205,6 @@ impl RoomService {
         self.room_client
             .delete_room(&self.topic_formatter.room_topic(&room_name), req)?;
 
-        if let Some(os) = &self.oss_room_store {
-            os.delete_room(&room_name)?;
-        }
         let res = livekit::DeleteRoomResponse {};
         Ok(res)
     }

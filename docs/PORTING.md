@@ -275,8 +275,15 @@ since, 52 such commits were taken: fixes of publishing, subscribing, the room, t
 publisher's SDP and ICE and `pkg/sfu`, LiveKit's security review 042900449 (#5335, about 80
 fixes in one squash, with its `pkg/limits`), and the parts of livekit/mediatransportutil's
 newer version that #5335 calls (the list is in this file's history up to the move of the
-pin). v1.14.0, released on 2026-12-10, has them all; the pin moved to it on 2026-12-11, and
-no fix is taken ahead of a release at present.
+pin). v1.14.0, released on 2026-12-10, has them all; the pin moved to it on 2026-12-11.
+
+Since v1.14.1, taken ahead of the next release:
+
+- fb1bd9096 (livekit/livekit#5356): a room that is created while the closed room of the same
+  name is still torn down waits for that teardown. Without it the teardown could take the new
+  room out of the store and out of the room manager, and whoever joined next got another room
+  of the same name. Its part for several nodes (the claim of a room's node, Redis, WHIP) and
+  its integration test (`test/createdelete_race_test.go`) are not here.
 
 ## Open questions
 

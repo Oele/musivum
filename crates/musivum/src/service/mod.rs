@@ -53,6 +53,7 @@ pub mod proxyproto;
 mod revoketokenclient;
 mod roomallocator;
 mod roommanager;
+mod roomnamelocks;
 mod roomservice;
 mod rtcservice;
 mod signal;

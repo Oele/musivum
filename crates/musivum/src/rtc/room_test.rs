@@ -678,6 +678,34 @@ async fn test_room_closure() {
     }
 }
 
+/// New for Musivum: a room is torn down also when closing one of its participants panics.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_room_whose_participant_panics_as_it_closes_is_torn_down() {
+    let rm = new_room_with_participants(TestRoomOpts {
+        num: 3,
+        ..Default::default()
+    });
+    let closed = Arc::new(AtomicBool::new(false));
+    {
+        let closed = closed.clone();
+        rm.on_close(move |_| closed.store(true, Ordering::SeqCst));
+    }
+    let participants: Vec<_> = rm.get_participants().iter().map(downcast).collect();
+    for p in &participants[..2] {
+        p.close_stub(|_, _, _| panic!("boom"));
+    }
+
+    let room = rm.0.clone();
+    let close = std::thread::spawn(move || room.close(types::RoomCloseReason::ApiDelete));
+    let panic = close.join().unwrap_err();
+
+    assert_eq!(Some(&"boom"), panic.downcast_ref::<&str>());
+    assert!(closed.load(Ordering::SeqCst), "the room was not torn down");
+    for p in &participants {
+        assert_eq!(1, p.close_call_count());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_new_track() {
     {

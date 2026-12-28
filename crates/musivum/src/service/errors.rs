@@ -1,5 +1,6 @@
 // Ported from LiveKit, pkg/service/errors.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Has upstream's fixes after v1.14.1: fb1bd9096 (livekit/livekit#5356).
 // Changes: translated from Go to Rust; the errors are one enum, the one of the package, which
 // also has the errors that auth.go, roomallocator.go, utils.go, wsprotocol.go and
 // rtcservice.go define, and
@@ -56,6 +57,10 @@ pub enum Error {
     InvalidRevokeTokenTs,
     #[error("requested room does not exist")]
     RoomNotFound,
+    #[error("room is closing")]
+    RoomClosing,
+    #[error("too many rooms are being created or closed")]
+    TooManyRoomLocks,
     #[error("could not lock room")]
     RoomLockFailed,
     #[error("could not unlock room, lock token does not match")]
@@ -278,6 +283,10 @@ impl Error {
             }
             // psrpc.FailedPrecondition
             Error::RemoteUnmuteNoteEnabled => StatusCode::PRECONDITION_FAILED,
+            // psrpc.Unavailable
+            Error::RoomClosing => StatusCode::SERVICE_UNAVAILABLE,
+            // psrpc.ResourceExhausted
+            Error::TooManyRoomLocks => StatusCode::TOO_MANY_REQUESTS,
             // psrpc.ErrRequestTimedOut, a psrpc.DeadlineExceeded
             Error::Routing(routing::Error::RequestTimedOut) => StatusCode::SERVICE_UNAVAILABLE,
             // an error of the room manager, passed back as psrpc passes it
@@ -320,6 +329,10 @@ impl Error {
             }
             // psrpc.FailedPrecondition
             Error::RemoteUnmuteNoteEnabled => PsrpcErrorCode::FailedPrecondition,
+            // psrpc.Unavailable
+            Error::RoomClosing => PsrpcErrorCode::Unavailable,
+            // psrpc.ResourceExhausted
+            Error::TooManyRoomLocks => PsrpcErrorCode::ResourceExhausted,
 
             // `fmt.Errorf("%w: max length %d", ...)` of a psrpc error
             Error::RoomNameExceedsLimitsMaxLength(_) => {

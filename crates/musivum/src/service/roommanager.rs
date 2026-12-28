@@ -1,5 +1,6 @@
 // Ported from LiveKit, pkg/service/roommanager.go at v1.14.1.
 // Copyright 2023 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
+// Has upstream's fixes after v1.14.1: fb1bd9096 (livekit/livekit#5356).
 // Changes: translated from Go to Rust, for one node and without psrpc. The context parameters
 // are dropped.
 // - Making it. `NewLocalRoomManager` is `RoomManager::new_local` and gives an `Arc`; the room
@@ -33,10 +34,12 @@
 //   (`roomManagerParticipantHelper`); one that comes when the room is gone does what needs no
 //   room (see each). `rtcSessionWorker` is a task that holds the room manager, the room, the
 //   participant and the request source until it ends, as the goroutine does.
-// - `deleteRoom`, whose name in Rust's spelling is `DeleteRoom`'s, is `delete_room_state`. It
-//   clears the routing information and then deletes the room from the store,
-//   where the original does both at once on two goroutines and waits for both; the error is
-//   the same (the store's if both fail).
+// - `deleteRoom`, whose name in Rust's spelling is `DeleteRoom`'s, is `delete_room_state`.
+// - Of livekit/livekit#5356 the claim of a room's node is not here (`claimRoomNode`,
+//   `Router.GetOrClaimNodeForRoom`, `ErrRoomOnOtherNode`): there is one node. `DeleteRoom` has no
+//   context to end its wait for the teardown: it waits as long as a create does, and then
+//   answers `ErrRoomClosing` too. `closingRoomWait`, which upstream's tests change, is a constant
+//   and a field that the tests set.
 // - `StartSession` takes the request source and the response sink as `Arc`s, never nil
 //   (upstream's test passes nil without an identity, where neither is used).
 //   `pi.Client.Protocol` and `pi.CreateRoom.Name`, which the original reads without checking
@@ -61,7 +64,8 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::Instant;
 
 use base64::Engine as _;
 use hmac::{Hmac, KeyInit, Mac};
@@ -69,12 +73,14 @@ use parking_lot::{Mutex, RwLock};
 use sha1::Sha1;
 use tokio::sync::mpsc;
 
+use super::roomnamelocks::{MAX_ROOM_NAME_LOCKS, RoomNameLocks};
 use super::{Error, ObjectStore, RoomAllocator, TurnAuthHandler, check_connect_limits};
 use crate::clientconfiguration::{
     ClientConfigurationManager, STATIC_CONFIGURATIONS, StaticClientConfigurationManager,
 };
 use crate::config::{self, Config};
 use crate::go::atomic;
+use crate::go::core::block_in_place;
 use crate::go::time::{self, Duration, Time};
 use crate::mediatransportutil::rtcconfig;
 use crate::protocol::auth::AccessToken;
@@ -91,6 +97,8 @@ use crate::webrtc::peerconnection::Node;
 use crate::{debugw, errorw, infow, warnw};
 
 const TOKEN_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+// how long a create waits for the teardown of a closed room of the same name
+const CLOSING_ROOM_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub(super) const TOKEN_DEFAULT_TTL: Duration = Duration::from_secs(10 * 60);
 
 // `version.Version` of the server the original is built as
@@ -112,6 +120,10 @@ pub struct RoomManager {
 
     // what `lock sync.RWMutex` guards: `rooms`
     lock: RwLock<HashMap<livekit::RoomName, Arc<Room>>>,
+    // nameLocks serialize, per room name, registering a room with tearing down a closed one
+    name_locks: RoomNameLocks,
+    // New: `closingRoomWait` where a test sets it (see the header).
+    closing_room_wait: OnceLock<std::time::Duration>,
 
     config: Arc<Config>,
     rtc_config: Arc<rtc::WebRtcConfig>,
@@ -178,6 +190,8 @@ impl RoomManager {
         let r = Arc::new_cyclic(|this| RoomManager {
             this: this.clone(),
             lock: RwLock::new(HashMap::new()),
+            name_locks: RoomNameLocks::new(MAX_ROOM_NAME_LOCKS),
+            closing_room_wait: OnceLock::new(),
             rtc_config: rtc_conf,
             current_node: current_node.clone(),
             router,
@@ -258,18 +272,38 @@ impl RoomManager {
     }
 
     // deleteRoom completely deletes all room information, including active sessions, room store, and routing info
-    fn delete_room_state(&self, room_name: &livekit::RoomName) -> Result<(), Error> {
+    fn delete_room_state(
+        &self,
+        room: &Arc<Room>,
+        room_name: &livekit::RoomName,
+    ) -> Result<(), Error> {
         infow!(logger::get_logger(), "deleting room state", "room" => room_name);
-        self.lock.write().remove(room_name);
 
-        // clear routing information
-        let err = self.router.clear_room_state(room_name).map_err(Error::from);
-        // also delete room from db
-        let err2 = self.room_store.delete_room(room_name);
+        // a create of the same name either registers its room before this teardown starts, and then finds
+        // this room closed and waits for it, or after it ends, and then allocates again
+        let _unlock = self.name_locks.lock(room_name, false, None);
 
-        // both at once upstream: see the header
-        err2?;
-        err
+        // The shared store entry goes first, and the room-to-node entry after it (which matters
+        // upstream, where a create is routed by it).
+        let res = self.room_store.delete_room(room_name);
+        let route_res = self.router.clear_room_state(room_name).map_err(Error::from);
+        let res = res.and(route_res);
+
+        // the closed room stays in r.rooms until its shared state is gone, so that a create for the same
+        // name waits for this teardown instead of racing it
+        {
+            let mut rooms = self.lock.write();
+            if rooms.get(room_name).is_some_and(|r| Arc::ptr_eq(r, room)) {
+                rooms.remove(room_name);
+            }
+        }
+        room.mark_cleaned(res.clone().map_err(|err| Arc::new(err) as _));
+
+        res
+    }
+
+    fn closing_room_wait(&self) -> std::time::Duration {
+        *self.closing_room_wait.get().unwrap_or(&CLOSING_ROOM_WAIT)
     }
 
     pub fn close_idle_rooms(&self) {
@@ -837,13 +871,35 @@ impl RoomManager {
         let create_room = create_room.expect("invalid memory address or nil pointer dereference");
         let room_name = livekit::RoomName::from(create_room.name.as_str());
 
-        let mut last_seen_room = self.lock.read().get(&room_name).cloned();
+        let deadline = Instant::now() + self.closing_room_wait();
 
-        if let Some(last_seen_room) = &last_seen_room
-            && last_seen_room.hold()
-        {
-            return Ok(last_seen_room.clone());
-        }
+        // a closed room that is still being torn down must not be replaced yet: its teardown removes the
+        // store entry by name, and would remove the entry of the room that replaces it. Wait for each such
+        // room, for closingRoomWait in all, and fail with ErrRoomClosing after that rather than race it.
+        let unlock = loop {
+            // `currentRoom`
+            if let Some(room) = self.get_room(&room_name) {
+                if room.hold() {
+                    return Ok(room);
+                }
+                if block_in_place(|| room.wait_cleaned(deadline)).is_none() {
+                    return Err(Error::RoomClosing);
+                }
+                continue;
+            }
+
+            // fails when a teardown of this room is still removing its state
+            let unlock = self.name_locks.lock(&room_name, true, Some(deadline))?;
+            if self.get_room(&room_name).is_some() {
+                // a room was registered while this create waited for the lock
+                continue;
+            }
+            break unlock;
+        };
+
+        let mut last_seen_room = self.get_room(&room_name);
+
+        // Not here: `claimRoomNode`, there is one node.
 
         // create new room, get details first
         // createRoom is reassigned to the request with the room preset applied, so that a room
@@ -902,7 +958,7 @@ impl RoomManager {
                 r.telemetry.room_ended(&room_info, reason.to_proto());
                 prometheus::room_ended(Time::unix(room_info.creation_time, 0));
                 prometheus::room_included_ended(&room_name);
-                if let Err(err) = r.delete_room_state(&room_name) {
+                if let Err(err) = r.delete_room_state(&new_room, &room_name) {
                     errorw!(new_room.logger(), "could not delete room", err);
                 }
 
@@ -941,6 +997,7 @@ impl RoomManager {
         rooms.insert(room_name.clone(), new_room.clone());
 
         drop(rooms);
+        drop(unlock);
 
         new_room.hold();
 
@@ -1220,6 +1277,17 @@ impl RoomManager {
         if let Some(room) = self.get_room(&livekit::RoomName::from(&req.room)) {
             infow!(room.logger(), "deleting room");
             room.close(types::RoomCloseReason::ApiDelete);
+            // Close returns at once when another caller is already closing the room, so wait for the
+            // teardown and report its result: the room is not deleted until its state is gone
+            let deadline = Instant::now() + self.closing_room_wait();
+            match block_in_place(|| room.wait_cleaned(deadline)) {
+                Some(res) => res.map_err(|err| {
+                    err.downcast_ref::<Error>()
+                        .cloned()
+                        .unwrap_or(Error::OperationFailed)
+                })?,
+                None => return Err(Error::RoomClosing),
+            }
         } else {
             // special case of a non-RTC room e.g. room created but no participants joined
             debugw!(
@@ -1926,6 +1994,10 @@ fn resume_candidate_protocol(
 #[cfg(test)]
 #[path = "roommanager_test.rs"]
 mod roommanager_test;
+
+#[cfg(test)]
+#[path = "roommanager_teardown_test.rs"]
+mod roommanager_teardown_test;
 
 #[cfg(test)]
 #[path = "roommanager_token_test.rs"]
