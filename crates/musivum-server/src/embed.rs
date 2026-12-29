@@ -286,6 +286,15 @@ pub struct EmbedOptions {
     /// a load balancer on 443); `Some(port)` names that port, for instance `turn.tls_port`
     /// where clients reach it directly. Nothing is advertised without `turn.tls_port`.
     pub advertised_turn_tls_port: Option<u16>,
+    /// Whether the clients use this node as their STUN server where LiveKit names its default
+    /// ones, `global.stun.twilio.com` and two of Google's, which see the address of every
+    /// participant that way. The node then answers STUN binding requests on its media ports
+    /// (no port is opened for it), and the join and reconnect responses name one of these.
+    /// It changes nothing with `rtc.stun_servers`, `rtc.turn_servers` or TURN over UDP
+    /// (`turn.udp_port`), where LiveKit does not name its default ones either, nor for the
+    /// node itself: with `rtc.use_external_ip` it asks `rtc.stun_servers`, or the default
+    /// ones, for its own address. Off by default, as in LiveKit.
+    pub own_stun_server: bool,
     /// Whether the Prometheus listener of `prometheus.port` is started. Off by default: an
     /// embedding server has metrics of its own.
     pub metrics: bool,
@@ -298,6 +307,7 @@ impl Default for EmbedOptions {
     fn default() -> EmbedOptions {
         EmbedOptions {
             advertised_turn_tls_port: None,
+            own_stun_server: false,
             metrics: false,
             event_capacity: 1024,
         }
@@ -351,6 +361,9 @@ impl Embedded {
         state
             .room_manager
             .set_advertised_turn_tls_port(opts.advertised_turn_tls_port);
+        if opts.own_stun_server {
+            state.room_manager.serve_own_stun();
+        }
         let server = match LivekitServer::new_embedded(state.clone(), opts.metrics) {
             Ok(server) => server,
             Err(err) => {

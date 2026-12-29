@@ -496,7 +496,7 @@ pub(crate) fn reachable_without_reflexive_candidates(ips: &[IpAddr]) -> bool {
 
 // Not private (RFC 1918, RFC 4193), shared (RFC 6598, carrier-grade translation), loopback,
 // link-local, unspecified or broadcast.
-fn is_public(ip: &IpAddr) -> bool {
+pub(crate) fn is_public(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             let shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;

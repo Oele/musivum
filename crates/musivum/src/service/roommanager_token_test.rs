@@ -266,6 +266,67 @@ async fn test_ice_servers_for_participant_tls_only() {
     r.stop();
 }
 
+// New: the clients are told of the node's own STUN server where upstream names its default
+// ones, and nowhere else.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_stun_server_stands_in_for_the_default_ones() {
+    let p: Arc<dyn types::LocalParticipant> = {
+        let p = FakeLocalParticipant::default();
+        p.id_returns("PA_test".into());
+        Arc::new(p)
+    };
+    let urls = |r: &RoomManager| -> Vec<String> {
+        r.ice_servers_for_participant("key", &"room".into(), &p, false)
+            .into_iter()
+            .flat_map(|s| s.urls)
+            .collect()
+    };
+
+    let r = new_room_manager(zero_config());
+    assert_eq!(
+        vec![
+            "stun:global.stun.twilio.com:3478",
+            "stun:stun.l.google.com:19302",
+            "stun:stun1.l.google.com:19302",
+        ],
+        urls(&r)
+    );
+    r.serve_own_stun();
+    r.serve_own_stun();
+    let own = r.node.candidates()[0];
+    assert_eq!(vec![format!("stun:{own}")], urls(&r));
+    r.stop();
+
+    let mut conf = zero_config();
+    conf.rtc.rtc_config.stun_servers = vec!["stun.example.com:3478".into()];
+    let r = new_room_manager(conf);
+    r.serve_own_stun();
+    assert_eq!(vec!["stun:stun.example.com:3478"], urls(&r));
+    r.stop();
+}
+
+#[test]
+fn own_stun_servers_are_one_of_each_family_and_public_if_possible() {
+    let own = |addresses: &[&str]| {
+        super::own_stun_servers(addresses.iter().map(|a| a.parse().unwrap()).collect())
+    };
+    assert_eq!(
+        vec!["203.0.113.7:50000", "[2001:db8::7]:50001"],
+        own(&[
+            "10.0.0.5:50000",
+            "[fd00::5]:50001",
+            "203.0.113.7:50000",
+            "[2001:db8::7]:50001",
+            "203.0.113.8:50000",
+        ])
+    );
+    assert_eq!(
+        vec!["10.0.0.5:50000"],
+        own(&["10.0.0.5:50000", "10.0.0.6:50000"])
+    );
+    assert_eq!(Vec::<String>::new(), own(&[]));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_resume_ice_uses_learned_fallback() {
     let mut conf = zero_config();

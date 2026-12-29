@@ -43,6 +43,12 @@
 //! a binding request finds its connection whichever socket it came in on, and the connection
 //! tells `rtc` it arrived at its candidate on that socket.
 //!
+//! # Its own STUN server
+//!
+//! New, and off unless [`Node::serve_stun`] is called: the UDP sockets then answer a STUN
+//! binding request that names nobody (RFC 8489) with the address it came from, as a public
+//! STUN server does. pion's mux drops such a request, and so does the node otherwise.
+//!
 //! # ICE over TCP
 //!
 //! A node made with [`Node::new_with_tcp`] also listens on a TCP port (LiveKit's
@@ -59,7 +65,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
 
 use bytes::BytesMut;
@@ -73,6 +79,8 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use super::tcp::{self, ACTIVE_TCP_PORT, FrameReader, Writer};
 use crate::go::time::Time;
 use crate::protocol::logger::{self, Logger};
+use crate::webrtc::stun::message::{BINDING_SUCCESS, Message, TransactionId};
+use crate::webrtc::stun::xoraddr::XorMappedAddress;
 use crate::{debugw, warnw};
 
 /// The largest datagram that is read whole. WebRTC keeps to the path MTU, which is less.
@@ -317,6 +325,8 @@ struct NodeInner {
     next_stream: AtomicU64,
     // The connections whose task is still running.
     connections: AtomicUsize,
+    // Whether the UDP sockets answer binding requests that name nobody.
+    serves_stun: AtomicBool,
     // Cancelled when the node is closed or dropped: the tasks that read the sockets end, and
     // so do the TCP streams (their tokens are children of this one).
     shutdown: CancellationToken,
@@ -497,6 +507,7 @@ impl Node {
             next_id: AtomicU64::new(1),
             next_stream: AtomicU64::new(1),
             connections: AtomicUsize::new(0),
+            serves_stun: AtomicBool::new(false),
             shutdown: shutdown.clone(),
             sockets_closed,
             datagrams_received: AtomicU64::new(0),
@@ -564,6 +575,22 @@ impl Node {
             }
         }
         candidates
+    }
+
+    /// Makes the node a STUN server besides, until it is closed: see the module's
+    /// description. Gives the addresses to ask it at: of each address of the node the first
+    /// of its sockets, as it is advertised.
+    pub fn serve_stun(&self) -> Vec<SocketAddr> {
+        self.inner.serves_stun.store(true, Ordering::Relaxed);
+        let mut addresses = Vec::new();
+        for i in self.inner.groups.iter().filter_map(|g| g.listeners.first()) {
+            for c in &self.inner.listeners[*i].candidates {
+                if !addresses.contains(c) {
+                    addresses.push(*c);
+                }
+            }
+        }
+        addresses
     }
 
     /// The passive TCP candidates of this node: what a client is told to connect to over
@@ -792,20 +819,7 @@ impl Node {
             Some(listener) => listener,
             None => self.inner.listener_for(transport),
         };
-        let sent = match &*listener.sender.read() {
-            Some(sender) => sender.send_to(data, transport.peer_addr),
-            None => Err(io::ErrorKind::NotConnected.into()),
-        };
-        match sent {
-            Ok(_) => {
-                self.inner.datagrams_sent.fetch_add(1, Ordering::Relaxed);
-            }
-            Err(_) => {
-                self.inner
-                    .datagrams_not_sent
-                    .fetch_add(1, Ordering::Relaxed);
-            }
-        }
+        self.inner.send(listener, data, transport.peer_addr);
     }
 
     /// Puts a packet of a connection into the buffer of its TCP stream to that address. When
@@ -1133,6 +1147,15 @@ impl NodeInner {
     /// Gives a datagram to the connection it is for.
     fn route(&self, datagram: Datagram) {
         self.datagrams_received.fetch_add(1, Ordering::Relaxed);
+        // Before the routes: a client asks from the socket its connection uses, and goes on
+        // asking while it is connected.
+        if self.serves_stun.load(Ordering::Relaxed)
+            && let Some(listener) = datagram.listener
+            && let Some(answer) = stun_binding_answer(&datagram.data, datagram.from)
+        {
+            self.send(&self.listeners[listener], &answer, datagram.from);
+            return;
+        }
         let routes = self.routes.read();
         // A binding request names its connection. Whether the name is rightly used the
         // connection finds out (the request is signed); the address becomes the connection's
@@ -1146,6 +1169,18 @@ impl NodeInner {
                 self.datagrams_without_route.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+
+    fn send(&self, listener: &Listener, data: &[u8], to: SocketAddr) {
+        let sent = match &*listener.sender.read() {
+            Some(sender) => sender.send_to(data, to),
+            None => Err(io::ErrorKind::NotConnected.into()),
+        };
+        let count = match sent {
+            Ok(_) => &self.datagrams_sent,
+            Err(_) => &self.datagrams_not_sent,
+        };
+        count.fetch_add(1, Ordering::Relaxed);
     }
 
     fn deliver(&self, route: &Route, datagram: Datagram) {
@@ -1307,6 +1342,40 @@ fn stun_binding_request_username(data: &[u8]) -> Option<&str> {
     None
 }
 
+/// The answer of a STUN server to `data` from `from`, if that is a binding request and nothing
+/// but one: no user name or signature, which is ICE's, nor anything else a server has to
+/// understand to answer (the attributes below 0x8000, RFC 8489, 14).
+fn stun_binding_answer(data: &[u8], from: SocketAddr) -> Option<Vec<u8>> {
+    if data.len() < 20 || data[..2] != [0x00, 0x01] || data[4..8] != [0x21, 0x12, 0xA4, 0x42] {
+        return None;
+    }
+    let mut rest = &data[20..];
+    if usize::from(u16::from_be_bytes([data[2], data[3]])) != rest.len() {
+        return None;
+    }
+    while !rest.is_empty() {
+        let (header, value) = rest.split_at_checked(4)?;
+        let typ = u16::from_be_bytes([header[0], header[1]]);
+        let len = usize::from(u16::from_be_bytes([header[2], header[3]]));
+        if typ < 0x8000 {
+            return None;
+        }
+        rest = value.get(len.next_multiple_of(4)..)?;
+    }
+    let mut answer = Message::new();
+    answer
+        .build(&[
+            Box::new(TransactionId(data[8..20].try_into().ok()?)),
+            Box::new(BINDING_SUCCESS),
+            Box::new(XorMappedAddress {
+                ip: from.ip().to_canonical(),
+                port: from.port(),
+            }),
+        ])
+        .ok()?;
+    Some(answer.raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1401,6 +1470,105 @@ mod tests {
         assert!(Node::totals().datagrams_without_route > before);
         assert!(Node::totals().datagrams_received >= node.stats().datagrams_received);
         node.close();
+    }
+
+    /// New: a node that serves STUN tells whoever asks the address it asked from, also from
+    /// an address that is a connection's; what is ICE's goes to the connections as before.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_node_that_serves_stun_answers_who_names_nobody() {
+        use crate::webrtc::stun::message::Getter;
+
+        let node = Node::new(NodeConfig::default()).unwrap();
+        let (id, mut queue, _guard) = node.register(false);
+        node.add_ufrag(id, "one1");
+        let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let mut plain = vec![0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
+        plain.extend_from_slice(&[7u8; 12]);
+
+        // Not asked to: dropped, as pion's mux does.
+        client.send_to(&plain, node.local_addr()).unwrap();
+        without_route(&node, 1).await;
+        assert_eq!(node.stats().datagrams_sent, 0);
+
+        assert_eq!(node.serve_stun(), node.candidates());
+        let asked = |request: &[u8]| {
+            client.send_to(request, node.local_addr()).unwrap();
+            let mut buf = [0u8; 100];
+            let (n, from) = client.recv_from(&mut buf).unwrap();
+            assert_eq!(from, node.local_addr());
+            // no more than what was asked and the address
+            assert!(n <= 32, "{n}");
+            let mut m = Message::new();
+            m.unmarshal_binary(&buf[..n]).unwrap();
+            assert_eq!(m.typ, BINDING_SUCCESS);
+            assert_eq!(m.transaction_id, TransactionId([7u8; 12]));
+            let mut mapped = XorMappedAddress::default();
+            mapped.get_from(&m).unwrap();
+            assert_eq!(
+                SocketAddr::new(mapped.ip, mapped.port),
+                client.local_addr().unwrap()
+            );
+        };
+        asked(&plain);
+
+        // SOFTWARE, which a server may ignore.
+        let mut with_software = plain.clone();
+        with_software[3] = 8;
+        with_software.extend_from_slice(&[0x80, 0x22, 0x00, 0x03, b'a', b'b', b'c', 0]);
+        asked(&with_software);
+
+        // The address is a connection's now: the answer comes all the same, and the
+        // connection sees its own requests only.
+        let to_client = TransportContext {
+            local_addr: node.candidates()[0],
+            peer_addr: client.local_addr().unwrap(),
+            transport_protocol: TransportProtocol::UDP,
+            ecn: None,
+        };
+        node.send(id, None, &to_client, &[0x01, 0x01, 0, 0]);
+        assert_eq!(client.recv_from(&mut [0u8; 100]).unwrap().0, 4);
+        asked(&plain);
+        client
+            .send_to(&binding_request("one1"), node.local_addr())
+            .unwrap();
+        assert_eq!(next(&mut queue).await, Some(binding_request("one1")));
+        assert_eq!(next(&mut queue).await, None);
+        node.close();
+    }
+
+    #[test]
+    fn only_a_plain_binding_request_is_answered_as_a_stun_server() {
+        let v4: SocketAddr = "192.0.2.1:4000".parse().unwrap();
+        let v6: SocketAddr = "[2001:db8::1]:4000".parse().unwrap();
+        let mut plain = vec![0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
+        plain.extend_from_slice(&[7u8; 12]);
+        assert_eq!(stun_binding_answer(&plain, v4).unwrap().len(), 32);
+        assert_eq!(stun_binding_answer(&plain, v6).unwrap().len(), 44);
+
+        // ICE's, whoever it is for
+        assert_eq!(stun_binding_answer(&binding_request("one1"), v4), None);
+        // an attribute that has to be understood (CHANGE-REQUEST)
+        let mut change = plain.clone();
+        change[3] = 8;
+        change.extend_from_slice(&[0x00, 0x03, 0x00, 0x04, 0, 0, 0, 6]);
+        assert_eq!(stun_binding_answer(&change, v4), None);
+        // an answer, an indication, another cookie, a length that is not the datagram's, an
+        // attribute that is cut short
+        for (at, byte) in [(0, 0x01), (1, 0x11), (4, 0x20), (3, 4)] {
+            let mut other = plain.clone();
+            other[at] = byte;
+            assert_eq!(stun_binding_answer(&other, v4), None, "{at}");
+        }
+        let mut short = plain.clone();
+        short[3] = 4;
+        short.extend_from_slice(&[0x80, 0x22, 0x00, 0x08]);
+        assert_eq!(stun_binding_answer(&short, v4), None);
+        assert_eq!(stun_binding_answer(&plain[..19], v4), None);
+        assert_eq!(stun_binding_answer(&[], v4), None);
+        assert_eq!(stun_binding_answer(&[0x80; 40], v4), None);
     }
 
     /// The rules by which a datagram finds its connection: a binding request by the name in

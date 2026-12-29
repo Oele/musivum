@@ -58,6 +58,9 @@
 //   servers names port 443 whatever `turn.tls_port` is, as upstream (which expects a load
 //   balancer on 443), unless a server that builds Musivum in names another port: it has no
 //   proxy in front of it to rewrite the URL (`musivum_server::embed`).
+// - New, a deliberate difference where it is asked for: `serve_own_stun`. The clients are told
+//   of the node itself as their STUN server where upstream tells them of `DefaultStunServers`,
+//   which are Twilio's and Google's and see the address of every participant.
 // - New: `get_rooms`, every room of the node, for a server that builds Musivum in and sends
 //   the participants back for a full reconnect when it restarts (`musivum_server::embed`).
 // - Left out: `EnableDTLSPQC: true` of the participant's parameters (livekit/livekit#5310) is
@@ -66,6 +69,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
 
@@ -84,7 +88,7 @@ use crate::config::{self, Config};
 use crate::go::atomic;
 use crate::go::core::block_in_place;
 use crate::go::time::{self, Duration, Time};
-use crate::mediatransportutil::rtcconfig;
+use crate::mediatransportutil::rtcconfig::{self, is_public};
 use crate::protocol::auth::AccessToken;
 use crate::protocol::codecs::mime;
 use crate::protocol::livekit;
@@ -160,6 +164,9 @@ pub struct RoomManager {
 
     // New: the port the `turns:` URL names, 0 for upstream's 443 (see the header).
     advertised_turn_tls_port: atomic::Uint32,
+
+    // New: the node's own STUN servers, once `serve_own_stun` was called (see the header).
+    own_stun_servers: OnceLock<Vec<String>>,
 }
 
 // `defer room.Release()`
@@ -225,6 +232,7 @@ impl RoomManager {
             config: conf,
             node,
             advertised_turn_tls_port: atomic::Uint32::new(0),
+            own_stun_servers: OnceLock::new(),
         });
 
         // `rpc.NewTypedRoomManagerServer(r, bus, ...)` and its `RegisterAllNodeTopics`, which
@@ -255,6 +263,15 @@ impl RoomManager {
     pub fn set_advertised_turn_tls_port(&self, port: Option<u16>) {
         self.advertised_turn_tls_port
             .store(port.map_or(0, u32::from));
+    }
+
+    /// New: from now on the node answers STUN binding requests on its media ports, and the
+    /// clients are told to ask it where upstream names its default STUN servers: without
+    /// `rtc.stun_servers`, `rtc.turn_servers` and TURN over UDP. (Without any server in the
+    /// list, LiveKit's Android SDK takes two of Google's.)
+    pub fn serve_own_stun(&self) {
+        self.own_stun_servers
+            .get_or_init(|| own_stun_servers(self.node.serve_stun()));
     }
 
     fn arc(&self) -> Arc<RoomManager> {
@@ -1531,9 +1548,10 @@ impl RoomManager {
         }
 
         if !has_stun {
-            ice_servers.push(ice_server_for_stun_servers(
-                &rtcconfig::DEFAULT_STUN_SERVERS,
-            ));
+            ice_servers.push(match self.own_stun_servers.get() {
+                Some(own) if !own.is_empty() => ice_server_for_stun_servers(own),
+                _ => ice_server_for_stun_servers(&rtcconfig::DEFAULT_STUN_SERVERS),
+            });
         }
         ice_servers
     }
@@ -1883,6 +1901,20 @@ fn block_on<F: Future>(f: F) -> F::Output {
 }
 
 // ------------------------------------
+
+// One address of each family, a public one where there is one: a client needs no more, and
+// asks every server it is given.
+fn own_stun_servers(addresses: Vec<SocketAddr>) -> Vec<String> {
+    [SocketAddr::is_ipv4, SocketAddr::is_ipv6]
+        .iter()
+        .filter_map(|family| {
+            let mut of_family = addresses.iter().filter(|a| family(a));
+            let first = of_family.clone().next();
+            of_family.find(|a| is_public(&a.ip())).or(first)
+        })
+        .map(SocketAddr::to_string)
+        .collect()
+}
 
 fn ice_server_for_stun_servers(servers: &[impl AsRef<str>]) -> livekit::IceServer {
     let mut ice_server = livekit::IceServer::default();

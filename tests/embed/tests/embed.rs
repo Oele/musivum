@@ -606,9 +606,15 @@ async fn musivum_restarts_inside_another_server() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let app = listener.local_addr().unwrap();
+    let mut conf = config(app, &cert_file, &key_file, "");
+    // with TURN over UDP the clients are told of no other STUN server
+    conf.turn.udp_port = 0;
     let embedded = Embedded::start(
-        config(app, &cert_file, &key_file, ""),
-        EmbedOptions::default(),
+        conf,
+        EmbedOptions {
+            own_stun_server: true,
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -618,6 +624,34 @@ async fn musivum_restarts_inside_another_server() {
 
     let mut alice = Client::join(app, &token).await;
     let sid = alice.join.participant.as_ref().unwrap().sid.clone();
+    // the node itself in the place of LiveKit's default STUN servers, and it answers
+    let urls: Vec<&str> = alice
+        .join
+        .ice_servers
+        .iter()
+        .flat_map(|s| s.urls.iter())
+        .map(String::as_str)
+        .collect();
+    let stun_url = format!("stun:127.0.0.1:{RTC_UDP_PORT}");
+    assert_eq!(2, urls.len(), "{urls:?}");
+    assert!(urls[0].starts_with("turns:"), "{urls:?}");
+    assert_eq!(stun_url, urls[1]);
+    let asker = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let request = [
+        0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    ];
+    asker
+        .send_to(&request, ("127.0.0.1", RTC_UDP_PORT))
+        .await
+        .unwrap();
+    let mut answer = [0u8; 100];
+    let (n, _) = tokio::time::timeout(Duration::from_secs(5), asker.recv_from(&mut answer))
+        .await
+        .expect("the node answers")
+        .unwrap();
+    assert_eq!(32, n);
+    assert_eq!([0x01, 0x01], answer[..2]);
+    assert_eq!(request[4..], answer[4..20]);
     let pc = alice.connect().await;
     expect(&mut events, &mut seen, "participant_joined").await;
 
