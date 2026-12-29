@@ -173,7 +173,7 @@ The room API, webhooks, metrics, ICE over TCP and the embedded TURN server follo
 - **A degraded network.** `NETEM=all tests/call/run.sh <target>` runs the scripted call with
   all media through an impairment relay in user space (`tests/netem`, `netem-relay`): loss
   at random and in bursts, delay with jitter, and a bandwidth cap with a queue, per client
-  and direction, from a fixed seed. The server advertises 127.0.0.2:39522, the clients point
+  and direction, from a fixed seed. The server advertises 127.0.0.2:29522, the clients point
   that candidate at the relay and keep their own candidates back, and each scenario ends by
   checking the browsers' packet counts against the relay's. Seven scenarios of 60 s: clean,
   2% loss, 5% loss in bursts, 150 ± 30 ms delay, the subscriber's downlink capped to
@@ -186,7 +186,7 @@ The room API, webhooks, metrics, ICE over TCP and the embedded TURN server follo
   servers' ranges do not overlap. A run on a busy machine is flagged and says little.
 - **Load.** `tests/load/run.sh <reference|musivum> [a b c d]` runs LiveKit's own load
   generator (`lk perf load-test` of livekit-cli v2.19.4, Apache-2.0, LiveKit's release
-  binary) against one server on the loopback interface (ports 39560 to 39562), 60 s per
+  binary) against one server on the loopback interface (ports 29560 to 29562), 60 s per
   scenario: one room with 2 publishers of simulcast video and audio and 10 (a) or 50 (b)
   subscribers; 10 calls of 4 (c); one publisher and 100 subscribers (d). Each second it
   samples the server's CPU, RSS and threads, the machine's load and the CPU temperature;

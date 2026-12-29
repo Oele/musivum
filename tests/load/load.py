@@ -7,7 +7,7 @@ run.sh is the way in (it builds or checks the server first). The results go to
 results/<target>-<scenario>.json, the logs (server, lk) to target/load/ of the repository.
 
 Safety, as the machine may also run other services, a LiveKit among them:
-- the server and lk talk on 127.0.0.1, ports 39560 to 39562 only (the configurations here);
+- the server and lk talk on 127.0.0.1, ports 29560 to 29562 only (the configurations here);
   every lk call gets an explicit --url, --api-key and --api-secret, and LIVEKIT_* is removed
   from its environment;
 - a run starts only below 75 °C and a load average below 8 (it waits up to 5 minutes);
@@ -35,7 +35,7 @@ LOGS = os.path.join(ROOT, 'target', 'load')
 RESULTS = os.environ.get('LOAD_RESULTS', os.path.join(HERE, 'results'))
 
 LK_VERSION = '2.19.4'
-PORT = 39560
+PORT = 29560
 URL = f'ws://127.0.0.1:{PORT}'
 API_KEY = 'loadtestkey'
 API_SECRET = 'loadtestsecret-0123456789abcdef0123456789abcdef'

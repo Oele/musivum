@@ -180,7 +180,7 @@ fn check(name: &str, args: &[&str], env: &[(&str, &str)], want: Got) {
     );
 }
 
-const BODY: &str = "port: 39500\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: 127.0.0.1\n  udp_port: 39502\nkeys:\n  a: b\nregion: from-body\n";
+const BODY: &str = "port: 29500\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: 127.0.0.1\n  udp_port: 29502\nkeys:\n  a: b\nregion: from-body\n";
 
 #[test]
 fn flags_are_laid_over_the_configuration() {
@@ -212,7 +212,7 @@ fn flags_are_laid_over_the_configuration() {
         ],
         &[],
         Got {
-            port: 39500,
+            port: 29500,
             bind_addresses: vec!["127.0.0.2", "::1"],
             keys: vec!["k1=s1"],
             key_file: "keys.yaml",
@@ -254,7 +254,7 @@ fn the_environment_stands_in_for_flags_not_given() {
             ("LIVEKIT_TURN_KEY", "k2.pem"),
         ],
         Got {
-            port: 39500,
+            port: 29500,
             bind_addresses: vec!["127.0.0.1"],
             keys: vec!["k2=s2"],
             region: "r2",
@@ -270,11 +270,11 @@ fn the_environment_stands_in_for_flags_not_given() {
             "--keys",
             "k1: s1",
             "--config-body",
-            "port: 39501\nrtc:\n  node_ip: 127.0.0.1\n",
+            "port: 29501\nrtc:\n  node_ip: 127.0.0.1\n",
         ],
         &[("LIVEKIT_KEYS", "k2: s2"), ("LIVEKIT_CONFIG", BODY)],
         Got {
-            port: 39501,
+            port: 29501,
             keys: vec!["k1=s1"],
             ..Default::default()
         },
@@ -285,9 +285,9 @@ fn the_environment_stands_in_for_flags_not_given() {
         &["--config-body", BODY],
         &[("LIVEKIT_KEYS", ""), ("LIVEKIT_REGION", "")],
         Got {
-            port: 39500,
+            port: 29500,
             bind_addresses: vec!["127.0.0.1"],
-            udp_port: "39502-0",
+            udp_port: "29502-0",
             ..Default::default()
         },
     );
@@ -380,13 +380,13 @@ fn development_mode_has_placeholder_keys_on_loopback() {
 fn the_configuration_comes_from_the_body_before_the_file() {
     let dir = TempDir::new();
     let file = dir.join("conf.yaml");
-    std::fs::write(&file, "port: 39600\nregion: from-file\n").unwrap();
+    std::fs::write(&file, "port: 29600\nregion: from-file\n").unwrap();
     check(
         "file",
         &["--config", &file, "--node-ip", "127.0.0.1"],
         &[],
         Got {
-            port: 39600,
+            port: 29600,
             region: "from-file",
             ..Default::default()
         },
@@ -396,11 +396,11 @@ fn the_configuration_comes_from_the_body_before_the_file() {
         &["--config", &file, "--config-body", BODY],
         &[],
         Got {
-            port: 39500,
+            port: 29500,
             bind_addresses: vec!["127.0.0.1"],
             keys: vec!["a=b"],
             region: "from-body",
-            udp_port: "39502-0",
+            udp_port: "29502-0",
             ..Default::default()
         },
     );

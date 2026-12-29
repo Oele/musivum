@@ -16,7 +16,7 @@
 # $LK). A `go install` of the module does not work: its test media are Git LFS objects and
 # its PortAudio sources a git submodule, neither of which is in the module.
 #
-# Everything is on 127.0.0.1, ports 39560 to 39562. load.py has the safety rules (temperature,
+# Everything is on 127.0.0.1, ports 29560 to 29562. load.py has the safety rules (temperature,
 # load, memory) and stops a run that breaks them.
 set -euo pipefail
 cd "$(dirname "$0")"

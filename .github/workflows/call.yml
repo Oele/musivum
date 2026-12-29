@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: 22
       # run.sh builds musivum-server in release mode, installs the call's Node packages,
-      # finds Chrome (the runner has it) and runs the call on loopback ports 39500 to 39511.
+      # finds Chrome (the runner has it) and runs the call on loopback ports 29500 to 29511.
       - run: tests/call/run.sh musivum
       - if: always()
         uses: actions/upload-artifact@v7

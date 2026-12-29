@@ -11,7 +11,7 @@
 //   node republish.js <ws url> <api key> <api secret>
 //
 // against a server started with one of run.sh's configurations, for instance
-// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:39500.
+// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:29500.
 // The case is one of LiveKit's Swift SDK (2.21.0, one peer connection): it stops the
 // transceiver of a track it unpublishes, and libwebrtc then puts the next new transceiver into
 // that m-line, with a new mid, ahead of the sections the server added to send the others'
@@ -42,7 +42,7 @@
 //
 // TRIALS (default 3), SWIFT=0 leaves bob's page as the SDK makes it, TWO_PC=1 joins with two
 // peer connections each, SERVER_LOG=<file> the server's log, whose new lines each trial counts
-// codec warnings in, LOOPBACK=1 as for twopc.js, PAGE_PORT (default 39515), CHROME as for
+// codec warnings in, LOOPBACK=1 as for twopc.js, PAGE_PORT (default 29515), CHROME as for
 // run.js. A failed trial writes the descriptions the three connections set, and what was
 // logged, to out/republish-<trial>.json (DUMP_ALL=1: every trial).
 const crypto = require('crypto');
@@ -59,7 +59,7 @@ if (!apiSecret) {
 }
 const chrome = process.env.CHROME ||
   execSync('command -v google-chrome || command -v chromium || command -v chromium-browser', {shell: '/bin/sh'}).toString().trim();
-const pagePort = Number(process.env.PAGE_PORT || 39515);
+const pagePort = Number(process.env.PAGE_PORT || 29515);
 const trials = Number(process.env.TRIALS || 3);
 const swift = process.env.SWIFT !== '0';
 const twoPc = process.env.TWO_PC === '1';

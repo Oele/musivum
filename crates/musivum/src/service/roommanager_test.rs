@@ -654,7 +654,7 @@ async fn test_turn_credentials_are_signed_for_the_identity_in_the_room() {
         conf.turn.enabled = true;
         conf.turn.domain = "turn.example.com".to_string();
         // only a number in the URL the client is given: nothing binds it here
-        conf.turn.tls_port = 39568;
+        conf.turn.tls_port = 29568;
     });
     let handler =
         super::super::new_turn_auth_handler(Arc::new(SimpleKeyProvider::new("devkey", "secret")));

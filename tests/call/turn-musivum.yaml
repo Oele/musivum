@@ -1,11 +1,11 @@
 # Musivum for the relay-only call (TURN=1 ./run.sh musivum): turn-livekit.yaml's configuration,
 # with the same ports, for target/release/musivum-server.
-port: 39500
+port: 29500
 bind_addresses:
   - 127.0.0.1
 rtc:
-  tcp_port: 39501
-  udp_port: 39502
+  tcp_port: 29501
+  udp_port: 29502
   use_external_ip: false
   node_ip: 127.0.0.1
   # the media sockets on the loopback interface only: a relay to them is answered from
@@ -17,12 +17,12 @@ rtc:
 turn:
   enabled: true
   domain: turn.musivum.test
-  udp_port: 39540
-  tls_port: 39541
+  udp_port: 29540
+  tls_port: 29541
   cert_file: ../../target/call-turn/cert.pem
   key_file: ../../target/call-turn/key.pem
-  relay_range_start: 39545
-  relay_range_end: 39559
+  relay_range_start: 29545
+  relay_range_end: 29559
   bind_addresses:
     - 127.0.0.1
   allow_restricted_peer_cidrs:

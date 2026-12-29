@@ -1,7 +1,7 @@
 // Ported from LiveKit, pkg/service/turnrelay_test.go at v1.14.1.
 // Copyright 2026 LiveKit, Inc. Licensed under the Apache License, Version 2.0.
 // Changes: translated from Go to Rust. The client is the TURN tests' (`webrtc::turn::testclient`,
-// in place of pion's). The relay range of the servers the tests make is 39545..=39559 (ports
+// in place of pion's). The relay range of the servers the tests make is 29545..=29559 (ports
 // kept for the tests) instead of 40000..=40100. The fake generator has no
 // `AllocateListener` and `AllocateConn` (see `turnrelay.rs`); TestRejectTCPRelayAddressGenerator
 // asks the wrapper's own refusals. TestNewTurnServer_RejectsTCPRelay sends the Allocate of a TCP
@@ -286,8 +286,8 @@ async fn test_no_broadcast_relay_address_generator() {
     let base = turn::RelayAddressGeneratorPortRange {
         relay_address: Some("127.0.0.1".parse().unwrap()),
         address: "127.0.0.1".to_string(),
-        min_port: 39545,
-        max_port: 39559,
+        min_port: 29545,
+        max_port: 29559,
         ..Default::default()
     };
     base.validate().unwrap();
@@ -339,8 +339,8 @@ async fn allocate_test_turn_relay(
     conf.turn.enabled = true;
     conf.turn.udp_port = turn_addr.port() as i64;
     conf.turn.bind_addresses = vec!["127.0.0.1".to_string()];
-    conf.turn.relay_port_range_start = 39545;
-    conf.turn.relay_port_range_end = 39559;
+    conf.turn.relay_port_range_start = 29545;
+    conf.turn.relay_port_range_end = 29559;
     conf.turn.allow_restricted_peer_cidrs = vec!["127.0.0.0/8".to_string()];
     let h = new_test_turn_auth_handler();
     let server = new_turn_server(&conf, Some(get_turn_auth_handler_func(&h)), standalone)
@@ -439,8 +439,8 @@ async fn test_new_turn_server_rejects_tcp_relay() {
         conf.turn.tls_port = turn_addr.port() as i64;
         conf.turn.external_tls = true;
         conf.turn.bind_addresses = vec!["127.0.0.1".to_string()];
-        conf.turn.relay_port_range_start = 39545;
-        conf.turn.relay_port_range_end = 39559;
+        conf.turn.relay_port_range_start = 29545;
+        conf.turn.relay_port_range_end = 29559;
         conf.turn.allow_restricted_peer_cidrs = vec!["127.0.0.0/8".to_string()];
         let h = new_test_turn_auth_handler();
         let server = new_turn_server(&conf, Some(get_turn_auth_handler_func(&h)), standalone)

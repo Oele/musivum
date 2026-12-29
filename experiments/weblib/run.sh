@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 BIN=${1:-rtc-forwarder}
-export HTTP_PORT=${HTTP_PORT:-39400} UDP_PORT=${UDP_PORT:-39401}
+export HTTP_PORT=${HTTP_PORT:-29400} UDP_PORT=${UDP_PORT:-29401}
 cargo build -q -p "$BIN"
 [ -d driver/node_modules ] || (cd driver && npm install --no-audit --no-fund >/dev/null)
 "target/debug/$BIN" > "target/$BIN.log" 2>&1 &

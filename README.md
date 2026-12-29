@@ -73,15 +73,15 @@ target/release/musivum-server --config tests/call/musivum.yaml
 ```
 
 In another terminal, check that the server answers `OK` and create a token for a local
-LiveKit client. Connect the client to `ws://127.0.0.1:39500` with the printed token.
+LiveKit client. Connect the client to `ws://127.0.0.1:29500` with the printed token.
 
 ```sh
-curl --fail http://127.0.0.1:39500/
+curl --fail http://127.0.0.1:29500/
 target/release/musivum-server --config tests/call/musivum.yaml create-join-token --room demo --identity alice
 ```
 
 The sample uses a public test key. Its HTTP listener binds to loopback. Its media sockets
-bind to all IPv4 interfaces on TCP 39501 and UDP 39502, and advertise only `127.0.0.1`.
+bind to all IPv4 interfaces on TCP 29501 and UDP 29502, and advertise only `127.0.0.1`.
 For your own deployment, generate credentials with `musivum-server generate-keys`, set
 the media address and ports for your network, and pass your LiveKit-format YAML file with `--config`. Use
 `musivum-server --help` for the supported flags and environment variables and

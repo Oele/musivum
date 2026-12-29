@@ -3,7 +3,7 @@
 //
 //   node firefox-check.js [base url]      with the forwarder already running
 const puppeteer = require('puppeteer-core');
-const base = process.argv[2] || 'http://127.0.0.1:39400';
+const base = process.argv[2] || 'http://127.0.0.1:29400';
 const firefox = process.env.FIREFOX || '/usr/bin/firefox';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms, step = 250) {

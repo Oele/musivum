@@ -3,7 +3,7 @@
 //! leave one out; an answer that leaves from the address it was asked at, on a node with two
 //! addresses; the ports of a node given to its connections in turn; the standalone port.
 //! All on the loopback interface (127.0.0.1, 127.0.0.2, ::1) on ports the system chooses,
-//! except a range, which is taken from free ports from 39000 on.
+//! except a range, which is taken from free ports from 29000 on.
 
 use std::net::{IpAddr, UdpSocket};
 
@@ -314,13 +314,13 @@ async fn test_ports_are_given_out_in_turn() {
     close_all(&node, &[&servers[0], &servers[1], &servers[2], &client]).await;
 
     // A range: past a port that is taken, the first two that are free.
-    let (taken, start) = (39000..39900)
+    let (taken, start) = (29000..29900)
         .find_map(|port| {
             UdpSocket::bind(("127.0.0.1", port))
                 .ok()
                 .map(|socket| (socket, port))
         })
-        .expect("a free port from 39000 on");
+        .expect("a free port from 29000 on");
     let ranged = Node::new(NodeConfig {
         udp_ports: UdpPorts::Range {
             start,

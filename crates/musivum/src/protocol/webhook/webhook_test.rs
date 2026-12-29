@@ -15,7 +15,7 @@
 // original's `logger.NewTestLogger` records is what `testutils::LogCapture` sees on the test's
 // thread (`TestDeliveryLogs`, which waits for the processed hook where the original stops the
 // notifier without force). The endpoint that answers with a long status text listens on a port
-// in 39700-39799, where the original takes an ephemeral one. Where the original sleeps for a
+// in 29700-29799, where the original takes an ephemeral one. Where the original sleeps for a
 // fixed time and then counts, the tests here wait for the count (5 s at most); events that are
 // to arrive may be a minute old, not 200 ms; and the sweeper has a second, not 200 ms, before
 // it takes the queues that are counted first: on a machine under load the original's times are
@@ -1284,13 +1284,13 @@ fn test_redact_url() {
 // rawStatusEndpoint answers every request with a status text of statusLen bytes, which net/http servers cannot send
 async fn raw_status_endpoint(status_len: usize) -> (String, CancellationToken) {
     let mut listener = None;
-    for port in 39700..=39799 {
+    for port in 29700..=29799 {
         if let Ok(l) = TcpListener::bind(("127.0.0.1", port)).await {
             listener = Some(l);
             break;
         }
     }
-    let listener = listener.expect("a free port in 39700-39799");
+    let listener = listener.expect("a free port in 29700-29799");
     let addr = listener.local_addr().unwrap().to_string();
     let stop = CancellationToken::new();
     let cleanup = stop.clone();

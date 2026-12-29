@@ -7,12 +7,12 @@
 //   NETEM="loss-2 blackout-3s" ./run.sh musivum
 //   node netem.js <target> <ws url> <api key> <api secret> <scenario ...|all>
 //
-// How the relay is put in the path: the server listens for media on port 39522 of 127.0.0.1
-// (on that address only or on all of them) and advertises 127.0.0.2:39522 (for the reference,
-// the YAML in ../netem). The relay listens on 127.0.0.2:39539 and forwards each client's
-// packets to 127.0.0.1:39522 from a port of its own (39523-39537), so the server answers to
+// How the relay is put in the path: the server listens for media on port 29522 of 127.0.0.1
+// (on that address only or on all of them) and advertises 127.0.0.2:29522 (for the reference,
+// the YAML in ../netem). The relay listens on 127.0.0.2:29539 and forwards each client's
+// packets to 127.0.0.1:29522 from a port of its own (29523-29537), so the server answers to
 // the relay, which maps the answers back. The clients (filterCandidates below) take the
-// server's candidate at 127.0.0.2:39522 to be the relay's, and drop all its others; they
+// server's candidate at 127.0.0.2:29522 to be the relay's, and drop all its others; they
 // never tell the server their own candidates, so the server cannot reach them except through
 // the relay. At the end of every scenario the packets the browsers say they sent and received
 // are held against what the relay counted (the proof in the output).
@@ -38,19 +38,19 @@ const names = wanted.join(' ').split(/\s+/).filter(Boolean)
 for (const n of names) if (!scenarios[n]) { console.error(`unknown scenario: ${n}`); process.exit(2); }
 
 // What the server advertises, where it listens, and where the relay listens instead.
-const ADVERTISED = {host: '127.0.0.2', port: 39522};
-const MEDIA_PORT = 39522;
-const RELAY = {host: '127.0.0.2', port: 39539};
+const ADVERTISED = {host: '127.0.0.2', port: 29522};
+const MEDIA_PORT = 29522;
+const RELAY = {host: '127.0.0.2', port: 29539};
 const RELAY_FRONT = `${RELAY.host}:${RELAY.port}`;
 // The relay's control, on 127.0.0.2 like its front: a connection between two programs on 127.0.0.1
-// can have 39520 as its own port, but none has an address of 127.0.0.2 unless it binds one.
-const CONTROL = {host: '127.0.0.2', port: 39520};
+// can have 29520 as its own port, but none has an address of 127.0.0.2 unless it binds one.
+const CONTROL = {host: '127.0.0.2', port: 29520};
 const SEED = Number(process.env.NETEM_SEED || 1);
 const WARMUP_MS = 45000;
 const repo = path.resolve(__dirname, '../..');
 const chrome = process.env.CHROME ||
   execSync('command -v google-chrome || command -v chromium || command -v chromium-browser', {shell: '/bin/sh'}).toString().trim();
-const pagePort = Number(process.env.PAGE_PORT || 39510);
+const pagePort = Number(process.env.PAGE_PORT || 29510);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // As in run.js.
@@ -121,14 +121,14 @@ function controlConnection({host, port}) {
   });
 }
 
-// The relay's ports lie in the kernel's range of ephemeral ports, so another program's
-// connection can hold one of them for a while, and the relay then exits before it is ready.
-// It is started again after a pause, up to RELAY_STARTS times.
+// Another program can hold one of the relay's ports for a while (they are below Linux's range
+// of ephemeral ports, 32768 to 60999, so not by chance), and the relay then exits before it is
+// ready. It is started again after a pause, up to RELAY_STARTS times.
 const RELAY_STARTS = 10;
 const RELAY_PAUSE_MS = 30000;
 
 async function startRelay(bin) {
-  const args = ['--front', RELAY_FRONT, '--server', `127.0.0.1:${MEDIA_PORT}`, '--ports', '39523-39537',
+  const args = ['--front', RELAY_FRONT, '--server', `127.0.0.1:${MEDIA_PORT}`, '--ports', '29523-29537',
     '--control', `${CONTROL.host}:${CONTROL.port}`, '--seed', String(SEED), '--stdin-lifeline'];
   for (let start = 1; ; start++) {
     const child = spawn('sh', ['-c', 'ulimit -d 8388608; exec timeout 600 "$@"', 'sh', bin, ...args],

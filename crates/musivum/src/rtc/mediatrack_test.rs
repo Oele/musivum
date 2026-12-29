@@ -20,7 +20,7 @@
 //   tests of a failed bind (`TestFailedMediaBind*`, with `unboundAudioTrack`) test a fix of
 //   participant.go and are in participant_internal_test.rs (see at their place).
 // - `TestMediaTrackSubscriptionsResumeSeedsDownTrack`: the two peer connections are Musivum's
-//   own, each on a node on the loopback interface (a free port of 39100..=39499), where the
+//   own, each on a node on the loopback interface (a free port of 29100..=29499), where the
 //   original's are pion's on its virtual network; `SignalPair` is `signal_resume_pair`. The
 //   sender's buffer factory is the `BufferFactorySink` the transport gives a connection, and
 //   the client's `OnTrack` with its `ReadRTP` loop is a packet sink that records the sequence
@@ -810,7 +810,7 @@ impl webrtc::PacketSink for ResumeSnRecorder {
 
 // `vnettest.NewPeerConnection` with the default `MediaEngineConfig` (Opus only), on a node of
 // its own on the loopback interface (the virtual network's host), on a free port of
-// 39100..=39499.
+// 29100..=29499.
 fn new_resume_peer_connection(packet_sink: Arc<dyn webrtc::PacketSink>) -> PeerConnection {
     let mut me = MediaEngine::default();
     register_codec(
@@ -829,8 +829,8 @@ fn new_resume_peer_connection(packet_sink: Arc<dyn webrtc::PacketSink>) -> PeerC
     .unwrap();
     let node = Node::new(NodeConfig {
         udp_ports: UdpPorts::Range {
-            start: 39100,
-            end: 39499,
+            start: 29100,
+            end: 29499,
             count: 1,
         },
         ..Default::default()

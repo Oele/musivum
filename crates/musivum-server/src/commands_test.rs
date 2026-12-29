@@ -94,12 +94,12 @@ fn ports_prints_what_the_configuration_uses() {
     // prints it
     let c = flags(&[
         "--config-body",
-        "port: 39500\nbind_addresses: [127.0.0.1]\nrtc: {tcp_port: 39501, udp_port: 39502, node_ip: 127.0.0.1}",
+        "port: 29500\nbind_addresses: [127.0.0.1]\nrtc: {tcp_port: 29501, udp_port: 29502, node_ip: 127.0.0.1}",
     ]);
     let mut out = Vec::new();
     print_ports(&c, &mut out).unwrap();
     assert_eq!(
-        "TCP Ports\n39500 - HTTP service\n39501 - ICE/TCP\nUDP Ports\n%!s(int=39502) - ICE/UDP\n",
+        "TCP Ports\n29500 - HTTP service\n29501 - ICE/TCP\nUDP Ports\n%!s(int=29502) - ICE/UDP\n",
         String::from_utf8(out).unwrap()
     );
 

@@ -9,7 +9,7 @@
 //   node twopub.js <ws url> <api key> <api secret>
 //
 // against a server started with one of run.sh's configurations, for instance
-// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:39500.
+// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:29500.
 // The case is one of LiveKit's Swift SDK (2.21.0, one peer connection): to subscribe alice to
 // bob's audio the server put the track on the transceiver of alice's connection that received
 // her own microphone, made it sendrecv, and answered sendrecv to her sendonly offer: "Failed to
@@ -23,7 +23,7 @@
 // SECOND=screen none of 3, with TWO_PC=1 none of 3.
 //
 // TRIALS (default 5), SECOND=camera, screen (a canvas) or none, PLACEHOLDERS=0 as above, TWO_PC=1
-// joins with two peer connections each, LOOPBACK=1 as for twopc.js, PAGE_PORT (default 39514),
+// joins with two peer connections each, LOOPBACK=1 as for twopc.js, PAGE_PORT (default 29514),
 // CHROME as for run.js. A failed trial writes the descriptions alice's and bob's connections
 // set, and what was logged, to out/twopub-<trial>.json (DUMP_ALL=1: every trial).
 const crypto = require('crypto');
@@ -40,7 +40,7 @@ if (!apiSecret) {
 }
 const chrome = process.env.CHROME ||
   execSync('command -v google-chrome || command -v chromium || command -v chromium-browser', {shell: '/bin/sh'}).toString().trim();
-const pagePort = Number(process.env.PAGE_PORT || 39514);
+const pagePort = Number(process.env.PAGE_PORT || 29514);
 const trials = Number(process.env.TRIALS || 5);
 const second = process.env.SECOND || 'camera';
 const placeholders = process.env.PLACEHOLDERS !== '0';

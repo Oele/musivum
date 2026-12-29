@@ -10,7 +10,7 @@
 // - The servers listen on ephemeral ports of the loopback interface, never on 3478 (a TURN
 //   server may already run on the machine); the second client of "Filter on client address and
 //   peer IP" has an ephemeral port as well. TestRelayAddressGeneratorPortRange allocates in
-//   39545..=39559 (a range kept for the tests, held while it runs:
+//   29545..=29559 (a range kept for the tests, held while it runs:
 //   `testutils::lock_fixed_turn_ports`), its one port is one that is free, and "Range"
 //   makes 5 relays where the original makes 25 in a range of a thousand ports.
 // - pion's `test.TimeOut` and `test.CheckRoutines` have no counterpart.
@@ -1276,13 +1276,13 @@ async fn test_relay_address_generator_port_range() {
         Err(Error::MinPortNotZero)
     ));
 
-    relay_address_generator_port_range.min_port = 39545;
+    relay_address_generator_port_range.min_port = 29545;
     assert!(matches!(
         relay_address_generator_port_range.validate(),
         Err(Error::MaxPortNotZero)
     ));
 
-    relay_address_generator_port_range.max_port = 39559;
+    relay_address_generator_port_range.max_port = 29559;
     assert!(matches!(
         relay_address_generator_port_range.validate(),
         Err(Error::RelayAddressInvalid)
@@ -1340,7 +1340,7 @@ async fn test_relay_address_generator_port_range() {
             let Addr::Udp(udp_addr) = conn.local_addr() else {
                 panic!("Range: a UDP address");
             };
-            assert!((39545..=39559).contains(&udp_addr.port()), "Range");
+            assert!((29545..=29559).contains(&udp_addr.port()), "Range");
 
             assert!(conn.close().is_ok());
         }

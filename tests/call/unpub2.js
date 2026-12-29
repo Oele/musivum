@@ -6,14 +6,14 @@
 //   node unpub2.js <ws url> <api key> <api secret>
 //
 // against a server started with one of run.sh's configurations, for instance
-// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:39500.
+// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:29500.
 // With rtc 0.21.1 under Musivum bob missed one of the two in 4 of 4 trials (2 of 4 with
 // TWO_PC=1): a renegotiation made the library forget a simulcast track's streams, so a later
 // unpublish did not end it (docs/webrtc-library.md). With 0.21.2, and against LiveKit: none.
 //
 // TWO_PC=1 joins with two peer connections each (as LiveKit's Swift SDK does), TRIALS (default
 // 5), AWAIT=0 starts the second unpublish without waiting for the first, ORDER=screen takes the
-// screen share off first. PAGE_PORT (default 39513), CHROME as for run.js.
+// screen share off first. PAGE_PORT (default 29513), CHROME as for run.js.
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
@@ -28,7 +28,7 @@ if (!apiSecret) {
 }
 const chrome = process.env.CHROME ||
   execSync('command -v google-chrome || command -v chromium || command -v chromium-browser', {shell: '/bin/sh'}).toString().trim();
-const pagePort = Number(process.env.PAGE_PORT || 39513);
+const pagePort = Number(process.env.PAGE_PORT || 29513);
 const trials = Number(process.env.TRIALS || 5);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 

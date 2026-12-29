@@ -29,7 +29,7 @@ if (!apiSecret) {
 }
 const chrome = process.env.CHROME ||
   execSync('command -v google-chrome || command -v chromium || command -v chromium-browser', {shell: '/bin/sh'}).toString().trim();
-const pagePort = Number(process.env.PAGE_PORT || 39510);
+const pagePort = Number(process.env.PAGE_PORT || 29510);
 const relay = process.env.RELAY === '1';
 const turnTlsPort = process.env.TURN_TLS_PORT || '';
 const turnDomain = process.env.TURN_DOMAIN || '';

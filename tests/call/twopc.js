@@ -10,11 +10,11 @@
 //   node twopc.js <ws url> <api key> <api secret>
 //
 // against a server started with one of run.sh's configurations, for instance
-// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:39500 (or
+// `../../target/release/musivum-server --config musivum.yaml` and ws://127.0.0.1:29500 (or
 // livekit-server with reference-livekit.yaml): 6 of 6 joins on each, 2026-12-02.
 //
 // TRIALS (default 20), GAP_MS between alice's join and bob's (default 2000), PAGE_PORT
-// (default 39512), CHROME as for run.js. LOOPBACK=1 gives Chrome its loopback candidates
+// (default 29512), CHROME as for run.js. LOOPBACK=1 gives Chrome its loopback candidates
 // (`--allow-loopback-in-peer-connection`); on a host whose firewall rewrites loopback
 // traffic, half the joins then fail against LiveKit as against Musivum, so it is off by
 // default, as in Chrome itself.
@@ -32,7 +32,7 @@ if (!apiSecret) {
 }
 const chrome = process.env.CHROME ||
   execSync('command -v google-chrome || command -v chromium || command -v chromium-browser', {shell: '/bin/sh'}).toString().trim();
-const pagePort = Number(process.env.PAGE_PORT || 39512);
+const pagePort = Number(process.env.PAGE_PORT || 29512);
 const trials = Number(process.env.TRIALS || 20);
 const gapMs = Number(process.env.GAP_MS || 2000);
 const sleep = ms => new Promise(r => setTimeout(r, ms));

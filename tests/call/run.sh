@@ -10,10 +10,10 @@
 #   ./run.sh musivum       Musivum (target/release/musivum-server, built here), started
 #                          with musivum.yaml, which has the same ports
 #
-# Everything listens on the loopback interface, on ports 39500 to 39511.
+# Everything listens on the loopback interface, on ports 29500 to 29511.
 #
 # With TURN=1 the server has its embedded TURN server as well (turn-livekit.yaml,
-# turn-musivum.yaml: UDP 39540, TLS 39541, relays from 39545 to 39559, with a self-signed
+# turn-musivum.yaml: UDP 29540, TLS 29541, relays from 29545 to 29559, with a self-signed
 # certificate made here under target/call-turn) and the clients may only use it (RELAY=1 for
 # run.js: iceTransportPolicy 'relay'); the output is out/<target>-turn.json. TURN_ONLY=tls (or
 # udp) leaves the clients only the TURN server's URL of that transport.
@@ -25,11 +25,11 @@ SECRET=calltestsecret-0123456789abcdef0123456789abcdef
 [ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
 mkdir -p out
 # With NETEM=<scenario ...|all> the call goes through the impairment relay of ../netem instead,
-# scenario by scenario (netem.js), on ports of its own (39520 to 39539): the server's
-# signalling on $PORT, its media on 127.0.0.1:39522, advertised as 127.0.0.2:39522, which the
+# scenario by scenario (netem.js), on ports of its own (29520 to 29539): the server's
+# signalling on $PORT, its media on 127.0.0.1:29522, advertised as 127.0.0.2:29522, which the
 # clients take to be the relay's.
-PORT=39500
-if [ -n "${NETEM:-}" ]; then PORT=39521; export PAGE_PORT=39538; fi
+PORT=29500
+if [ -n "${NETEM:-}" ]; then PORT=29521; export PAGE_PORT=29538; fi
 
 CONF_REFERENCE=reference-livekit.yaml
 CONF_MUSIVUM=musivum.yaml
@@ -38,7 +38,7 @@ if [ "${TURN:-}" = 1 ]; then
   CONF_REFERENCE=turn-livekit.yaml
   CONF_MUSIVUM=turn-musivum.yaml
   NAME=$TARGET-turn
-  export RELAY=1 TURN_TLS_PORT=39541 TURN_DOMAIN=turn.musivum.test
+  export RELAY=1 TURN_TLS_PORT=29541 TURN_DOMAIN=turn.musivum.test
   CERTS=../../target/call-turn
   if [ ! -f "$CERTS/cert.pem" ]; then
     mkdir -p "$CERTS"
@@ -77,10 +77,10 @@ echo "health check: $(curl -s -w ' (%{http_code})' http://127.0.0.1:$PORT/ || tr
 # With TAP=1 the clients go through sigtap.js, which writes the signalling they exchange
 # with the server to out/<target>-signalling.jsonl.
 if [ "${TAP:-}" = 1 ]; then
-  node sigtap.js 39511 127.0.0.1:$PORT "out/$TARGET-signalling.jsonl" &
+  node sigtap.js 29511 127.0.0.1:$PORT "out/$TARGET-signalling.jsonl" &
   PIDS="$PIDS $!"
   sleep 0.5
-  URL=ws://127.0.0.1:39511
+  URL=ws://127.0.0.1:29511
 fi
 if [ -n "${NETEM:-}" ]; then
   node netem.js "$TARGET" "$URL" "$KEY" "$SECRET" $NETEM

@@ -3,7 +3,7 @@
 // Changes: translated from Go to Rust. A connection the listener closed reads as the end of
 // the stream (`Ok(0)`), which is Go's `io.EOF` error. TestNewTurnServer_InvalidPeerCIDRFailsStartup
 // has no bind addresses, as there: nothing is bound. TestNewTurnServerPermissionBudget has its
-// relays on 39545..=39559 (in place of 41000..=41200), taking turns on that range
+// relays on 29545..=29559 (in place of 41000..=41200), taking turns on that range
 // (`testutils::lock_fixed_turn_ports`). New: three tests of the certificate read again when
 // its files change (`ReloadingCert`), at the end. `allocateTURNRelay` and
 // `TestNewTurnServer_RelayAddressFamily` are not ported: the test needs a server on the
@@ -513,8 +513,8 @@ async fn test_new_turn_server_permission_budget() {
     conf.turn.enabled = true;
     conf.turn.udp_port = port_number as i64;
     conf.turn.bind_addresses = vec!["127.0.0.1".to_string()];
-    conf.turn.relay_port_range_start = 39545;
-    conf.turn.relay_port_range_end = 39559;
+    conf.turn.relay_port_range_start = 29545;
+    conf.turn.relay_port_range_end = 29559;
     conf.turn.allow_restricted_peer_cidrs = vec!["127.0.0.0/8".to_string()];
     conf.turn.per_user_relay_allocation_limit = 1;
     conf.turn.per_allocation_permission_limit = 1;

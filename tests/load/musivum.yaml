@@ -1,11 +1,11 @@
 # Musivum for the load test: reference-livekit.yaml's configuration, with the same ports, for
 # target/release/musivum-server.
-port: 39560
+port: 29560
 bind_addresses:
   - 127.0.0.1
 rtc:
-  tcp_port: 39561
-  udp_port: 39562
+  tcp_port: 29561
+  udp_port: 29562
   use_external_ip: false
   node_ip: 127.0.0.1
   enable_loopback_candidate: true

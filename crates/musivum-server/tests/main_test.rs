@@ -59,12 +59,12 @@ fn the_configuration_and_the_keys_come_from_the_environment() {
         &["ports"],
         &[(
             "LIVEKIT_CONFIG",
-            "port: 39598\nrtc: {node_ip: 127.0.0.1, tcp_port: 0, udp_port: 39597}",
+            "port: 29598\nrtc: {node_ip: 127.0.0.1, tcp_port: 0, udp_port: 29597}",
         )],
     );
     assert_eq!(0, code, "{text}");
-    assert!(text.contains("39598 - HTTP service\n"), "{text}");
-    assert!(text.contains("%!s(int=39597) - ICE/UDP\n"), "{text}");
+    assert!(text.contains("29598 - HTTP service\n"), "{text}");
+    assert!(text.contains("%!s(int=29597) - ICE/UDP\n"), "{text}");
 
     let (code, text) = run(
         &["create-join-token", "--room", "r", "--identity", "i"],
@@ -91,7 +91,7 @@ fn an_invalid_room_exclude_regex_stops_the_server_before_it_starts() {
         .env_clear()
         .env(
             "LIVEKIT_CONFIG",
-            "port: 39596\nrtc: {node_ip: 127.0.0.1, tcp_port: 0, udp_port: 39595}\n\
+            "port: 29596\nrtc: {node_ip: 127.0.0.1, tcp_port: 0, udp_port: 29595}\n\
              prometheus: {room_exclude_regex: '(['}",
         )
         .stdout(std::process::Stdio::piped())

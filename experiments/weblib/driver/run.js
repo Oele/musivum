@@ -1,12 +1,12 @@
 // Drives the experiment: two pages of a headless browser against a forwarder, one publishing
 // and one receiving, and a list of checks on what the browser and the forwarder each saw.
 //
-//   node run.js [base url]      (default http://127.0.0.1:39400)
+//   node run.js [base url]      (default http://127.0.0.1:29400)
 //
 // The browser is $CHROME, or the first of google-chrome, chromium, chromium-browser found.
 const puppeteer = require('puppeteer-core');
 
-const base = process.argv[2] || 'http://127.0.0.1:39400';
+const base = process.argv[2] || 'http://127.0.0.1:29400';
 const {execSync} = require('child_process');
 const chrome = process.env.CHROME ||
   execSync('command -v google-chrome || command -v chromium || command -v chromium-browser', {shell: '/bin/sh'}).toString().trim();

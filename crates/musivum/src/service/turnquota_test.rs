@@ -3,7 +3,7 @@
 // Changes: translated from Go to Rust. BenchmarkTURNAllocationQuota_Allow is left out.
 // The client of TestTURNQuotaRetransmissionHandledBeforeAdmission is the TURN tests'
 // `TestClient`, which sends a request again after `rto` as pion's client does; its relays are
-// on 39545..=39559 in place of ephemeral ports, taking turns on that range
+// on 29545..=29559 in place of ephemeral ports, taking turns on that range
 // (`testutils::lock_fixed_turn_ports`).
 
 use std::io;
@@ -290,8 +290,8 @@ async fn test_turn_quota_retransmission_handled_before_admission() {
             relay_address_generator: Some(Arc::new(RelayAddressGeneratorPortRange {
                 relay_address: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
                 address: "127.0.0.1".to_string(),
-                min_port: 39545,
-                max_port: 39559,
+                min_port: 29545,
+                max_port: 29559,
                 ..Default::default()
             })),
             permission_handler: None,

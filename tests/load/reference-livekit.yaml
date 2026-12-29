@@ -1,13 +1,13 @@
 # The reference server for the load test: LiveKit itself, at the version Musivum is ported
-# from, on the loopback interface and on ports of its own (39560 to 39562). One UDP port for
+# from, on the loopback interface and on ports of its own (29560 to 29562). One UDP port for
 # all peer connections (LiveKit's UDP mux), the same as musivum.yaml. No TURN, no webhooks,
 # no Prometheus port.
-port: 39560
+port: 29560
 bind_addresses:
   - 127.0.0.1
 rtc:
-  tcp_port: 39561
-  udp_port: 39562
+  tcp_port: 29561
+  udp_port: 29562
   use_external_ip: false
   node_ip: 127.0.0.1
   enable_loopback_candidate: true

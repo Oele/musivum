@@ -1183,8 +1183,8 @@ async fn control(State(app): State<App>, Json(body): Json<Control>) -> HttpResul
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let http_port: u16 = std::env::var("HTTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(39400);
-    let udp_port: u16 = std::env::var("UDP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(39401);
+    let http_port: u16 = std::env::var("HTTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(29400);
+    let udp_port: u16 = std::env::var("UDP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(29401);
     // Media on the loopback interface unless told otherwise (Firefox does not pair its own
     // addresses with a loopback one).
     let bind_ip = std::env::var("BIND_IP").unwrap_or_else(|_| "127.0.0.1".to_owned());

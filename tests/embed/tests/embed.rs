@@ -1,6 +1,6 @@
 //! New for Musivum: `musivum_server::embed` as asaroton uses it. Musivum is started in this
-//! process without an HTTP listener of its own, on loopback ports 39601 to 39607 (39620 to
-//! 39639 for TURN relays, which no test allocates); its routes are nested under asaroton's
+//! process without an HTTP listener of its own, on loopback ports 29601 to 29607 (29620 to
+//! 29639 for TURN relays, which no test allocates); its routes are nested under asaroton's
 //! prefix in an application of the test's own, served with `ConnectInfo<SocketAddr>`, which
 //! also receives the webhooks; a client of the test's own (a WebSocket for the signalling, a
 //! peer connection of Musivum's for the media) joins through that prefix. The build has
@@ -38,13 +38,13 @@ const API_SECRET: &str = "a-secret-of-at-least-thirty-two-characters";
 const TURN_DOMAIN: &str = "turn.test";
 
 // The ports, on 127.0.0.1.
-const RTC_UDP_PORT: u16 = 39601;
-const RTC_TCP_PORT: u16 = 39602;
-const TURN_UDP_PORT: u16 = 39603;
-const TURN_TLS_PORT: u16 = 39604;
-const PROMETHEUS_PORT: u16 = 39606;
+const RTC_UDP_PORT: u16 = 29601;
+const RTC_TCP_PORT: u16 = 29602;
+const TURN_UDP_PORT: u16 = 29603;
+const TURN_TLS_PORT: u16 = 29604;
+const PROMETHEUS_PORT: u16 = 29606;
 // `port`: the HTTP listener of Musivum's own, which an embedded Musivum does not open
-const HTTP_PORT: u16 = 39607;
+const HTTP_PORT: u16 = 29607;
 
 const WAIT: Duration = Duration::from_secs(15);
 
@@ -88,8 +88,8 @@ turn:
   tls_port: {TURN_TLS_PORT}
   cert_file: {}
   key_file: {}
-  relay_range_start: 39620
-  relay_range_end: 39639
+  relay_range_start: 29620
+  relay_range_end: 29639
   bind_addresses: [127.0.0.1]
 keys:
   {API_KEY}: {API_SECRET}

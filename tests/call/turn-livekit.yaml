@@ -1,14 +1,14 @@
 # The reference server for the relay-only call (TURN=1 ./run.sh reference): reference-livekit.yaml
-# with LiveKit's embedded TURN server, on UDP 39540 and TLS 39541 of the loopback interface,
-# relaying from ports 39545 to 39559. The certificate is made for the test by run.sh (under
+# with LiveKit's embedded TURN server, on UDP 29540 and TLS 29541 of the loopback interface,
+# relaying from ports 29545 to 29559. The certificate is made for the test by run.sh (under
 # target/). TURN may relay to this host's own addresses (the server's media are there) only
 # because 127.0.0.0/8 is allowed explicitly.
-port: 39500
+port: 29500
 bind_addresses:
   - 127.0.0.1
 rtc:
-  tcp_port: 39501
-  udp_port: 39502
+  tcp_port: 29501
+  udp_port: 29502
   use_external_ip: false
   node_ip: 127.0.0.1
   # the media sockets on the loopback interface only: a relay to them is answered from
@@ -20,12 +20,12 @@ rtc:
 turn:
   enabled: true
   domain: turn.musivum.test
-  udp_port: 39540
-  tls_port: 39541
+  udp_port: 29540
+  tls_port: 29541
   cert_file: ../../target/call-turn/cert.pem
   key_file: ../../target/call-turn/key.pem
-  relay_range_start: 39545
-  relay_range_end: 39559
+  relay_range_start: 29545
+  relay_range_end: 29559
   bind_addresses:
     - 127.0.0.1
   allow_restricted_peer_cidrs:

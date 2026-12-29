@@ -329,9 +329,11 @@ implements or calls these traits; the header of the file has them at greater len
   (`-d`, not `-v`: a limit on address space keeps programs with many threads from starting
   them), and `timeout`.
 - Scratch files go in the repository's `target/`, not in `/tmp`.
-- Test servers listen on the loopback interface, on ephemeral ports or ports from 39000 to
-  39999 that are free; never LiveKit's default ports (7880, 7881, 5349, 3478, 50000 to
-  60000), so that a LiveKit on the same machine is not disturbed.
+- Test servers listen on the loopback interface, on ephemeral ports or ports from 29000 to
+  29999 that are free (below 32768, where Linux begins to give ports to outgoing
+  connections: one of those can hold a port there for minutes); never LiveKit's default
+  ports (7880, 7881, 5349, 3478, 50000 to 60000), so that a LiveKit on the same machine is
+  not disturbed.
 
 ## What not to do on the way
 
