@@ -62,6 +62,25 @@ impl fmt::Debug for Logger {
     }
 }
 
+/// Writes to a line of the log with control characters escaped, as `Debug` does for the values:
+/// the text of an error, and a few messages, repeat what a client sent, and a newline in it
+/// would begin a line that nobody logged. (The original's zap writes an error as a JSON
+/// string.)
+struct OneLine<'a>(&'a mut String);
+
+impl fmt::Write for OneLine<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for c in s.chars() {
+            if c.is_control() {
+                self.0.extend(c.escape_debug());
+            } else {
+                self.0.push(c);
+            }
+        }
+        Ok(())
+    }
+}
+
 fn write_values(out: &mut String, kvs: &[(&str, &dyn fmt::Debug)]) {
     for (k, v) in kvs {
         let _ = write!(out, " {k}={v:?}");
@@ -134,9 +153,9 @@ impl Logger {
         kvs: &[(&str, &dyn fmt::Debug)],
     ) {
         let mut line = String::with_capacity(msg.len() + self.inner.values.len() + 16 * kvs.len());
-        line.push_str(msg);
+        let _ = OneLine(&mut line).write_str(msg);
         if let Some(err) = err {
-            let _ = write!(line, " error={err}");
+            let _ = write!(OneLine(&mut line), " error={err}");
         }
         line.push_str(&self.inner.values);
         write_values(&mut line, kvs);
@@ -353,6 +372,24 @@ mod tests {
             "{out}"
         );
         assert!(lines[3].starts_with(" INFO"), "{out}");
+    }
+
+    #[test]
+    fn what_a_client_sent_does_not_begin_a_line() {
+        let sent = "a\r\nERROR forged \u{1b}[31mé \"b\"";
+        let out = capture(tracing::Level::DEBUG, || {
+            let logger = get_logger().with_values(&[("room", &sent)]);
+            crate::warnw!(logger, "could not parse", format!("bad: {sent}"), "text" => sent);
+            logger.errorw("could not parse", Some(&sent), &[("text", &sent)]);
+            crate::infow!(logger, &format!("{sent} data channel open"));
+        });
+        assert_eq!(out.lines().count(), 3, "{out}");
+        assert!(!out.contains(['\r', '\u{1b}']), "{out}");
+        // the rest of the error stays as it is, quotes too
+        assert!(
+            out.contains(r#"error=bad: a\r\nERROR forged \u{1b}[31mé "b" room="a\r\n"#),
+            "{out}"
+        );
     }
 
     #[test]
