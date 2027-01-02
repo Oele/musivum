@@ -79,6 +79,9 @@ was checked:
   carried by [`rtc-dtls`](../third_party/rtc-dtls/MUSIVUM.md) (v4.0.2, which LiveKit's pion
   uses), and was for the backoff it carried until `rtc` 0.21.5 had one, and the two security
   fixes it carried until `rtc` 0.21.4 had them.
+- **rustls 0.23.46** (Apache-2.0, ISC or MIT) provides TLS for TURN. Its server handshake
+  and ring signing code were read to classify signature scheme mismatches in
+  `webrtc/turn/net.rs`. No code was copied.
 - **gopkg.in/yaml.v3 v3.0.1**: its decoder (`decode.go`, `resolve.go`, Apache-2.0, Canonical)
   is followed in `config/yaml.rs`, so that a LiveKit configuration file is read as LiveKit
   reads it (which scalars are bools and numbers, decoding onto defaults, strict mode). Its

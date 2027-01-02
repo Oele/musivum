@@ -587,6 +587,12 @@ pub fn handshake_failure(err: &io::Error) -> HandshakeFailure {
             | Alert::CertificateUnknown
             | Alert::UnknownCA,
         ) => HandshakeFailure::Certificate,
+        // rustls 0.23 reports this in TLS 1.2 when none of the peer's signature
+        // schemes fits our key. TLS 1.3 uses PeerIncompatible for the same case.
+        // Other General errors include failures to sign and stay local.
+        rustls::Error::General(reason) if reason == "incompatible signing key" => {
+            HandshakeFailure::Peer
+        }
         rustls::Error::InappropriateMessage { .. }
         | rustls::Error::InappropriateHandshakeMessage { .. }
         | rustls::Error::InvalidEncryptedClientHello(_)

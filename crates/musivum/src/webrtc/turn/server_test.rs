@@ -1364,14 +1364,15 @@ fn test_nil_address_generator() {
 
 // Musivum: the level of the line a failed TLS handshake gives (see server.rs's header).
 
-/// A TURN server on a TLS listener of the loopback interface, with a self-signed certificate
-/// for "turn.test", and where it listens.
-fn tls_turn_server() -> (Arc<Server>, SocketAddr) {
-    let key = rcgen::KeyPair::generate().unwrap();
+/// A TURN server on loopback, its address and a trust store for its "turn.test" certificate.
+fn tls_turn_server() -> (Arc<Server>, SocketAddr, rustls::RootCertStore) {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let cert = rcgen::CertificateParams::new(vec!["turn.test".to_string()])
         .unwrap()
         .self_signed(&key)
         .unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.der().clone()).unwrap();
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
@@ -1402,7 +1403,16 @@ fn tls_turn_server() -> (Arc<Server>, SocketAddr) {
         ..Default::default()
     })
     .unwrap();
-    (server, addr)
+    (server, addr, roots)
+}
+
+async fn connect_to_turn(addr: SocketAddr, config: rustls::ClientConfig) -> std::io::Result<()> {
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let name = rustls::pki_types::ServerName::try_from("turn.test").unwrap();
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, tcp)
+        .await
+        .map(drop)
 }
 
 /// The lines about failed TLS handshakes that `capture` has, once it has `n` of them (or
@@ -1430,7 +1440,7 @@ async fn a_tls_handshake_that_a_scanner_breaks_off_is_a_debug_line() {
     use tokio::io::AsyncWriteExt;
 
     let capture = LogCapture::start(tracing::Level::DEBUG);
-    let (server, addr) = tls_turn_server();
+    let (server, addr, _) = tls_turn_server();
 
     // what is not TLS
     let mut plain = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -1451,7 +1461,7 @@ async fn a_tls_handshake_that_a_scanner_breaks_off_is_a_debug_line() {
 #[tokio::test(start_paused = true)]
 async fn a_tls_handshake_that_does_not_finish_in_time_is_a_debug_line() {
     let capture = LogCapture::start(tracing::Level::DEBUG);
-    let (server, addr) = tls_turn_server();
+    let (server, addr, _) = tls_turn_server();
 
     // connected, and silent past the ten seconds
     let _silent = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -1467,9 +1477,46 @@ async fn a_tls_handshake_that_does_not_finish_in_time_is_a_debug_line() {
 }
 
 #[tokio::test]
+async fn a_tls12_client_offering_no_signature_for_the_server_key_gives_a_debug_line() {
+    let capture = LogCapture::start(tracing::Level::DEBUG);
+    let (server, addr, roots) = tls_turn_server();
+    let client = |provider| {
+        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&rustls::version::TLS12])
+            .unwrap()
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth()
+    };
+
+    // Both sides support ECDSA, but the client only offers SHA-384. The server's
+    // P-256 key signs with SHA-256. The handshake ends before certificate verification.
+    let mut provider = rustls::crypto::ring::default_provider();
+    let algorithms = &mut provider.signature_verification_algorithms;
+    let sha384 = algorithms
+        .mapping
+        .iter()
+        .find(|(scheme, _)| *scheme == rustls::SignatureScheme::ECDSA_NISTP384_SHA384)
+        .unwrap();
+    algorithms.mapping = std::slice::from_ref(sha384);
+    assert!(connect_to_turn(addr, client(provider)).await.is_err());
+
+    // The same server and key work when the client also offers SHA-256.
+    connect_to_turn(addr, client(rustls::crypto::ring::default_provider()))
+        .await
+        .unwrap();
+
+    let lines = tls_handshake_lines(&capture, 1).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("incompatible signing key"), "{lines:?}");
+    assert!(lines[0].starts_with("DEBUG"), "{lines:?}");
+
+    assert!(server.close().is_ok());
+}
+
+#[tokio::test]
 async fn a_client_that_refuses_the_certificate_gives_a_warning() {
     let capture = LogCapture::start(tracing::Level::DEBUG);
-    let (server, addr) = tls_turn_server();
+    let (server, addr, _) = tls_turn_server();
 
     // a client that trusts no certificate at all, as every client would one that has expired
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -1479,14 +1526,7 @@ async fn a_client_that_refuses_the_certificate_gives_a_warning() {
     .unwrap()
     .with_root_certificates(rustls::RootCertStore::empty())
     .with_no_client_auth();
-    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let connected = tokio_rustls::TlsConnector::from(Arc::new(config))
-        .connect(
-            rustls::pki_types::ServerName::try_from("turn.test").unwrap(),
-            tcp,
-        )
-        .await;
-    assert!(connected.is_err());
+    assert!(connect_to_turn(addr, config).await.is_err());
 
     let lines = tls_handshake_lines(&capture, 1).await;
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -1529,6 +1569,10 @@ fn what_a_failed_tls_handshake_points_at() {
     );
 
     assert_eq!(of(&tls(rustls::Error::FailedToGetRandomBytes)), Local);
+    assert_eq!(
+        of(&tls(rustls::Error::General("signing failed".to_string()))),
+        Local
+    );
     assert_eq!(
         of(&tls(rustls::Error::General("no keys".to_string()))),
         Local
